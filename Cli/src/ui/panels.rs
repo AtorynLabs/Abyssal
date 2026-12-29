@@ -1580,7 +1580,8 @@ fn shells_document(app: &App, width: usize) -> super::panel_view::Document {
 
             let mut max_content_w = ansi::width(&entry.shell) + 6;
             for line in entry.command.lines() {
-                max_content_w = max_content_w.max(prompt_w + ansi::width(&ansi::plain(line)));
+                max_content_w = max_content_w
+                    .max(prompt_w + ansi::width(&ansi::tame(line.trim_end_matches('\r'))));
             }
             if let Some(note) = &entry.capture_note {
                 for line in note.lines() {
@@ -1669,8 +1670,10 @@ pub fn click_shell(app: &mut App, index: usize, d: &mut Driver) {
         if app.shell_open.contains(&id) {
             app.shell_open.remove(&id);
         } else {
-            app.refresh_shells(d);
+            // Insert BEFORE refresh_shells so Command::SessionShells includes
+            // this task ID in `open` and returns its captured tail immediately.
             app.shell_open.insert(id);
+            app.refresh_shells(d);
         }
     } else {
         app.panel_row = idx;
@@ -1723,19 +1726,16 @@ fn shells_wheel(app: &mut App, up: bool, multiplier: usize) {
     let at = app.panel_row.min(entries.len() - 1);
     let width = app.panel_view.width();
     let viewport = app.panel_view.drawn_viewport.max(1);
-    let screen_rows = if app.terminal_rows > 0 {
-        app.terminal_rows
-    } else {
-        viewport
-    };
     let doc = document(app, width);
     let len = doc.sink.lines.len();
     app.panel_view.sync_rows(len, viewport);
-    let top = len
-        .saturating_sub(viewport)
-        .saturating_sub(app.panel_view.scroll);
-    // Pure float percentage of full screen height (no integer floor rounding).
-    let line = screen_rows as f64 * SHELL_SCROLL_LINE;
+    let max = len.saturating_sub(viewport);
+    let top = app.panel_view.resolved_top(&doc, width, viewport).min(max);
+    // Keep anchor-derived top synchronized before scrolling so live output
+    // growth arriving right before wheel-up never snaps the view downward.
+    app.panel_view.set_scroll_from_top(max, top);
+    // Pure float percentage of the panel viewport (not full terminal_rows).
+    let line = viewport as f64 * SHELL_SCROLL_LINE;
     let mode = app.shell_scroll();
 
     let should_scroll_screen = |top: usize| -> bool {
@@ -1772,6 +1772,13 @@ fn shells_wheel(app: &mut App, up: bool, multiplier: usize) {
             selected_offscreen || any_open_past_line
         }
     };
+
+    // When already at the very top of the panel while wheeling up, stay pinned
+    // at top == 0 instead of falling through to choose_shell + reveal(), which
+    // would snap the viewport back down to an off-screen selected entry.
+    if up && top == 0 && mode != ShellScroll::Entry {
+        return;
+    }
 
     let screen = match mode {
         ShellScroll::Screen => true,
@@ -1987,8 +1994,10 @@ pub fn key(app: &mut App, key: &Key, d: &mut Driver) -> bool {
                     if app.shell_open.contains(&id) {
                         app.shell_open.remove(&id);
                     } else {
-                        app.refresh_shells(d);
+                        // Insert BEFORE refresh_shells so finished shells load
+                        // their captured tail on first Enter.
                         app.shell_open.insert(id);
+                        app.refresh_shells(d);
                     }
                 }
                 app.panel_view.reveal();
@@ -2050,7 +2059,7 @@ fn read_log_tail(path: &str, max_lines: usize, max_bytes: u64) -> std::io::Resul
         file.seek(SeekFrom::Start(offset))?;
     }
     let mut buf = Vec::new();
-    file.read_to_end(&mut buf)?;
+    file.take(max_bytes).read_to_end(&mut buf)?;
     let text = String::from_utf8_lossy(&buf);
     let mut lines: Vec<&str> = text.lines().collect();
     if offset > 0 && !lines.is_empty() {

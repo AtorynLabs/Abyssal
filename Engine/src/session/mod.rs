@@ -303,6 +303,9 @@ pub struct SessionState {
     /// Cancel flag of an active synchronous or manual compaction (separate from
     /// `cancel` so cancelling compact never stops active tools or turns).
     pub(crate) compact_cancel: Mutex<Option<Arc<AtomicBool>>>,
+    /// Per-turn skip flag set when the user chooses "Continue without compacting"
+    /// under `compact.confirm = "always"`, cleared at the start of the next user turn.
+    pub(crate) compact_declined_turn: AtomicBool,
     /// Tracks the workspace directory across live renames on all OSes.
     workspace_watch: Mutex<crate::platform::WorkspaceHandle>,
 }
@@ -417,6 +420,7 @@ impl SessionState {
             compaction_seq: std::sync::atomic::AtomicU64::new(0),
             parallel_compact: Mutex::new(None),
             compact_cancel: Mutex::new(None),
+            compact_declined_turn: AtomicBool::new(false),
             workspace_watch: Mutex::new(crate::platform::WorkspaceHandle::open(Path::new(
                 &project_for_watch,
             ))),
@@ -760,6 +764,11 @@ impl SessionState {
         if !cancelled && panic::lock(&self.admission).compact {
             panic::lock(&self.admission).compact = false;
             cancelled = true;
+        }
+        if cancelled && !self.cancel.load(Ordering::Acquire) {
+            if let Ok(mut held) = self.cancel_reason.lock() {
+                *held = "the stop key".to_string();
+            }
         }
         cancelled
     }

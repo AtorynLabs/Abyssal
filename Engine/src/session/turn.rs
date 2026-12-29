@@ -1137,6 +1137,7 @@ fn drive(
     // whether it worked or not.
     let mut made: std::collections::HashMap<(String, String), usize> =
         std::collections::HashMap::new();
+    st.compact_declined_turn.store(false, Ordering::Release);
 
     loop {
         if st.cancel.load(Ordering::Relaxed) {
@@ -1238,6 +1239,14 @@ fn drive(
         // This snapshot also owns the accounting and tool-policy context for the
         // response, even if the user changes the selection again while it streams.
         let mut settings = st.settings();
+        let vision_capable = {
+            let settings_guard = panic::lock(&rt.settings);
+            settings_guard
+                .providers
+                .get(&settings.provider)
+                .and_then(|p| p.model(&settings.model))
+                .is_some_and(|m| m.modalities.iter().any(|md| md == "image"))
+        };
         // Before the request is built, not after it fails: a transcript that has
         // outgrown the model's window is rejected outright, and the rejection
         // arrives after the call was already paid for. A summariser that fails
@@ -2063,10 +2072,11 @@ fn drive(
                         &call.args,
                         call.refusal.take(),
                         &settings,
+                        vision_capable,
                     );
                     vec![settle_and_report_call(rt, st, call, batch_times[0], result)]
                 }
-                _ => run_together(rt, st, turn, batch, &batch_times, &settings),
+                _ => run_together(rt, st, turn, batch, &batch_times, &settings, vision_capable),
             };
             for ((call, times), settled) in batch.iter().zip(batch_times).zip(settled_batch) {
                 let SettledCall {
@@ -2275,6 +2285,7 @@ fn run_together(
     batch: &[PlannedCall],
     batch_times: &[usize],
     model_settings: &crate::settings::ModelSettings,
+    vision_capable: bool,
 ) -> Vec<SettledCall> {
     let width = batch.len();
     let announced: Vec<std::sync::Mutex<Option<Result<call::PreAnnounced<'_>>>>> = batch
@@ -2307,6 +2318,7 @@ fn run_together(
                             &call.args,
                             pre,
                             model_settings,
+                            vision_capable,
                         )
                     })
                     .unwrap_or_else(Err),

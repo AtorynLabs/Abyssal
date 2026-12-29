@@ -27,6 +27,10 @@ pub struct DraftSignal {
     pub session: Option<i64>,
     #[serde(default)]
     pub epoch: u64,
+    #[serde(default)]
+    pub drafts_len: u64,
+    #[serde(default)]
+    pub drafts_mtime_ns: u64,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -106,6 +110,8 @@ pub struct Draft {
     pub project: String,
     pub generation: u64,
     #[serde(default)]
+    pub epoch: u64,
+    #[serde(default)]
     pub updated_at: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub promoted_session: Option<i64>,
@@ -140,7 +146,10 @@ pub struct Drafts {
 
 enum ParseOutcome {
     Ok(Registry),
-    Partial { registry: Registry, dropped: usize },
+    Partial {
+        registry: Registry,
+        dropped_keys: Vec<String>,
+    },
     Corrupt,
 }
 
@@ -167,14 +176,14 @@ fn parse_registry_tolerant(bytes: &[u8]) -> ParseOutcome {
         return ParseOutcome::Corrupt;
     };
     let mut projects = BTreeMap::new();
-    let mut dropped = 0usize;
+    let mut dropped_keys = Vec::new();
     for (key, value) in map {
         match serde_json::from_value::<ProjectDrafts>(value) {
             Ok(project) => {
                 projects.insert(key, project);
             }
             Err(_) => {
-                dropped += 1;
+                dropped_keys.push(key);
             }
         }
     }
@@ -183,11 +192,27 @@ fn parse_registry_tolerant(bytes: &[u8]) -> ParseOutcome {
         epoch,
         projects,
     };
-    if dropped == 0 {
+    if dropped_keys.is_empty() {
         ParseOutcome::Ok(registry)
     } else {
-        ParseOutcome::Partial { registry, dropped }
+        ParseOutcome::Partial {
+            registry,
+            dropped_keys,
+        }
     }
+}
+
+fn drafts_file_stamp(root: &Path) -> (u64, u64) {
+    let Ok(meta) = std::fs::metadata(root.join("drafts.json")) else {
+        return (0, 0);
+    };
+    let mtime_ns = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos().min(u64::MAX as u128) as u64)
+        .unwrap_or(0);
+    (meta.len(), mtime_ns)
 }
 
 impl Drafts {
@@ -203,22 +228,26 @@ impl Drafts {
         let _lock =
             crate::lock::exclusive(&self.root.join("run/Drafts.lock"), crate::lock::Wait::Yes)?;
         let path = self.root.join("drafts.json");
-        let (existed, mut registry) = match std::fs::read(&path) {
+        let (existed, force_write, mut registry) = match std::fs::read(&path) {
             Ok(bytes) => match parse_registry_tolerant(&bytes) {
-                ParseOutcome::Ok(registry) => (true, registry),
-                ParseOutcome::Partial { registry, dropped } => {
+                ParseOutcome::Ok(registry) => (true, false, registry),
+                ParseOutcome::Partial {
+                    mut registry,
+                    dropped_keys,
+                } => {
                     let aside = self
                         .root
                         .join("backups")
                         .join(format!("Drafts-{}.json", super::now_ms()));
                     std::fs::create_dir_all(aside.parent().expect("backups folder"))?;
                     let _ = std::fs::copy(&path, &aside);
-                    eprintln!(
-                        "rune: skipped {dropped} malformed draft entry(s) in {}; backup saved to {}",
-                        path.display(),
-                        aside.display()
-                    );
-                    (true, registry)
+                    for dropped_key in &dropped_keys {
+                        let _ = std::fs::remove_file(Self::signal_path(&self.root, dropped_key));
+                    }
+                    // Bump epoch and force rewrite so subsequent opens never
+                    // duplicate backups for the same malformed entry.
+                    registry.epoch = super::now_ms().max(1) as u64;
+                    (true, true, registry)
                 }
                 // A registry something else damaged never stops a window from
                 // opening (owner, 2026-10-16): it is kept aside — it may hold
@@ -233,15 +262,11 @@ impl Drafts {
                     std::fs::create_dir_all(aside.parent().expect("backups folder"))?;
                     std::fs::rename(&path, &aside)?;
                     Self::purge_signals(&self.root);
-                    eprintln!(
-                        "rune: drafts.json could not be parsed; moved aside to {} and reset draft signals",
-                        aside.display()
-                    );
                     let fresh = Registry {
                         epoch: super::now_ms().max(1) as u64,
                         ..Default::default()
                     };
-                    (false, fresh)
+                    (false, false, fresh)
                 }
             },
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -250,7 +275,7 @@ impl Drafts {
                     epoch: super::now_ms().max(1) as u64,
                     ..Default::default()
                 };
-                (false, fresh)
+                (false, false, fresh)
             }
             Err(error) => return Err(error.into()),
         };
@@ -258,9 +283,31 @@ impl Drafts {
         registry.drop_empty();
         let result = operation(&mut registry)?;
         let after = serde_json::to_vec(&registry)?;
-        if (!existed && !registry.projects.is_empty()) || (existed && before != after) {
+        if (!existed && !registry.projects.is_empty())
+            || (existed && (force_write || before != after))
+        {
             std::fs::create_dir_all(path.parent().unwrap())?;
             crate::settings::secrets::atomic_write(&path, &super::jsonl::pretty(&registry)?)?;
+        }
+        // Stamp existing signal files with the final on-disk drafts.json length +
+        // mtime so any edit within < 1ms or `cp -p` restore is caught immediately.
+        let (drafts_len, drafts_mtime_ns) = drafts_file_stamp(&self.root);
+        for (key, stored) in &registry.projects {
+            let sig_path = Self::signal_path(&self.root, key);
+            if force_write || before != after || !sig_path.exists() {
+                Self::write_signal(
+                    &self.root,
+                    key,
+                    DraftSignal {
+                        generation: stored.generation,
+                        revision: stored.revision,
+                        session: stored.promoted_session,
+                        epoch: registry.epoch,
+                        drafts_len,
+                        drafts_mtime_ns,
+                    },
+                );
+            }
         }
         Ok(result)
     }
@@ -321,22 +368,20 @@ impl Drafts {
             let _ = std::fs::remove_file(&gen_file);
             return Ok(DraftSignal::default());
         }
-        let externally_modified = match (
-            drafts_meta.modified(),
-            std::fs::metadata(&gen_file).and_then(|m| m.modified()),
-        ) {
-            (Ok(d_mtime), Ok(g_mtime)) => d_mtime
-                .duration_since(g_mtime)
-                .is_ok_and(|delta| delta > std::time::Duration::from_secs(1)),
-            _ => false,
-        };
-        if !externally_modified {
-            if let Ok(bytes) = std::fs::read(&gen_file) {
-                if let Ok(signal) = serde_json::from_slice::<DraftSignal>(&bytes) {
+        let (drafts_len, drafts_mtime_ns) = drafts_file_stamp(&self.root);
+        let externally_modified = match std::fs::read(&gen_file)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<DraftSignal>(&b).ok())
+        {
+            Some(signal) => {
+                if signal.drafts_len == drafts_len && signal.drafts_mtime_ns == drafts_mtime_ns {
                     return Ok(signal);
                 }
+                true
             }
-        }
+            None => true,
+        };
+        let _ = externally_modified;
         self.locked(|registry| {
             if registry.epoch == 0 {
                 registry.epoch = super::now_ms().max(1) as u64;
@@ -349,9 +394,13 @@ impl Drafts {
                     revision: stored.revision,
                     session: stored.promoted_session,
                     epoch: registry.epoch,
+                    drafts_len,
+                    drafts_mtime_ns,
                 })
                 .unwrap_or(DraftSignal {
                     epoch: registry.epoch,
+                    drafts_len,
+                    drafts_mtime_ns,
                     ..DraftSignal::default()
                 });
             Self::write_signal(&self.root, &key, signal);
@@ -382,21 +431,36 @@ impl Drafts {
             let mut updated_at = 0;
             let mut promoted_session = None;
             let mut history = Vec::new();
-            if let Some(stored) = registry.projects.get_mut(&key) {
-                if stored.project != project {
-                    return Err(Error::invalid(
-                        "Draft project identity does not match its canonical path.",
-                    ));
+            if registry.epoch == 0 {
+                registry.epoch = super::now_ms().max(1) as u64;
+            }
+            let mismatch = registry
+                .projects
+                .get(&key)
+                .is_some_and(|stored| stored.project != project);
+            if mismatch {
+                // Quarantine a hand-edited mismatched entry instead of locking /new forever.
+                if let Some(bad) = registry.projects.remove(&key) {
+                    let aside = self
+                        .root
+                        .join("backups")
+                        .join(format!("Drafts-mismatch-{}.json", super::now_ms()));
+                    let _ = std::fs::create_dir_all(aside.parent().expect("backups folder"));
+                    if let Ok(bytes) = serde_json::to_vec_pretty(&bad) {
+                        let _ = std::fs::write(&aside, bytes);
+                    }
+                    let _ = std::fs::remove_file(Self::signal_path(&self.root, &key));
                 }
+                registry.epoch = super::now_ms().max(1) as u64;
+            }
+            if let Some(stored) = registry.projects.get_mut(&key) {
                 generation = stored.generation;
                 updated_at = stored.updated_at;
                 promoted_session = stored.promoted_session;
-                let mut signal_dirty = false;
                 if let Some(ref mut shared) = stored.shared {
                     if shared.restore(Path::new(&project)) {
                         stored.revision = stored.revision.saturating_add(1);
                         shared.revision = stored.revision;
-                        signal_dirty = true;
                     }
                 }
                 for entry in &mut stored.entries {
@@ -421,18 +485,19 @@ impl Drafts {
                         composer.cleared = true;
                     }
                 }
-                if signal_dirty || registry.epoch > 0 {
-                    Self::write_signal(
-                        &self.root,
-                        &key,
-                        DraftSignal {
-                            generation,
-                            revision: stored.revision,
-                            session: promoted_session,
-                            epoch: registry.epoch,
-                        },
-                    );
-                }
+                let (drafts_len, drafts_mtime_ns) = drafts_file_stamp(&self.root);
+                Self::write_signal(
+                    &self.root,
+                    &key,
+                    DraftSignal {
+                        generation,
+                        revision: stored.revision,
+                        session: promoted_session,
+                        epoch: registry.epoch,
+                        drafts_len,
+                        drafts_mtime_ns,
+                    },
+                );
             } else {
                 // Reconcile orphaned `.gen` file when this project is absent
                 // from the authoritative `drafts.json` registry.
@@ -442,6 +507,7 @@ impl Drafts {
                 token,
                 project,
                 generation,
+                epoch: registry.epoch,
                 updated_at,
                 promoted_session,
                 composer,
@@ -534,6 +600,7 @@ impl Drafts {
             if registry.epoch == 0 {
                 registry.epoch = super::now_ms().max(1) as u64;
             }
+            let (drafts_len, drafts_mtime_ns) = drafts_file_stamp(&self.root);
             Self::write_signal(
                 &self.root,
                 &key,
@@ -542,10 +609,13 @@ impl Drafts {
                     revision: stored.revision,
                     session: stored.promoted_session,
                     epoch: registry.epoch,
+                    drafts_len,
+                    drafts_mtime_ns,
                 },
             );
             Ok(Draft {
                 composer,
+                epoch: registry.epoch,
                 updated_at: stored.updated_at,
                 promoted_session: stored.promoted_session,
                 history: stored.entries.clone(),
@@ -633,6 +703,7 @@ fn clear_shared(
         if registry.epoch == 0 {
             registry.epoch = super::now_ms().max(1) as u64;
         }
+        let (drafts_len, drafts_mtime_ns) = drafts_file_stamp(root);
         Drafts::write_signal(
             root,
             key,
@@ -641,6 +712,8 @@ fn clear_shared(
                 revision: stored.revision,
                 session: stored.promoted_session,
                 epoch: registry.epoch,
+                drafts_len,
+                drafts_mtime_ns,
             },
         );
     }
@@ -1096,6 +1169,8 @@ mod tests {
                 revision: 2,
                 session: Some(99),
                 epoch: 123,
+                drafts_len: 0,
+                drafts_mtime_ns: 0,
             })
             .unwrap(),
         )

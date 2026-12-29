@@ -37,6 +37,7 @@ impl super::App {
         self.status
             .as_deref()
             .or(self.retry_status.as_deref())
+            .or(self.compact_status.as_deref())
             .or((self.compacting.is_some() || self.pending_compact)
                 .then_some("Compacting session history… · Esc 2x to cancel compact"))
     }
@@ -195,6 +196,12 @@ impl super::App {
     }
 
     fn retry_at(&mut self, text: Option<String>, now: Instant) {
+        // Clear an earlier sub-agent warning toast when an Orchestrator retry
+        // countdown arrives so the parent's active retry is never preempted.
+        if text.is_some() && self.status.as_deref().is_some_and(|s| s.starts_with('[')) {
+            self.status = None;
+            self.status_at = None;
+        }
         if self.retry_status.is_none() && text.is_some() && self.status.is_none() {
             self.footer.retry_at = Some(now);
         }

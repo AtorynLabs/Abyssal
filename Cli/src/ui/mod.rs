@@ -312,6 +312,15 @@ pub struct QueuedPrompt {
     pub first_user_block: usize,
 }
 
+/// Delayed 2-tap Esc action waiting out a short hold-verification window on
+/// non-Kitty terminals so key auto-repeat cancels the stop before it fires.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PendingEscAction {
+    CancelCompact,
+    StopTurn,
+    CancelQuestions,
+}
+
 /// A background notification shown pinned at the tail while a turn is in flight,
 /// awaiting adoption when the engine drains it into `Event::TurnStart`.
 #[derive(Clone, Debug)]
@@ -767,6 +776,22 @@ pub struct App {
     pub compact_stop_armed_at: Option<Instant>,
     /// Timestamp when Esc last dismissed an overlay/panel/modal (cooldown prevents bleed).
     pub esc_dismissed_at: Option<Instant>,
+    /// Universal non-Kitty hold-key detector for Esc.
+    pub esc_last_at: Option<Instant>,
+    pub esc_hold_until: Option<Instant>,
+    pub pending_esc_confirm: Option<(PendingEscAction, Instant)>,
+    /// Universal non-Kitty hold-key detector for Ctrl+C.
+    pub ctrl_c_last_at: Option<Instant>,
+    pub ctrl_c_hold_until: Option<Instant>,
+    pub pending_quit_confirm: Option<Instant>,
+    /// Dedicated compaction batch progress (never collides with main-turn `retry_status`).
+    pub compact_status: Option<String>,
+    /// True after Tier-1 Esc 2x cancelled compact until the engine confirms inactive.
+    pub compact_cancelling: bool,
+    /// Tracks the workspace directory while in draft mode (no detached host yet).
+    workspace_watch: Option<runeengine::platform::WorkspaceHandle>,
+    workspace_poll_at: Option<Instant>,
+    workspace_missing_noted: bool,
     /// Whether the event currently being dispatched came from OS key auto-repeat.
     pub key_is_repeat: bool,
     /// Enforce inter-tap bounce and post-overlay cooldown guards (true in live terminals).
@@ -1287,11 +1312,28 @@ pub fn run_with_term(
     let mut owed = false;
     let mut sized_terminal: Option<(i64, u16, u16)> = None;
 
+    let workspace_poll_enabled = terminal.is_some();
     while !app.quit {
         let previous_session = app.session;
-        let msg = match rx.recv() {
-            Ok(m) => m,
-            Err(_) => break,
+        let msg = if app.pending_esc_confirm.is_some()
+            || app.pending_quit_confirm.is_some()
+            || workspace_poll_enabled
+        {
+            let wait = if app.pending_esc_confirm.is_some() || app.pending_quit_confirm.is_some() {
+                Duration::from_millis(20)
+            } else {
+                Duration::from_millis(250)
+            };
+            match rx.recv_timeout(wait) {
+                Ok(m) => m,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => Msg::Tick,
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        } else {
+            match rx.recv() {
+                Ok(m) => m,
+                Err(_) => break,
+            }
         };
         let is_wheel_burst = matches!(
             &msg,
@@ -1640,6 +1682,21 @@ pub fn run_with_term(
         // promotion into its session or pull a peer's edit while this window
         // is only being looked at (Poin 6).
         app.poll_draft_signal(&mut d);
+        if app.flush_pending_confirms(&mut d) {
+            repaint = true;
+        }
+        if app.poll_draft_workspace(&mut d, false) {
+            repaint = true;
+        }
+        if d.client.is_none() && app.session.is_some() {
+            let due = app
+                .workspace_poll_at
+                .is_none_or(|t| t.elapsed() >= Duration::from_millis(500));
+            if due {
+                app.workspace_poll_at = Some(Instant::now());
+                d.engine.poll_workspaces();
+            }
+        }
         if !app.composition.submits.is_empty() && app.composition.flight.is_none() {
             app.send_submits(&mut d);
         }
@@ -2381,6 +2438,13 @@ impl App {
             permission: permission::State::default(),
             session,
             composition: composer::State::default(),
+            workspace_watch: {
+                let p = std::path::Path::new(&project);
+                (session.is_none() && p.is_dir())
+                    .then(|| runeengine::platform::WorkspaceHandle::open(p))
+            },
+            workspace_poll_at: None,
+            workspace_missing_noted: false,
             project,
             mode: "ask".into(),
             settings: Value::Null,
@@ -2493,6 +2557,14 @@ impl App {
             compact_stop_armed: false,
             compact_stop_armed_at: None,
             esc_dismissed_at: None,
+            esc_last_at: None,
+            esc_hold_until: None,
+            pending_esc_confirm: None,
+            ctrl_c_last_at: None,
+            ctrl_c_hold_until: None,
+            pending_quit_confirm: None,
+            compact_status: None,
+            compact_cancelling: false,
             key_is_repeat: false,
             confirm_debounce: true,
             resync: false,
@@ -3350,8 +3422,16 @@ impl App {
         self.busy = false;
         self.turn_started = None;
         self.label.clear();
+        let kept_relocation = if !branch_switched {
+            self.questions.take().filter(|q| q.is_relocation())
+        } else {
+            None
+        };
         self.pending = None;
-        self.questions = None;
+        self.questions = kept_relocation;
+        if self.questions.is_some() {
+            self.label = "Waiting on you".into();
+        }
         self.mcp_input = None;
         self.retry_status = None;
         self.reset_footer_for_view();
@@ -3997,7 +4077,7 @@ impl App {
             && self.panel != Panel::Logs
             && !matches!(
                 entry.source.as_str(),
-                "retry" | "compact_retry" | "title_retry" | "classifier_retry"
+                "retry" | "compact_retry" | "title_retry" | "classifier_retry" | "sanitizer_retry"
             )
         {
             let is_sub_agent = entry.source.starts_with("sub_agent");
@@ -4006,7 +4086,7 @@ impl App {
             } else {
                 let preview = if is_sub_agent {
                     let tag = entry.source.strip_prefix("sub_agent:").unwrap_or("sa");
-                    format!("[{tag}] {}", ansi::truncate(&entry.message, 46))
+                    format!("[{tag}] {}", ansi::truncate(&entry.message, 84))
                 } else {
                     ansi::truncate(&entry.message, 50)
                 };
@@ -4027,7 +4107,11 @@ impl App {
         }
         self.logs.push(entry);
         let overflow = self.logs.len().saturating_sub(LOG_LINES);
-        self.logs.drain(..overflow);
+        if overflow > 0 {
+            for dropped in self.logs.drain(..overflow) {
+                self.log_open.remove(&Self::log_key(&dropped));
+            }
+        }
     }
 
     /// Open the context panel, asking the engine what the model holds.
@@ -4854,6 +4938,10 @@ impl App {
         if self.sidebar && !active_slow_scroll && (before / 60 != self.frame / 60) {
             changed = true;
         }
+        // Release idle allocator arenas roughly once per minute in the UI process.
+        if !self.working() && self.frame > 0 && self.frame.is_multiple_of(1800) {
+            runeengine::platform::trim_heap();
+        }
         if self.panel == Panel::Shells && self.running_shells > 0 {
             if before / 10 != self.frame / 10 {
                 changed = true;
@@ -4963,6 +5051,148 @@ impl App {
         }
 
         changed
+    }
+
+    /// Execute any non-Kitty 2-tap Esc / Ctrl+C confirmation once its short
+    /// hold-verification window expires without another repeat arriving.
+    pub(super) fn flush_pending_confirms(&mut self, d: &mut Driver) -> bool {
+        let now = Instant::now();
+        let mut changed = false;
+        if let Some((action, deadline)) = self.pending_esc_confirm {
+            if now >= deadline {
+                self.pending_esc_confirm = None;
+                match action {
+                    PendingEscAction::CancelCompact => {
+                        self.fire_compact_cancel(d);
+                    }
+                    PendingEscAction::StopTurn => {
+                        self.stop_or_quit(d);
+                    }
+                    PendingEscAction::CancelQuestions => {
+                        questions::cancel_questions_now(self, d, now);
+                    }
+                }
+                changed = true;
+            }
+        }
+        if let Some(deadline) = self.pending_quit_confirm {
+            if now >= deadline {
+                self.pending_quit_confirm = None;
+                self.quit = true;
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// Keep draft mode's workspace path in sync when its project folder is
+    /// renamed or deleted before the first message creates a detached host.
+    /// Returns `true` when the UI state changed.
+    pub(super) fn poll_draft_workspace(&mut self, d: &mut Driver, force: bool) -> bool {
+        if self.session.is_some() {
+            return false;
+        }
+        if !force
+            && self
+                .workspace_poll_at
+                .is_some_and(|t| t.elapsed() < Duration::from_millis(500))
+        {
+            return false;
+        }
+        self.workspace_poll_at = Some(Instant::now());
+        if self.workspace_watch.is_none() {
+            let p = std::path::Path::new(&self.project);
+            if p.is_dir() {
+                self.workspace_watch = Some(runeengine::platform::WorkspaceHandle::open(p));
+            } else {
+                if !self.workspace_missing_noted {
+                    self.workspace_missing_noted = true;
+                    self.note(format!(
+                        "Project folder '{}' no longer exists — restore or relocate it before sending.",
+                        self.project
+                    ));
+                    return true;
+                }
+                return false;
+            }
+        }
+        let state = self.workspace_watch.as_ref().unwrap().check();
+        match state {
+            runeengine::platform::WorkspaceState::Same => {
+                self.workspace_missing_noted = false;
+                false
+            }
+            runeengine::platform::WorkspaceState::Moved(new_path) => {
+                let new_canon = runeengine::platform::canonical(&new_path).unwrap_or(new_path);
+                let new_str = new_canon.to_string_lossy().into_owned();
+                if new_str == self.project {
+                    self.workspace_watch =
+                        Some(runeengine::platform::WorkspaceHandle::open(&new_canon));
+                    return false;
+                }
+                let preserved_input = self.input.clone();
+                let preserved_cursor = self.cursor;
+                let preserved_attached = self.attached.clone();
+                let preserved_mode = self.mode.clone();
+                let preserved_settings = self.settings["settings"].clone();
+                let old_token = self.composition.draft.as_ref().map(|dr| dr.token.clone());
+
+                self.begin_transition("Switching workspace", Duration::from_millis(300));
+                if let Some(t) = self.transition.as_mut() {
+                    t.done = true;
+                }
+                let _ = std::env::set_current_dir(&new_canon);
+                self.project = new_str.clone();
+                self.workspace_watch =
+                    Some(runeengine::platform::WorkspaceHandle::open(&new_canon));
+                self.workspace_missing_noted = false;
+
+                if let Ok(data) = d.local(Command::DraftOpen {
+                    id: 0,
+                    project: new_str.clone(),
+                    token: old_token,
+                }) {
+                    if let Ok(mut draft) = serde_json::from_value::<runeengine::store::drafts::Draft>(
+                        data["draft"].clone(),
+                    ) {
+                        draft.composer.text = preserved_input.clone();
+                        draft.composer.cursor = preserved_cursor.min(preserved_input.len());
+                        draft.composer.mode = preserved_mode.clone();
+                        if let Ok(ms) = serde_json::from_value(preserved_settings) {
+                            draft.composer.settings = ms;
+                        }
+                        self.composition.draft = Some(draft);
+                    }
+                    if let Some(settings) = data.get("settings") {
+                        self.take_settings(settings.clone());
+                    }
+                    if let Some(skills) = data.get("skills").and_then(|v| v.as_array()) {
+                        self.skill_names = skills
+                            .iter()
+                            .filter_map(|v| v.as_str().map(String::from))
+                            .collect();
+                    }
+                }
+                self.input = preserved_input;
+                self.cursor = preserved_cursor.min(self.input.len());
+                self.attached = preserved_attached;
+                self.mode = preserved_mode;
+                self.transcript_dirty = true;
+                self.note(format!("Workspace moved to {}", new_str));
+                true
+            }
+            runeengine::platform::WorkspaceState::Missing => {
+                if !self.workspace_missing_noted {
+                    self.workspace_missing_noted = true;
+                    self.note(format!(
+                        "Project folder '{}' no longer exists — restore or relocate it before sending.",
+                        self.project
+                    ));
+                    return true;
+                }
+                false
+            }
+        }
     }
 
     pub fn begin_transition(&mut self, label: impl Into<String>, min_dwell: Duration) {
@@ -5354,15 +5584,22 @@ impl App {
             }
         };
         // Asked for the session's view and not given it yet: this event is
-        // before the answer in the stream, so it is inside the answer.
+        // before the answer in the stream, so it is inside the answer — except
+        // engine-level relocation wizards, which live outside `live.events`.
         if self.awaiting_view
             && !matches!(
-                event,
+                &event,
                 Event::Ack { .. }
                     | Event::HostUpgrading { .. }
                     | Event::Upgrading
                     | Event::Ready { .. }
             )
+            && !matches!(
+                &event,
+                Event::QuestionsRequest { action, .. }
+                    if action == "workspace_relocate" || action == "workspace_relocate_continue"
+            )
+            && !matches!(&event, Event::QuestionsResolved { .. })
         {
             return;
         }
@@ -5410,6 +5647,12 @@ impl App {
                     };
                     self.begin_transition(title, Duration::from_millis(350));
                 } else if let Some(dest) = to.filter(|s| !s.is_empty()) {
+                    let _ = std::env::set_current_dir(&dest);
+                    let p = std::path::Path::new(&dest);
+                    if p.is_dir() {
+                        self.workspace_watch = Some(runeengine::platform::WorkspaceHandle::open(p));
+                    }
+                    self.workspace_missing_noted = false;
                     self.project = dest;
                     self.pending_rewind_reload = true;
                     self.transcript_dirty = true;
@@ -5440,9 +5683,13 @@ impl App {
                 }
             }
             Event::QuestionsRequest {
-                req, id, questions, ..
+                req,
+                id,
+                action,
+                questions,
+                ..
             } => {
-                self.questions = Some(questions::State::new(req, questions));
+                self.questions = Some(questions::State::new(req, questions).with_action(action));
                 self.label = "Waiting on you".into();
                 if let Some(tool) = self
                     .blocks
@@ -5901,7 +6148,7 @@ impl App {
                 attempt,
                 of,
                 wait_ms,
-                rotated,
+                rotated: _,
                 reason,
                 per_key,
                 key,
@@ -5931,10 +6178,7 @@ impl App {
                 // already looking; a key change also leaves a line in the
                 // transcript, because it explains why the same request is
                 // suddenly served by another account.
-                self.set_retry_status(Some(text.clone()));
-                if rotated {
-                    self.note(text);
-                }
+                self.set_retry_status(Some(text));
             }
             // Capturing an edit is not a status message or an undo shortcut.
             // The person opens /undo when they want the checkpoint history.
@@ -5957,33 +6201,39 @@ impl App {
                 ..
             } => {
                 if active {
+                    if self.compact_cancelling {
+                        return;
+                    }
                     self.pending_compact = false;
                     self.compacting = Some(Self::instant_at(at));
                     self.compacting_id = (!id.is_empty()).then_some(id.clone());
                     if batch > 0 {
                         // A batched summary can run for minutes; the count is the
                         // difference between "working" and "hung" (owner,
-                        // 2026-11-07).
+                        // 2026-11-07). Keep it in `compact_status` so it never
+                        // overwrites main-turn `retry_status` and always shows
+                        // the Esc 2x cancel hint.
                         let tag = if id.is_empty() {
                             String::new()
                         } else {
                             format!(" ({id})")
                         };
-                        self.set_retry_status(Some(format!(
-                            "Compacting{tag} · batch {batch} · {remaining} source{} left",
+                        self.compact_status = Some(format!(
+                            "Compacting{tag} · batch {batch} · {remaining} source{} left · Esc 2x to cancel compact",
                             if remaining == 1 { "" } else { "s" }
-                        )));
+                        ));
                     }
                 } else if id.is_empty()
                     || self.compacting_id.is_none()
                     || self.compacting_id.as_deref() == Some(id.as_str())
                 {
                     self.pending_compact = false;
+                    self.compact_cancelling = false;
                     self.compacting = None;
                     self.compacting_id = None;
                     self.compact_stop_armed = false;
                     self.compact_stop_armed_at = None;
-                    self.retry_status = None;
+                    self.compact_status = None;
                 }
             }
             // One thin line where the summary took over; placed at the
@@ -6115,8 +6365,12 @@ impl App {
                 self.turn_steps = 0;
                 self.turn_started = None;
                 self.pending = None;
-                self.questions = None;
-                self.label.clear();
+                if !self.questions.as_ref().is_some_and(|q| q.is_relocation()) {
+                    self.questions = None;
+                    self.label.clear();
+                } else {
+                    self.label = "Waiting on you".into();
+                }
                 let now = Instant::now();
                 for tool in self.blocks.iter_mut().filter_map(Block::tool_mut) {
                     if !tool.state.finished() {
@@ -6810,28 +7064,40 @@ impl App {
                 match status {
                     "compacted" => {
                         self.pending_compact = false;
+                        self.compact_cancelling = false;
+                        self.compact_status = None;
                         self.note("Session history compacted");
                         self.transcript_dirty = true;
                     }
                     // The engine started it alongside the running step (Poin 13).
                     "parallel" => {
-                        self.pending_compact = true;
-                        self.note("Compaction is running in parallel with the current step");
+                        if !self.compact_cancelling {
+                            self.pending_compact = true;
+                            self.note("Compaction running in parallel · Esc 2x to cancel compact");
+                        }
                     }
                     "queued" => {
-                        self.pending_compact = true;
-                        self.note("Compaction queued — it completes at the current step boundary");
+                        if !self.compact_cancelling {
+                            self.pending_compact = true;
+                            self.note("Compaction queued · Esc 2x to cancel compact");
+                        }
                     }
                     "started" => {
-                        self.pending_compact = true;
-                        self.note("Compacting session history…");
+                        if !self.compact_cancelling {
+                            self.pending_compact = true;
+                            self.note("Compacting session history… · Esc 2x to cancel compact");
+                        }
                     }
                     "nothing_to_compact" => {
                         self.pending_compact = false;
+                        self.compact_cancelling = false;
+                        self.compact_status = None;
                         self.note("History is already compacted or minimal");
                     }
                     _ => {
                         self.pending_compact = false;
+                        self.compact_cancelling = false;
+                        self.compact_status = None;
                     }
                 }
             }
@@ -9360,6 +9626,7 @@ mod wave3_tests {
             token: "tok".into(),
             project: "/tmp".into(),
             generation: 1,
+            epoch: 0,
             updated_at: 0,
             promoted_session: None,
             composer: base.clone(),
@@ -9995,5 +10262,52 @@ mod wave3_tests {
         assert_eq!(label_fresh, "Starting Rune…");
         assert_eq!(show_fresh, Duration::ZERO);
         assert_eq!(dwell_fresh, Duration::ZERO);
+    }
+
+    #[test]
+    fn relocation_wizard_survives_session_view_and_done() {
+        let mut app = App::for_test();
+        let session = app.session.unwrap();
+        let req = "relocate-continue-1-100".to_string();
+        app.awaiting_view = true;
+        app.on_event(Event::QuestionsRequest {
+            session,
+            id: String::new(),
+            req: req.clone(),
+            action: "workspace_relocate_continue".into(),
+            questions: vec![runeengine::tools::questions::Question {
+                id: "q0".into(),
+                title: "Workspace".into(),
+                question: "Continue the interrupted task?".into(),
+                selection: runeengine::tools::questions::Selection::Single,
+                options: vec![runeengine::tools::questions::OptionItem {
+                    id: "q0o0".into(),
+                    label: "Continue (Recommended)".into(),
+                    description: String::new(),
+                }],
+            }],
+        });
+        assert!(app.questions.as_ref().is_some_and(|q| q.is_relocation()));
+        app.on_event(Event::Done {
+            session,
+            turn: 1,
+            stop: runeengine::proto::StopReason::Cancelled,
+        });
+        assert!(
+            app.questions.as_ref().is_some_and(|q| q.req == req),
+            "Event::Done from cancelling the old turn must not clear the relocation wizard"
+        );
+        app.apply_view(&serde_json::json!({
+            "session": session,
+            "history": [],
+            "toolcalls": [],
+            "live": {"first_turn": null, "events": []}
+        }));
+        assert!(
+            app.questions.as_ref().is_some_and(|q| q.req == req),
+            "SessionView reload after WorkspaceSwitching must not clear the relocation wizard"
+        );
+        app.on_event(Event::QuestionsResolved { session, req });
+        assert!(app.questions.is_none());
     }
 }

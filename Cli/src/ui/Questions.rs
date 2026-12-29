@@ -38,6 +38,7 @@ struct Draft {
 
 pub struct State {
     pub req: String,
+    pub action: String,
     questions: Vec<Question>,
     drafts: Vec<Draft>,
     current: usize,
@@ -65,9 +66,17 @@ pub struct State {
 }
 
 impl State {
+    pub fn is_relocation(&self) -> bool {
+        matches!(
+            self.action.as_str(),
+            "workspace_relocate" | "workspace_relocate_continue"
+        )
+    }
+
     pub fn new(req: String, questions: Vec<Question>) -> Self {
         Self {
             req,
+            action: String::new(),
             // One toggle per option plus the write-your-own row, sized to the
             // question it serves: options are not capped, so nothing here may
             // assume a maximum.
@@ -99,6 +108,11 @@ impl State {
             esc_armed_at: None,
             collapsed: false,
         }
+    }
+
+    pub fn with_action(mut self, action: String) -> Self {
+        self.action = action;
+        self
     }
 
     /// Whether the modal's own list is taller than the room it was given, as of
@@ -476,6 +490,42 @@ impl State {
 /// on the keyboard now belong to the caret while the custom field is focused:
 /// the wheel and the key are different gestures about different things, and
 /// one must not borrow the other's meaning.
+pub(super) fn cancel_questions_now(app: &mut App, driver: &mut Driver, now: Instant) {
+    let Some(state) = app.questions.as_mut() else {
+        return;
+    };
+    state.esc_armed = false;
+    state.esc_armed_at = None;
+    app.esc_dismissed_at = Some(now);
+    let req = state.req.clone();
+    let action = state.action.clone();
+    let Some(session) = app.session else {
+        return;
+    };
+    driver.ask(|id| Command::QuestionsReply {
+        id,
+        session,
+        req,
+        reply: Reply::Cancelled,
+    });
+    // Non-turn wizards handle Reply::Cancelled cleanly without aborting an unrelated turn.
+    if !matches!(
+        action.as_str(),
+        "workspace_relocate"
+            | "workspace_relocate_continue"
+            | "compact_confirm"
+            | "Confirm overflow compaction"
+            | "Confirm auto-compaction"
+    ) {
+        driver.ask(|id| Command::Cancel {
+            id,
+            session,
+            call: None,
+            compact_only: false,
+        });
+    }
+}
+
 pub fn wheel(app: &mut App, up: bool, multiplier: usize) {
     let Some(state) = app.questions.as_mut() else {
         return;
@@ -492,7 +542,16 @@ pub fn key(app: &mut App, key: &Key, driver: &mut Driver) {
     if matches!(key, Key::Esc) {
         if let Some(state) = &mut app.questions {
             let now = Instant::now();
-            if app.key_is_repeat {
+            if app.key_is_repeat
+                || (app.confirm_debounce && app.esc_hold_until.is_some_and(|until| now < until))
+            {
+                return;
+            }
+            if app.confirm_debounce
+                && app.esc_dismissed_at.is_some_and(|at| {
+                    now.saturating_duration_since(at) < std::time::Duration::from_millis(250)
+                })
+            {
                 return;
             }
             let min_gap = if app.confirm_debounce {
@@ -513,23 +572,14 @@ pub fn key(app: &mut App, key: &Key, driver: &mut Driver) {
             if armed {
                 state.esc_armed = false;
                 state.esc_armed_at = None;
-                app.esc_dismissed_at = Some(now);
-                let req = state.req.clone();
-                let Some(session) = app.session else {
+                if app.confirm_debounce && !super::input::kitty_events_seen() {
+                    app.pending_esc_confirm = Some((
+                        super::PendingEscAction::CancelQuestions,
+                        now + std::time::Duration::from_millis(95),
+                    ));
                     return;
-                };
-                driver.ask(|id| Command::QuestionsReply {
-                    id,
-                    session,
-                    req,
-                    reply: Reply::Cancelled,
-                });
-                driver.ask(|id| Command::Cancel {
-                    id,
-                    session,
-                    call: None,
-                    compact_only: false,
-                });
+                }
+                cancel_questions_now(app, driver, now);
             } else if !too_soon {
                 state.esc_armed = true;
                 state.esc_armed_at = Some(now);
@@ -566,6 +616,7 @@ pub fn key(app: &mut App, key: &Key, driver: &mut Driver) {
     };
     state.esc_armed = false;
     state.esc_armed_at = None;
+    app.pending_esc_confirm = None;
     if let Key::Mouse(mouse) = key {
         match mouse.kind {
             Click::Release => {

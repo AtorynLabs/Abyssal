@@ -93,6 +93,10 @@ impl Term {
             && is_tty()
             && std::env::var("TERM").unwrap_or_default() != "dumb"
         {
+            // Push Kitty keyboard protocol (disambiguate + report event types:
+            // press/repeat/release) so held Esc/Ctrl+C/Enter are distinguishable
+            // from deliberate double-taps without guessing.
+            out.write_all(b"\x1b[>3u")?;
             let (vs16_widens, modern_wide, typed) = probe_emoji_widths(&mut out);
             super::ansi::set_emoji_widths(vs16_widens, modern_wide);
             if !typed.is_empty() {
@@ -168,7 +172,7 @@ pub fn set_mouse(on: bool) {
 /// crash that leaves the mouse reporting turns the user's shell into a stream of
 /// escape codes — the worst possible moment to have got this list wrong twice.
 const RELEASE: &[u8] =
-    b"\x1b[0 q\x1b[?1000l\x1b[?1002l\x1b[?1006l\x1b[?1007l\x1b[?2004l\x1b[?2026l\x1b[?25h\x1b[?7h\x1b[?1049l";
+    b"\x1b[<u\x1b[0 q\x1b[?1000l\x1b[?1002l\x1b[?1006l\x1b[?1007l\x1b[?2004l\x1b[?2026l\x1b[?25h\x1b[?7h\x1b[?1049l";
 
 #[cfg(test)]
 thread_local! {
@@ -345,23 +349,37 @@ pub fn wait_close_key() {
 }
 
 /// Probe the terminal's rendered cell widths for VS16 (`U+2139+U+FE0F`) and
-/// modern emoji (`U+1F6D1`) using CPR (`ESC [ 6 n`) with a strict 60 ms deadline
-/// per measurement. Returns `(vs16_widens, modern_wide, leftover_typed_bytes)`.
+/// modern emoji (`U+1F6D1`) using CPR (`ESC [ 6 n`) with a timeout bounded to
+/// `ui.color_probe_timeout` (clamped 80–250 ms) so SSH/xterm.js hops respond cleanly.
+/// Always clears the scratch line even on timeout. Returns
+/// `(vs16_widens, modern_wide, leftover_typed_bytes)`.
 #[cfg(not(test))]
 fn probe_emoji_widths(out: &mut std::io::Stdout) -> (bool, bool, Vec<u8>) {
+    let ms = super::runtime_configuration()
+        .number("ui.color_probe_timeout")
+        .clamp(80, 250);
+    let timeout = std::time::Duration::from_millis(ms);
     let mut leftover = Vec::new();
     let measure =
         |sample: &str, out: &mut std::io::Stdout, leftover: &mut Vec<u8>| -> Option<usize> {
-            out.write_all(b"\r\x1b[K\x1b[6n").ok()?;
-            out.flush().ok()?;
-            let start_col = read_cpr_col(leftover, std::time::Duration::from_millis(60))?;
-            out.write_all(sample.as_bytes()).ok()?;
-            out.write_all(b"\x1b[6n").ok()?;
-            out.flush().ok()?;
-            let end_col = read_cpr_col(leftover, std::time::Duration::from_millis(60))?;
+            // Drain any stale CPR before starting the next measurement so a late
+            // answer from a timed-out probe cannot desync start_col/end_col.
+            while let Some((_, start, end)) = take_cpr(leftover) {
+                leftover.drain(start..end);
+            }
+            let result = (|| -> Option<usize> {
+                out.write_all(b"\r\x1b[K\x1b[6n").ok()?;
+                out.flush().ok()?;
+                let start_col = read_cpr_col(leftover, timeout)?;
+                out.write_all(sample.as_bytes()).ok()?;
+                out.write_all(b"\x1b[6n").ok()?;
+                out.flush().ok()?;
+                let end_col = read_cpr_col(leftover, timeout)?;
+                Some(end_col.saturating_sub(start_col))
+            })();
             let _ = out.write_all(b"\r\x1b[K");
             let _ = out.flush();
-            Some(end_col.saturating_sub(start_col))
+            result
         };
     let vs16_widens = match measure("\u{2139}\u{fe0f}", out, &mut leftover) {
         Some(1) => false,

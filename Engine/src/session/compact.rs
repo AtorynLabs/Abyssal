@@ -499,6 +499,8 @@ fn summarise_for(
     use std::sync::Arc;
     let force = !matches!(trigger, Trigger::Threshold);
     if let Some(mut job) = st.take_parallel_compact() {
+        *panic::lock(&st.compact_cancel) = Some(Arc::clone(&job.cancel));
+        let _job_guard = CompactCancelGuard { st };
         let joined = match job.handle.take() {
             Some(handle) => match handle.join() {
                 Ok(res) => res,
@@ -508,14 +510,27 @@ fn summarise_for(
             },
             None => Ok(None),
         };
-        if let Some(prepared) = joined? {
-            if let Some(event) = commit_prepared(rt, st, settings, rows, prepared)? {
-                return Ok(Some(event));
+        drop(_job_guard);
+        match joined {
+            Ok(Some(prepared)) => {
+                if let Some(event) = commit_prepared(rt, st, settings, rows, prepared)? {
+                    return Ok(Some(event));
+                }
             }
+            Ok(None) => {}
+            Err(crate::Error::Cancelled)
+                if job.cancel.load(Ordering::Acquire) && !st.cancel.load(Ordering::Acquire) =>
+            {
+                return Ok(None);
+            }
+            Err(err) => return Err(err),
         }
     }
     // Check `compact.confirm` before invoking the summariser. Manual `/compact`
     // NEVER prompts even when `compact.confirm == "always"`.
+    if matches!(trigger, Trigger::Threshold) && st.compact_declined_turn.load(Ordering::Acquire) {
+        return Ok(None);
+    }
     if !matches!(trigger, Trigger::Manual) {
         let is_overflow = matches!(trigger, Trigger::Overflow);
         let policy = rt.limits.config.text("compact.confirm");
@@ -527,7 +542,10 @@ fn summarise_for(
         if should_ask && compaction_is_due(rt, st, settings, force, rows)? {
             match ask_confirm(rt, st, is_overflow) {
                 Confirm::Proceed => {}
-                Confirm::ContinueWithout => return Ok(None),
+                Confirm::ContinueWithout => {
+                    st.compact_declined_turn.store(true, Ordering::Release);
+                    return Ok(None);
+                }
                 Confirm::Stop | Confirm::Cancelled => return Err(crate::Error::Cancelled),
             }
         }
@@ -542,7 +560,7 @@ fn summarise_for(
         Err(crate::Error::Cancelled)
             if compact_cancel.load(Ordering::Acquire)
                 && !st.cancel.load(Ordering::Acquire)
-                && matches!(trigger, Trigger::Threshold) =>
+                && (matches!(trigger, Trigger::Threshold) || st.is_busy()) =>
         {
             Ok(None)
         }

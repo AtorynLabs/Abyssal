@@ -2377,6 +2377,7 @@ fn sampling_rows(app: &App) -> Vec<Row> {
                 );
                 out.push(
                     Row::new(Kind::Edit(Field::Global(field.key.into())), field.key, disp)
+                        .note("←→ switches and saves")
                         .help(field.help),
                 );
                 continue;
@@ -5274,7 +5275,7 @@ fn layout(
 const ADD_SERVICE_VALUE: usize = 17;
 
 /// Shared column widths for `Settings > Connections` header and data rows so
-/// both align identically at every terminal width `>= 48`.
+/// both align identically without clipping `Serves` at inner widths `>= 60`.
 fn connections_columns(width: usize) -> (usize, usize) {
     let name = if width >= 100 {
         32
@@ -5283,7 +5284,7 @@ fn connections_columns(width: usize) -> (usize, usize) {
     } else {
         22
     };
-    (name, 28)
+    (name, 24)
 }
 
 fn draw_row(row: &Row, selected: bool, width: usize, split_override: Option<usize>) -> Vec<String> {
@@ -5316,9 +5317,9 @@ fn draw_row(row: &Row, selected: bool, width: usize, split_override: Option<usiz
         return lines;
     }
     if matches!(row.kind, Kind::Fact) && label == "Provider" && row.note == "Serves" {
-        if width < 48 {
+        if width < 60 {
             return vec![
-                format!("  {MUTED}{label} · {value} · Serves{RESET}"),
+                format!("  {MUTED}{label} · Keys · State · Serves{RESET}"),
                 String::new(),
             ];
         }
@@ -5367,28 +5368,10 @@ fn draw_row(row: &Row, selected: bool, width: usize, split_override: Option<usiz
             Kind::Navigate(Page::Provider(_)) | Kind::Navigate(Page::AddProvider)
         );
 
-    let mut lines = if is_tabular && width >= 48 {
-        let (base_split_name, base_split_badge) = connections_columns(width);
-        let split_name = if selected {
-            base_split_name.max(ansi::width(&label))
-        } else {
-            base_split_name
-        };
-        let split_badge = if selected {
-            base_split_badge.max(ansi::width(&value))
-        } else {
-            base_split_badge
-        };
-        let name_col = if selected {
-            ansi::pad(&label, split_name)
-        } else {
-            ansi::pad(&ansi::truncate(&label, split_name), split_name)
-        };
-        let badge_col = if selected {
-            ansi::pad(&value, split_badge)
-        } else {
-            ansi::pad(&ansi::truncate(&value, split_badge), split_badge)
-        };
+    let mut lines = if is_tabular && width >= 60 {
+        let (split_name, split_badge) = connections_columns(width);
+        let name_col = ansi::pad(&ansi::truncate(&label, split_name), split_name);
+        let badge_col = ansi::pad(&ansi::truncate(&value, split_badge), split_badge);
         let arrow = if matches!(row.kind, Kind::Navigate(_))
             && !value.ends_with('→')
             && !value.contains('→')
@@ -8404,7 +8387,11 @@ fn save_editor(app: &mut App, d: &mut Driver) {
             let field_kind = field_def.map(|f| f.kind);
 
             if key == "compact.confirm" {
-                let lower = trimmed.to_ascii_lowercase();
+                let lower = if trimmed.is_empty() {
+                    "overflow".to_string()
+                } else {
+                    trimmed.to_ascii_lowercase()
+                };
                 if !["overflow", "always", "never"].contains(&lower.as_str()) {
                     notice(
                         app,
@@ -14637,37 +14624,60 @@ mod tests {
 
     #[test]
     fn connections_columns_aligns_header_and_rows_across_widths() {
-        for width in [40usize, 60, 80, 100, 140] {
+        for width in [44usize, 52, 70, 80, 100, 120] {
             let header = Row {
                 background: theme::palette().bg,
                 color_depth: ansi::depth(),
                 kind: Kind::Fact,
                 label: "Provider".into(),
-                value: "Status".into(),
+                value: format!("{:^4}    {:^16}", "Keys", "State"),
                 note: "Serves".into(),
                 help: String::new(),
             };
-            let item = Row {
+            let short = Row {
                 background: theme::palette().bg,
                 color_depth: ansi::depth(),
                 kind: Kind::Navigate(Page::Provider("OpenAI".into())),
                 label: "OpenAI".into(),
-                value: "[ Connected ]".into(),
-                note: String::new(),
+                value: format!("{:^4}    {:^16}", "2", "Connected"),
+                note: "chat".into(),
                 help: String::new(),
             };
-            let h_lines = draw_row(&header, false, width, None);
-            let r_lines = draw_row(&item, false, width, None);
-            let hp = ansi::plain(&h_lines[0]);
-            let rp = ansi::plain(&r_lines[0]);
-            if width >= 48 {
+            let long_selected = Row {
+                background: theme::palette().bg,
+                color_depth: ansi::depth(),
+                kind: Kind::Navigate(Page::Provider("VeryLongCustomProviderEndpointName".into())),
+                label: "VeryLongCustomProviderEndpointName".into(),
+                value: format!("{:^4}    {:^16}", "1", "Connected"),
+                note: "chat".into(),
+                help: String::new(),
+            };
+            let hp = ansi::plain(&draw_row(&header, false, width, None)[0]);
+            let rp_short = ansi::plain(&draw_row(&short, false, width, None)[0]);
+            let rp_long = ansi::plain(&draw_row(&long_selected, true, width, None)[0]);
+            let col_of = |s: &str, needle: &str| s.find(needle).map(|i| ansi::width(&s[..i]));
+            if width >= 60 {
                 assert_eq!(
-                    hp.find("Status"),
-                    rp.find("[ Connected ]"),
-                    "width {width}: header/row mismatch:\n{hp}\n{rp}"
+                    col_of(&hp, "Keys"),
+                    col_of(&rp_short, "2").map(|c| c.saturating_sub(1)),
+                    "width {width} short row misaligned:\n{hp}\n{rp_short}"
+                );
+                assert_eq!(
+                    col_of(&hp, "Serves"),
+                    col_of(&rp_short, "chat"),
+                    "width {width} short Serves misaligned:\n{hp}\n{rp_short}"
+                );
+                assert_eq!(
+                    col_of(&hp, "Serves"),
+                    col_of(&rp_long, "chat"),
+                    "width {width} long selected row shifted columns:\n{hp}\n{rp_long}"
+                );
+                assert!(
+                    ansi::width(&hp) <= width,
+                    "width {width} header overflowed: {hp}"
                 );
             } else {
-                assert!(hp.contains("Provider") && hp.contains("Status"));
+                assert!(hp.contains("Provider") && hp.contains("Keys") && hp.contains("State"));
             }
         }
     }

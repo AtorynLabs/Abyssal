@@ -37,6 +37,13 @@ impl App {
         self.panel_view.reset();
         self.log_open.clear();
         self.shell_open.clear();
+        if panel != Panel::Shells {
+            self.shells_detail.clear();
+            self.shells_detail.shrink_to_fit();
+        }
+        if panel != Panel::Context {
+            self.context_view = serde_json::Value::Null;
+        }
         self.sub_agent_open = None;
         self.undo_diff = None;
         self.undo_armed = None;

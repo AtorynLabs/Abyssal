@@ -508,7 +508,14 @@ impl Driver {
     pub fn view(&mut self, session: i64) -> Result<Value, String> {
         let before = self.pending_events.len();
         let view = self.call(|id| Command::SessionView { id, session });
-        self.pending_events.truncate(before);
+        if view.is_ok() {
+            // Everything queued prior to SessionView (including immediate wake
+            // notifications fired during resume_branch) is already inside the
+            // returned view snapshot — clear it so it is never replayed twice.
+            self.pending_events.clear();
+        } else {
+            self.pending_events.truncate(before);
+        }
         view
     }
 

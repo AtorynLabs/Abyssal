@@ -594,21 +594,26 @@ impl App {
         if self.session.is_some() {
             return;
         }
-        if self
-            .composition
-            .draft
-            .as_ref()
-            .is_some_and(|current| current.generation > draft.generation)
+        let epoch_changed = self.composition.draft.as_ref().is_some_and(|current| {
+            draft.epoch != 0 && current.epoch != 0 && current.epoch != draft.epoch
+        });
+        if !epoch_changed
+            && self
+                .composition
+                .draft
+                .as_ref()
+                .is_some_and(|current| current.generation > draft.generation)
         {
             return;
         }
         draft.history.sort_by_key(|entry| entry.order);
         let initial = self.composition.draft.is_none();
-        let consumed = self
-            .composition
-            .draft
-            .as_ref()
-            .is_some_and(|old| old.generation != draft.generation);
+        let consumed = !epoch_changed
+            && self
+                .composition
+                .draft
+                .as_ref()
+                .is_some_and(|old| draft.generation > old.generation);
         if consumed {
             // This window held the pre-promotion generation: follow the
             // promotion into its session (Poin 6).
@@ -619,6 +624,10 @@ impl App {
             self.history_index = None;
             self.history_draft.clear();
             self.composition.history_saved = None;
+        } else if epoch_changed {
+            // Registry reset (deleted/repaired drafts.json): adopt the fresh
+            // epoch and generation while preserving what is currently typed.
+            self.composition.authoritative = draft.composer.clone();
         } else if draft.composer.revision > self.composition.authoritative.revision {
             // A peer's edit in the same generation: merge it with whatever is
             // typed here instead of replacing either side (Poin 6).
@@ -688,9 +697,20 @@ impl App {
         let generation = data["generation"].as_u64().unwrap_or(draft.generation);
         let revision = data["revision"].as_u64().unwrap_or(0);
         let session = data["session"].as_i64();
+        let epoch = data["epoch"].as_u64().unwrap_or(0);
+        if epoch != 0 && draft.epoch != 0 && epoch != draft.epoch {
+            // drafts.json was repaired/replaced/deleted: adopt the new epoch
+            // and generation without following any stale promotion.
+            let mut next = draft;
+            next.epoch = epoch;
+            next.generation = generation;
+            next.promoted_session = None;
+            self.composition.draft = Some(next);
+            return;
+        }
         if generation != draft.generation {
-            // A promotion: attach to its session at once (Poin 6).
-            if self.follow_promotion(session) {
+            // Only follow a strictly newer promoted generation in the same epoch.
+            if generation > draft.generation && self.follow_promotion(session) {
                 return;
             }
             // Otherwise the draft moved under this window without a
@@ -698,6 +718,9 @@ impl App {
             // being typed here (Poin 6).
             let mut draft = draft;
             draft.generation = generation;
+            if epoch != 0 {
+                draft.epoch = epoch;
+            }
             self.composition.draft = Some(draft);
             return;
         }
@@ -1588,6 +1611,7 @@ mod tests {
             token: "tok".into(),
             project: "/home/user".into(),
             generation: 0,
+            epoch: 0,
             updated_at: 1,
             promoted_session: None,
             composer: Composer {

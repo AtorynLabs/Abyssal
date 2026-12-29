@@ -466,7 +466,11 @@ fn code_content(language: &str, body: &[String], width: usize) -> super::draw::S
         }
     }
     out.chrome(
-        format!("  {RULE}╰─{}{}", "─".repeat(rest.max(4)), ansi::RESET),
+        format!(
+            "  {RULE}╰─{}{}",
+            "─".repeat(span.saturating_sub(2).max(4)),
+            ansi::RESET
+        ),
         super::draw::Hit::None,
     );
     out
@@ -515,16 +519,21 @@ fn split_table_row(row: &str) -> Vec<String> {
     let inner = inner.strip_suffix('|').unwrap_or(inner);
     let mut cells = Vec::new();
     let mut cur = String::new();
-    let mut chars = inner.chars().peekable();
+    let mut chars = inner.chars().enumerate().peekable();
+    let all_chars: Vec<char> = inner.chars().collect();
     let mut in_code = false;
-    while let Some(c) = chars.next() {
-        if c == '\\' && chars.peek() == Some(&'|') {
+    while let Some((idx, c)) = chars.next() {
+        if c == '\\' && chars.peek().is_some_and(|(_, nc)| *nc == '|') {
             chars.next();
             cur.push('|');
             continue;
         }
         if c == '`' {
-            in_code = !in_code;
+            // Only enter a code span when a matching closing backtick exists in this row,
+            // so a stray unclosed backtick never swallows subsequent column separators.
+            if in_code || all_chars[idx + 1..].contains(&'`') {
+                in_code = !in_code;
+            }
             cur.push(c);
             continue;
         }
@@ -543,8 +552,17 @@ fn table(rows: &[String], width: usize, prose: ansi::Ink) -> super::draw::Sink {
     let cells: Vec<Vec<String>> = rows.iter().map(|r| split_table_row(r)).collect();
     // The `|---|---|` separator is layout, not data.
     let is_divider = |row: &Vec<String>| {
-        row.iter()
-            .all(|c| !c.is_empty() && c.chars().all(|ch| ch == '-' || ch == ':' || ch == ' '))
+        let mut saw_rule = false;
+        row.iter().all(|c| {
+            if c.is_empty() {
+                return true;
+            }
+            let ok = c.chars().all(|ch| ch == '-' || ch == ':' || ch == ' ') && c.contains('-');
+            if ok {
+                saw_rule = true;
+            }
+            ok
+        }) && saw_rule
     };
     let body: Vec<&Vec<String>> = cells.iter().filter(|r| !is_divider(r)).collect();
     if body.is_empty() {
@@ -802,7 +820,10 @@ fn inline_with_sgr(text: &str, base: Style, active_sgr: &mut String) -> Vec<Span
         if c == '`' {
             if let Some(end) = find(&chars, i + 1, '`') {
                 flush(&mut buf, &mut spans, &current);
-                let body: String = chars[i + 1..end].iter().collect();
+                let raw_body: String = chars[i + 1..end].iter().collect();
+                // Sanitize tabs and control chars inside inline code spans so
+                // measured width always matches rendered terminal columns in tables.
+                let body = ansi::tame(&raw_body);
                 // One span per run, so `` `fn` `` and `` `String` `` are not the
                 // same colour — the same answer the fenced block gives, from the
                 // same lexer. No language is named for an inline snippet, so the
@@ -1059,7 +1080,7 @@ fn lay_out(spans: &[Span], width: usize, first: &str, rest: &str) -> Vec<String>
                     continue;
                 }
             }
-            if w > width {
+            if trimmed > width {
                 // One unbreakable run — a path, a hash, a data URI, an answer
                 // that has degenerated into one endless token — wrapped to the
                 // margin like any other text, so every row it becomes fits the
@@ -1122,17 +1143,21 @@ fn push_word(lines: &mut Vec<Vec<Span>>, used: &mut usize, word: &str, span: &Sp
 fn chop(word: &str, first: usize, rest: usize) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
-    let mut used = 0usize;
+    let mut measure = ansi::Measure::default();
     let mut room = first.max(1);
     for c in word.chars() {
-        let w = ansi::char_width(c);
-        if used > 0 && used + w > room {
+        let mut next = measure;
+        let next_total = next.add(c);
+        if measure.total > 0 && next_total > room {
             out.push(std::mem::take(&mut cur));
-            used = 0;
+            measure = ansi::Measure::default();
+            measure.add(c);
             room = rest.max(1);
+            cur.push(c);
+            continue;
         }
+        measure = next;
         cur.push(c);
-        used += w;
     }
     if !cur.is_empty() {
         out.push(cur);

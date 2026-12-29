@@ -295,7 +295,12 @@ impl Rgb {
             .min_by(|(a, ..), (b, ..)| arc(hue, *a).total_cmp(&arc(hue, *b)))
             .copied()
             .unwrap_or(FAMILIES[0]);
-        if light < RING {
+        let floor = if (255.0..=320.0).contains(&hue) {
+            0.15
+        } else {
+            RING
+        };
+        if light < floor {
             dim
         } else {
             bright
@@ -486,9 +491,9 @@ pub fn width(s: &str) -> usize {
 /// Columns, counted one character at a time — the one definition of width,
 /// shared by [`width`] and the column slicers, so measuring a growing prefix
 /// costs one step per character instead of a pass over the prefix (S6).
-#[derive(Default)]
-struct Measure {
-    total: usize,
+#[derive(Clone, Copy, Default)]
+pub(super) struct Measure {
+    pub(super) total: usize,
     previous_narrow: bool,
     after_zwj: bool,
     regional: bool,
@@ -501,7 +506,7 @@ fn regional(c: char) -> bool {
 static EMOJI_VS16_WIDENS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 static EMOJI_MODERN_WIDE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
-/// Record the terminal's actual rendered width for VS16 (`U+26A0+U+FE0F`) and
+/// Record the terminal's actual rendered width for VS16 (`U+2139+U+FE0F`) and
 /// modern emoji (`U+1F6D1`) measured at interactive TTY startup.
 pub fn set_emoji_widths(vs16_widens: bool, modern_wide: bool) {
     EMOJI_VS16_WIDENS.store(vs16_widens, std::sync::atomic::Ordering::Relaxed);
@@ -510,7 +515,7 @@ pub fn set_emoji_widths(vs16_widens: bool, modern_wide: bool) {
 
 impl Measure {
     /// Count one visible character; returns the total so far.
-    fn add(&mut self, c: char) -> usize {
+    pub(super) fn add(&mut self, c: char) -> usize {
         // A zero-width joiner fuses what follows onto the previous glyph:
         // A base joined to a second pictograph is one two-column glyph, not two. A terminal that cannot draw the
         // sequence still draws it inside the columns the first piece claimed, so
@@ -550,7 +555,45 @@ impl Measure {
             return self.total;
         }
         self.regional = false;
-        let w = if matches!(c as u32, 0x1f6d1)
+        let code = c as u32;
+        let modern_emoji_range = matches!(
+            code,
+            0x231a..=0x231b
+                | 0x23e9..=0x23f3
+                | 0x23f8..=0x23fa
+                | 0x25fd..=0x25fe
+                | 0x2614..=0x2615
+                | 0x2648..=0x2653
+                | 0x267f
+                | 0x2693
+                | 0x26a1
+                | 0x26aa..=0x26ab
+                | 0x26bd..=0x26be
+                | 0x26c4..=0x26c5
+                | 0x26ce
+                | 0x26d4
+                | 0x26ea
+                | 0x26f2..=0x26f3
+                | 0x26f5
+                | 0x26fa
+                | 0x26fd
+                | 0x2705
+                | 0x270a..=0x270b
+                | 0x2728
+                | 0x274c
+                | 0x274e
+                | 0x2753..=0x2755
+                | 0x2757
+                | 0x2795..=0x2797
+                | 0x27b0
+                | 0x27bf
+                | 0x2b1b..=0x2b1c
+                | 0x2b50
+                | 0x2b55
+                | 0x1f300..=0x1f9ff
+                | 0x1fa70..=0x1faff
+        );
+        let w = if modern_emoji_range
             && !EMOJI_MODERN_WIDE.load(std::sync::atomic::Ordering::Relaxed)
         {
             1
@@ -878,6 +921,7 @@ fn is_combining_or_zero_width(cp: u32) -> bool {
         | 0x1082..=0x108d
         | 0x108f
         | 0x109a..=0x109d
+        | 0x1160..=0x11ff
         | 0x17b4..=0x17d3
         | 0x17dd
         | 0x1ab0..=0x1aff
@@ -890,6 +934,7 @@ fn is_combining_or_zero_width(cp: u32) -> bool {
         | 0xaa7b..=0xaa7d
         | 0xfe00..=0xfe0f
         | 0xfe20..=0xfe2f
+        | 0xfeff
         | 0xe0001..=0xe007f
         | 0xe0100..=0xe01ef
     )
@@ -1145,20 +1190,36 @@ pub fn truncate(s: &str, cols: usize) -> String {
     let mut out = String::new();
     let mut measure = Measure::default();
     let mut chars = s.chars().peekable();
+    let mut in_osc8 = false;
     while let Some(c) = chars.next() {
         if c == '\x1b' {
-            let mut sink = Some(&mut out);
+            let mut seq = String::new();
+            let mut sink = Some(&mut seq);
             skip_escape(&mut chars, &mut sink);
+            if let Some(rest) = seq.strip_prefix("\x1b]8;") {
+                if let Some((_, url)) = rest.split_once(';') {
+                    let clean = url.trim_end_matches('\x07').trim_end_matches("\x1b\\");
+                    in_osc8 = !clean.is_empty();
+                }
+            }
+            out.push_str(&seq);
             continue;
         }
         let mut next = measure;
         let next_total = next.add(c);
         if next_total > limit {
+            if in_osc8 {
+                out.push_str("\x1b]8;;\x1b\\");
+                in_osc8 = false;
+            }
             out.push('…');
             break;
         }
         measure = next;
         out.push(c);
+    }
+    if in_osc8 {
+        out.push_str("\x1b]8;;\x1b\\");
     }
     out.push_str(RESET);
     out
@@ -1204,17 +1265,27 @@ pub fn wrap(text: &str, cols: usize) -> Vec<String> {
                 // columns short of the margin and read as a ragged wrap
                 // (owner, 2026-12-08).
                 let mut chars = word.chars().peekable();
+                let mut measure = Measure::default();
                 while let Some(c) = chars.next() {
                     if c == '\x1b' {
                         let mut keep = Some(&mut line);
                         skip_escape(&mut chars, &mut keep);
                         continue;
                     }
-                    let cw = char_width(c);
-                    if used + cw > cols {
+                    let mut next = measure;
+                    let before = measure.total;
+                    let after = next.add(c);
+                    let cw = after.saturating_sub(before);
+                    if used > 0 && used + cw > cols {
                         out.push(std::mem::take(&mut line));
                         used = 0;
+                        measure = Measure::default();
+                        let cw_fresh = measure.add(c);
+                        line.push(c);
+                        used += cw_fresh;
+                        continue;
                     }
+                    measure = next;
                     line.push(c);
                     used += cw;
                 }

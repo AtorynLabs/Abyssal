@@ -884,6 +884,38 @@ impl BackgroundTaskManager {
         for monitor in finished {
             let _ = monitor.thread.join();
         }
+        // Keep RAM bounded on very long sessions while preserving on-disk history.
+        const MAX_FINISHED_IN_MEMORY: usize = 100;
+        if let Ok(mut tasks) = self.tasks.lock() {
+            let mut finished_keys: Vec<(i64, String)> = tasks
+                .iter()
+                .filter_map(|(k, info)| match info.status {
+                    BackgroundTaskStatus::Running => None,
+                    BackgroundTaskStatus::Completed { finished_at, .. }
+                    | BackgroundTaskStatus::Killed { finished_at }
+                    | BackgroundTaskStatus::Lost { finished_at, .. } => {
+                        Some((finished_at, k.clone()))
+                    }
+                })
+                .collect();
+            if finished_keys.len() > MAX_FINISHED_IN_MEMORY {
+                finished_keys.sort_by_key(|(ts, _)| *ts);
+                let drop_count = finished_keys.len() - MAX_FINISHED_IN_MEMORY;
+                let dropped: Vec<String> = finished_keys
+                    .into_iter()
+                    .take(drop_count)
+                    .map(|(_, id)| id)
+                    .collect();
+                for id in &dropped {
+                    tasks.remove(id);
+                }
+                if let Ok(mut meta) = self.shells_meta.lock() {
+                    for id in &dropped {
+                        meta.remove(id);
+                    }
+                }
+            }
+        }
     }
 
     pub fn list(&self) -> Vec<BackgroundTaskInfo> {
@@ -1917,7 +1949,7 @@ fn read_shell_tail(
         return fallback_tail.to_string();
     }
     let mut buf = Vec::new();
-    if file.read_to_end(&mut buf).is_err() {
+    if file.take(max_bytes).read_to_end(&mut buf).is_err() {
         return fallback_tail.to_string();
     }
     let text = String::from_utf8_lossy(&buf);

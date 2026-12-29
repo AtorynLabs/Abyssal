@@ -156,7 +156,17 @@ fn serve(
     let limit = runeengine::limits::MAX_TOOL_ARG_BYTES;
     let mut chunk = vec![0u8; 64 * 1024];
     let mut closed = false;
+    let mut last_mem_check = std::time::Instant::now();
     loop {
+        if last_mem_check.elapsed() >= std::time::Duration::from_secs(60) {
+            last_mem_check = std::time::Instant::now();
+            if driver.engine.idle()
+                || runeengine::platform::process_rss_bytes()
+                    .is_some_and(|rss| rss > 256 * 1024 * 1024)
+            {
+                driver.engine.trim_memory();
+            }
+        }
         // Every whole line first; at the end of input, what is left is one.
         while let Some(end) = pending
             .iter()
@@ -269,8 +279,10 @@ pub fn detached(
         .engine
         .recover_session(session)
         .map_err(|error| error.to_string())?;
+    let mut handed_ids = Vec::new();
     {
         for id in handed.into_iter().filter(|id| *id != session) {
+            handed_ids.push(id);
             let token = (id as u64) | (1u64 << 63);
             driver.host.as_ref().unwrap().register_open(token);
             driver.handle(Command::SessionResume {
@@ -289,11 +301,16 @@ pub fn detached(
     for error in driver.engine.adopt_tasks(tasks) {
         eprintln!("rune: {error}");
     }
-    // Start suspended before settling background tasks so Ended(Lost) projects
-    // immediately while AI wakes fire once a client attaches and resumes
-    // (avoiding 0-client, SessionDetached, -branch, and pre-network reboot races).
+    // Suspend the primary session AND every handed child session before
+    // settling background tasks so Ended(Lost) projects immediately while AI
+    // wakes fire only once a client attaches and resumes.
     if let Ok(s) = driver.engine.session(session) {
         s.state.background.suspend();
+    }
+    for id in handed_ids {
+        if let Ok(s) = driver.engine.session(id) {
+            s.state.background.suspend();
+        }
     }
     // Only now, with what the build before handed on taken over: a task
     // that is neither here nor handed on was lost, and the model is told
@@ -316,7 +333,8 @@ pub fn detached(
         // `stat` a pass, and a fresh socket goes back at the path if the old
         // one was swept away under a host that is still serving.
         host.maintain();
-        if host.has_clients() && last_workspace_check.elapsed() >= std::time::Duration::from_secs(1)
+        if host.has_clients()
+            && last_workspace_check.elapsed() >= std::time::Duration::from_millis(500)
         {
             last_workspace_check = std::time::Instant::now();
             driver.engine.poll_workspaces();

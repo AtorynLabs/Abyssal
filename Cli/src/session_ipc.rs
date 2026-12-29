@@ -2254,11 +2254,20 @@ mod tests {
             return false;
         }
         let exe = std::env::current_exe().expect("test binary path");
+        let tmp = std::env::temp_dir().join(format!(
+            "rune-ipc-stress-{}-{}",
+            std::process::id(),
+            exact_test_name.rsplit(':').next().unwrap_or("test")
+        ));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).expect("create isolated RUNE_HOME");
         let status = std::process::Command::new(exe)
             .args(["--exact", exact_test_name, "--nocapture"])
             .env("RUNE_STRESS_ISOLATED", "1")
+            .env("RUNE_HOME", &tmp)
             .status()
             .expect("spawn isolated stress test");
+        let _ = std::fs::remove_dir_all(&tmp);
         assert!(
             status.success(),
             "isolated stress test {exact_test_name} failed: {status}"

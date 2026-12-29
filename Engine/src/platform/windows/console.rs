@@ -137,7 +137,10 @@ impl ConsoleMode {
     pub fn without_echo(&self) -> ConsoleMode {
         ConsoleMode {
             input: self.input & !ENABLE_ECHO_INPUT,
-            output: self.output,
+            output: self.output
+                | ENABLE_PROCESSED_OUTPUT
+                | ENABLE_VIRTUAL_TERMINAL_PROCESSING
+                | DISABLE_NEWLINE_AUTO_RETURN,
         }
     }
 

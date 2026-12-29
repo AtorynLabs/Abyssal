@@ -119,6 +119,7 @@ struct PendingRelocation {
     req: String,
     detected: Option<PathBuf>,
     resume_after: bool,
+    already_relocated: bool,
 }
 
 impl Engine {
@@ -552,6 +553,7 @@ impl Engine {
                     "generation": signal.generation,
                     "revision": signal.revision,
                     "session": signal.session,
+                    "epoch": signal.epoch,
                 })))
             }
             Command::DraftSave {
@@ -1095,7 +1097,9 @@ impl Engine {
                 }
                 // What ended while no window watched (or before a reboot) is told now.
                 s.state.background.deliver_pending();
-                s.state.sub_agents.deliver_interrupted_wakes();
+                if self.background_settled && !s.state.background.is_stopped() {
+                    s.state.sub_agents.deliver_interrupted_wakes();
+                }
                 self.announce_session(&s);
                 let classifier_status =
                     crate::perm::classifier::session_status(&self.rt, &s.state).ok();
@@ -1493,6 +1497,21 @@ impl Engine {
                     match reply {
                         crate::tools::questions::Reply::Answered { answers } => {
                             let answer = answers.first();
+                            if pending.already_relocated {
+                                let picked_continue = answer
+                                    .is_some_and(|a| a.selected.iter().any(|id| id == "q0o0"));
+                                if picked_continue {
+                                    let _ = self.submit_frontend(
+                                        session,
+                                        "Continue the previous task in the relocated workspace."
+                                            .into(),
+                                        Vec::new(),
+                                        None,
+                                        None,
+                                    );
+                                }
+                                return Ok(None);
+                            }
                             let target = answer
                                 .map(|a| a.custom.trim())
                                 .filter(|s| !s.is_empty())
@@ -1532,7 +1551,9 @@ impl Engine {
                             return Ok(Some(data));
                         }
                         _ => {
-                            self.dismissed_relocation.insert(session, pending.detected);
+                            if !pending.already_relocated {
+                                self.dismissed_relocation.insert(session, pending.detected);
+                            }
                             return Ok(None);
                         }
                     }
@@ -2600,27 +2621,33 @@ impl Engine {
                     self.pending_workspace_stop.remove(&id);
                 }
                 crate::platform::WorkspaceState::Moved(ref new_path) => {
-                    let detected = Some(new_path.clone());
-                    if self.dismissed_relocation.get(&id) == Some(&detected) {
-                        continue;
-                    }
+                    let new_path = new_path.clone();
+                    let from = session.state.project.clone();
                     if session.state.is_busy() {
                         session.state.request_cancel_because("workspace moved");
                         self.pending_workspace_stop
                             .entry(id)
-                            .or_insert((detected, true));
+                            .or_insert((Some(new_path), true));
                         continue;
                     }
                     let resume_after = self
                         .pending_workspace_stop
                         .remove(&id)
                         .is_some_and(|(_, was_busy)| was_busy);
-                    self.emit_relocation_wizard(
-                        id,
-                        session.state.project.clone(),
-                        detected,
-                        resume_after,
-                    );
+                    if let Err(err) = self.relocate_session(id, &new_path) {
+                        self.emit(Event::Error {
+                            session: Some(id),
+                            code: "workspace_relocate_failed".into(),
+                            message: format!(
+                                "Could not switch workspace to {}: {err}",
+                                new_path.display()
+                            ),
+                        });
+                        continue;
+                    }
+                    if resume_after {
+                        self.emit_relocated_continue_wizard(id, from, new_path);
+                    }
                 }
                 crate::platform::WorkspaceState::Missing => {
                     let detected = None;
@@ -2703,6 +2730,7 @@ impl Engine {
                 req: req.clone(),
                 detected,
                 resume_after,
+                already_relocated: false,
             },
         );
         self.emit(Event::QuestionsRequest {
@@ -2710,6 +2738,50 @@ impl Engine {
             id: String::new(),
             req,
             action: "workspace_relocate".into(),
+            questions,
+        });
+    }
+
+    fn emit_relocated_continue_wizard(&mut self, session: i64, from: String, to: PathBuf) {
+        use crate::tools::questions::{OptionItem, Question, Selection};
+        let mut questions = vec![Question {
+            id: String::new(),
+            title: "Workspace".into(),
+            question: format!(
+                "Workspace moved from {} to {}. Session switched automatically — continue the interrupted task?",
+                from,
+                to.display()
+            ),
+            selection: Selection::Single,
+            options: vec![
+                OptionItem {
+                    id: String::new(),
+                    label: "Continue (Recommended)".into(),
+                    description: format!("Resume work in {}.", to.display()),
+                },
+                OptionItem {
+                    id: String::new(),
+                    label: "Stop here".into(),
+                    description: "Stay paused in the relocated workspace.".into(),
+                },
+            ],
+        }];
+        crate::tools::questions::prepare(&mut questions);
+        let req = format!("relocate-continue-{session}-{}", crate::store::now_ms());
+        self.pending_relocation.insert(
+            session,
+            PendingRelocation {
+                req: req.clone(),
+                detected: Some(to),
+                resume_after: false,
+                already_relocated: true,
+            },
+        );
+        self.emit(Event::QuestionsRequest {
+            session,
+            id: String::new(),
+            req,
+            action: "workspace_relocate_continue".into(),
             questions,
         });
     }
@@ -3139,7 +3211,29 @@ impl Engine {
         if let Some(ref expected) = expected_branch {
             self.ensure_active_branch(session, expected)?;
         }
-        let s = self.session(session)?;
+        let s = {
+            let initial = self.session(session)?;
+            match initial.state.check_workspace() {
+                crate::platform::WorkspaceState::Same => initial,
+                crate::platform::WorkspaceState::Moved(new_path) => {
+                    drop(initial);
+                    self.relocate_session(session, &new_path)?;
+                    self.session(session)?
+                }
+                crate::platform::WorkspaceState::Missing => {
+                    if self.dismissed_relocation.get(&session) == Some(&None) {
+                        initial
+                    } else {
+                        let from = initial.state.project.clone();
+                        drop(initial);
+                        self.emit_relocation_wizard(session, from.clone(), None, false);
+                        return Err(Error::invalid(format!(
+                            "Project folder '{from}' no longer exists; enter its new path in the prompt."
+                        )));
+                    }
+                }
+            }
+        };
         let manual_shell = manual_request.is_some();
         if manual_shell {
             crate::session::manual_shell::validate(&text)?;
@@ -5088,6 +5182,7 @@ mod tests {
             &json!({ "action": "find", "pattern": "*.none" }),
             None,
             &snapshot,
+            snap_has_vision,
         );
         assert!(out.is_ok(), "call::run with snapshot succeeded: {out:?}");
     }

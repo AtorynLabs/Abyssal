@@ -2274,10 +2274,49 @@ impl App {
             self.compact_stop_armed_at = None;
         }
 
+        // Universal hold-key detector for Esc (protects legacy/SSH/tmux/non-Kitty
+        // terminals where held Esc arrives as repeated plain `Key::Esc` bytes).
+        let mut esc_is_held = false;
+        if key == Key::Esc {
+            let now = Instant::now();
+            let since_last = self.esc_last_at.map(|at| now.saturating_duration_since(at));
+            self.esc_last_at = Some(now);
+            let rapid_repeat = self.confirm_debounce
+                && (self.key_is_repeat
+                    || since_last.is_some_and(|gap| gap <= std::time::Duration::from_millis(100))
+                    || self.esc_hold_until.is_some_and(|until| now < until));
+            if rapid_repeat {
+                esc_is_held = true;
+                self.esc_hold_until = Some(now + std::time::Duration::from_millis(240));
+                self.pending_esc_confirm = None;
+                self.stop_armed = false;
+                self.stop_armed_at = None;
+                self.compact_stop_armed = false;
+                self.compact_stop_armed_at = None;
+                if let Some(q) = self.questions.as_mut() {
+                    q.esc_armed = false;
+                    q.esc_armed_at = None;
+                }
+            }
+        }
+
         if key == Key::Ctrl('c') {
             if self.working() {
                 let now = Instant::now();
-                if self.key_is_repeat {
+                let since_last = self
+                    .ctrl_c_last_at
+                    .map(|at| now.saturating_duration_since(at));
+                self.ctrl_c_last_at = Some(now);
+                if self.key_is_repeat
+                    || (self.confirm_debounce
+                        && (since_last
+                            .is_some_and(|gap| gap <= std::time::Duration::from_millis(100))
+                            || self.ctrl_c_hold_until.is_some_and(|until| now < until)))
+                {
+                    self.ctrl_c_hold_until = Some(now + std::time::Duration::from_millis(240));
+                    self.pending_quit_confirm = None;
+                    self.quit_armed = false;
+                    self.quit_armed_at = None;
                     return;
                 }
                 let min_gap = if self.confirm_debounce {
@@ -2296,9 +2335,14 @@ impl App {
                         gap >= min_gap && gap < max_gap
                     });
                 if armed {
-                    self.quit = true;
                     self.quit_armed = false;
                     self.quit_armed_at = None;
+                    if self.confirm_debounce && !super::input::kitty_events_seen() {
+                        self.pending_quit_confirm =
+                            Some(now + std::time::Duration::from_millis(95));
+                    } else {
+                        self.quit = true;
+                    }
                 } else if !too_soon {
                     self.quit_armed = true;
                     self.quit_armed_at = Some(now);
@@ -2330,11 +2374,16 @@ impl App {
                 || navigation_global;
             if settings_owns {
                 if key == Key::Esc {
+                    let now = Instant::now();
                     self.stop_armed = false;
                     self.stop_armed_at = None;
                     self.compact_stop_armed = false;
                     self.compact_stop_armed_at = None;
-                    self.esc_dismissed_at = Some(Instant::now());
+                    self.pending_esc_confirm = None;
+                    self.esc_dismissed_at = Some(now);
+                    if esc_is_held {
+                        self.esc_hold_until = Some(now + std::time::Duration::from_millis(260));
+                    }
                 }
                 if let Key::Mouse(m) = key {
                     self.on_mouse(m, d);
@@ -2494,11 +2543,16 @@ impl App {
         // Any open panel (Logs, Tasks/Plan, Undo, Help) closes on Esc before
         // turn-level cancellation runs, so reading logs or plan never stops the AI.
         if self.panel != Panel::None && key == Key::Esc {
+            let now = Instant::now();
             self.stop_armed = false;
             self.stop_armed_at = None;
             self.compact_stop_armed = false;
             self.compact_stop_armed_at = None;
-            self.esc_dismissed_at = Some(Instant::now());
+            self.pending_esc_confirm = None;
+            self.esc_dismissed_at = Some(now);
+            if esc_is_held {
+                self.esc_hold_until = Some(now + std::time::Duration::from_millis(260));
+            }
             if self.panel == Panel::SubAgents && self.sub_agent_open.take().is_some() {
                 // Step back from sub-agent detail to the sub-agent list first.
                 self.panel_view.reset();
@@ -2530,9 +2584,9 @@ impl App {
             && self.mcp_input.is_none()
         {
             let now = Instant::now();
-            // Reject OS auto-repeat and rapid post-overlay bleed so holding Esc
-            // in Settings/Panels/Questions/Permission never stops the AI turn.
-            if self.key_is_repeat {
+            // Reject OS auto-repeat, universal rapid-hold streams, and rapid
+            // post-overlay bleed so holding Esc anywhere never stops the AI turn.
+            if esc_is_held || self.key_is_repeat {
                 return;
             }
             if self.confirm_debounce
@@ -2540,12 +2594,6 @@ impl App {
                     now.saturating_duration_since(at) < std::time::Duration::from_millis(250)
                 })
             {
-                if self.esc_dismissed_at.is_some_and(|at| {
-                    now.saturating_duration_since(at) < std::time::Duration::from_millis(80)
-                }) {
-                    // Refresh cooldown on continuous legacy-terminal auto-repeat until released.
-                    self.esc_dismissed_at = Some(now);
-                }
                 return;
             }
             let min_gap = if self.confirm_debounce {
@@ -2568,22 +2616,14 @@ impl App {
                 if armed {
                     self.compact_stop_armed = false;
                     self.compact_stop_armed_at = None;
-                    if let Some(session) = self.session {
-                        d.handle(Command::Cancel {
-                            id: 0,
-                            session,
-                            call: None,
-                            compact_only: true,
-                        });
-                    }
-                    self.compacting = None;
-                    self.compacting_id = None;
-                    self.pending_compact = false;
-                    self.note_control(if self.busy {
-                        "cancelling compact…"
+                    if self.confirm_debounce && !super::input::kitty_events_seen() {
+                        self.pending_esc_confirm = Some((
+                            super::PendingEscAction::CancelCompact,
+                            now + std::time::Duration::from_millis(95),
+                        ));
                     } else {
-                        "stopping…"
-                    });
+                        self.fire_compact_cancel(d);
+                    }
                 } else if !too_soon {
                     self.compact_stop_armed = true;
                     self.compact_stop_armed_at = Some(now);
@@ -2604,7 +2644,14 @@ impl App {
             if armed {
                 self.stop_armed = false;
                 self.stop_armed_at = None;
-                self.stop_or_quit(d);
+                if self.confirm_debounce && !super::input::kitty_events_seen() {
+                    self.pending_esc_confirm = Some((
+                        super::PendingEscAction::StopTurn,
+                        now + std::time::Duration::from_millis(95),
+                    ));
+                } else {
+                    self.stop_or_quit(d);
+                }
             } else if !too_soon {
                 self.stop_armed = true;
                 self.stop_armed_at = Some(now);
@@ -3235,7 +3282,7 @@ impl App {
     /// wiped a half-written sentence was violating both. A non-empty line is
     /// therefore not an empty line: the first press only says what the second
     /// would do, and what has already been typed stays on screen.
-    fn stop_or_quit(&mut self, d: &mut Driver) {
+    pub(super) fn stop_or_quit(&mut self, d: &mut Driver) {
         if self.working() {
             let Some(session) = self.session else {
                 return;
@@ -4022,6 +4069,16 @@ impl App {
         }
         self.refresh_attachment_model(d);
         if self.session.is_none() && self.composition.draft.is_some() {
+            // Synchronous workspace check right before DraftPromote so renaming or
+            // deleting the project folder < 500ms before Enter never fails with os error 2.
+            self.poll_draft_workspace(d, true);
+            if !std::path::Path::new(&self.project).is_dir() {
+                self.note(format!(
+                    "Project folder '{}' no longer exists — restore or relocate it before sending.",
+                    self.project
+                ));
+                return;
+            }
             if self.composition.promote_pending {
                 if self
                     .composition
@@ -4142,6 +4199,24 @@ impl App {
     /// Send the oldest message once the host holds it. Either the edit ACK
     /// or the host's operation receipt settles the edit; elapsed time alone
     /// never proves that the composer is ready.
+    pub(super) fn fire_compact_cancel(&mut self, d: &mut Driver) {
+        if let Some(session) = self.session {
+            d.handle(Command::Cancel {
+                id: 0,
+                session,
+                call: None,
+                compact_only: true,
+            });
+        }
+        self.compact_cancelling = true;
+        self.compact_status = None;
+        self.note_control(if self.busy {
+            "cancelling compact…"
+        } else {
+            "stopping…"
+        });
+    }
+
     pub(super) fn send_submits(&mut self, d: &mut Driver) {
         if self.composition.submits.is_empty() {
             return;
@@ -4699,11 +4774,12 @@ impl App {
                     // The engine starts it alongside the running step when it
                     // can, and otherwise completes it at the step boundary —
                     // say both, so the line matches either answer (Poin 13).
-                    "Compaction requested: it runs in parallel with the current step, or completes at its boundary…"
+                    "Compaction requested: runs in parallel or at step boundary · Esc 2x to cancel compact"
                 } else {
-                    "Compacting session history…"
+                    "Compacting session history… · Esc 2x to cancel compact"
                 });
                 self.pending_compact = true;
+                self.compact_cancelling = false;
                 self.request(d, Awaiting::Compact, |id| Command::SessionCompact {
                     id,
                     session,
@@ -10408,12 +10484,19 @@ mod tests {
         app.confirm_debounce = true;
         app.session = Some(1);
         app.busy = true;
-        // 1. OS repeat Esc never arms or fires stop.
+        // 1. OS repeat Esc never arms or fires stop, and holds off immediate follow-up.
         app.key_is_repeat = true;
         app.on_key(Key::Esc, &mut d);
         assert!(!app.stop_armed);
-        // 2. Fresh Esc arms stop; immediate bounce (< 60ms) does not stop.
         app.key_is_repeat = false;
+        app.on_key(Key::Esc, &mut d);
+        assert!(
+            !app.stop_armed,
+            "immediate Esc inside 240ms hold guard must stay disarmed"
+        );
+        // 2. Fresh Esc arms stop; immediate bounce (< 60ms) does not stop.
+        app.esc_hold_until = None;
+        app.esc_last_at = None;
         app.on_key(Key::Esc, &mut d);
         assert!(app.stop_armed);
         app.on_key(Key::Esc, &mut d);
@@ -10439,15 +10522,26 @@ mod tests {
         tool.state = ToolState::Running;
         tool.started = Some(Instant::now());
         app.blocks.push(Block::Tool(Box::new(tool)));
-        // Tier 1: arm, wait past min interval, confirm -> clears compact, tool stays Running!
+        // Tier 1: arm, wait past min interval, confirm -> sets compact_cancelling, tool stays Running!
         app.on_key(Key::Esc, &mut d);
         assert!(app.compact_stop_armed && !app.stop_armed);
         app.compact_stop_armed_at = Some(Instant::now() - std::time::Duration::from_millis(200));
         app.on_key(Key::Esc, &mut d);
-        assert!(app.compacting.is_none());
+        assert!(app.compact_cancelling);
         assert!(app.busy);
         assert_eq!(app.blocks[0].tool().unwrap().state, ToolState::Running);
+        app.on_event(runeengine::Event::Compacting {
+            session: 1,
+            id: String::new(),
+            active: false,
+            at: 0,
+            batch: 0,
+            remaining: 0,
+        });
+        assert!(app.compacting.is_none());
+        assert!(!app.compact_cancelling);
         // Tier 2: now Esc arms turn stop.
+        app.esc_last_at = None;
         app.on_key(Key::Esc, &mut d);
         assert!(app.stop_armed);
         d.engine.shutdown();

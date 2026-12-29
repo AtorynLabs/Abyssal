@@ -167,6 +167,7 @@ pub fn run(
     args: &Value,
     response_refusal: Option<Error>,
     model_settings: &crate::settings::ModelSettings,
+    vision_capable: bool,
 ) -> Result<Outcome> {
     run_as(
         rt,
@@ -180,6 +181,7 @@ pub fn run(
         crate::tools::Reader::Model,
         None,
         model_settings,
+        vision_capable,
     )
 }
 
@@ -200,6 +202,14 @@ pub fn run_direct(
         crate::tools::ensure_action(&mut normalized, tool.as_ref());
     }
     let ms = st.settings();
+    let vision_capable = {
+        let settings_guard = panic::lock(&rt.settings);
+        settings_guard
+            .providers
+            .get(&ms.provider)
+            .and_then(|p| p.model(&ms.model))
+            .is_some_and(|m| m.modalities.iter().any(|md| md == "image"))
+    };
     run_as(
         rt,
         st,
@@ -212,6 +222,7 @@ pub fn run_direct(
         crate::tools::Reader::Person,
         None,
         &ms,
+        vision_capable,
     )
 }
 
@@ -227,6 +238,14 @@ pub fn run_alongside(
     args: &Value,
     model_settings: &crate::settings::ModelSettings,
 ) -> Result<Outcome> {
+    let vision_capable = {
+        let settings_guard = panic::lock(&rt.settings);
+        settings_guard
+            .providers
+            .get(&model_settings.provider)
+            .and_then(|p| p.model(&model_settings.model))
+            .is_some_and(|m| m.modalities.iter().any(|md| md == "image"))
+    };
     run_as(
         rt,
         st,
@@ -239,6 +258,7 @@ pub fn run_alongside(
         crate::tools::Reader::Model,
         None,
         model_settings,
+        vision_capable,
     )
 }
 
@@ -302,6 +322,7 @@ pub(super) fn run_announced_alongside(
     args: &Value,
     announced: PreAnnounced<'_>,
     model_settings: &crate::settings::ModelSettings,
+    vision_capable: bool,
 ) -> Result<Outcome> {
     let cancel = announced.running.flag();
     let _running = announced.running;
@@ -335,6 +356,7 @@ pub(super) fn run_announced_alongside(
         crate::tools::Reader::Model,
         None,
         model_settings,
+        vision_capable,
     )
 }
 
@@ -360,6 +382,7 @@ pub(super) fn run_manual_shell(
         crate::tools::Reader::Model,
         Some(&submission),
         &ms,
+        false,
     )
 }
 
@@ -431,6 +454,7 @@ fn run_as(
     reader: crate::tools::Reader,
     manual: Option<&crate::perm::ManualShell>,
     model_settings: &crate::settings::ModelSettings,
+    vision_capable: bool,
 ) -> Result<Outcome> {
     let called = st.registry.get(name);
     let action = crate::tools::action_of(args).to_string();
@@ -527,6 +551,7 @@ fn run_as(
         reader,
         manual,
         model_settings,
+        vision_capable,
     )
 }
 
@@ -545,6 +570,7 @@ fn execute(
     reader: crate::tools::Reader,
     manual: Option<&crate::perm::ManualShell>,
     model_settings: &crate::settings::ModelSettings,
+    vision_capable: bool,
 ) -> Result<Outcome> {
     if company == Company::Alongside && crate::perm::classifier::judges(rt, st, made.0)? {
         return Err(Error::Denied(
@@ -653,14 +679,6 @@ fn execute(
     let sandbox = st.sandbox();
     let log = |level, code: &str, message: String, detail| {
         super::log::record(rt, st.id, level, name, code, message, detail)
-    };
-    let vision_capable = {
-        let settings_guard = panic::lock(&rt.settings);
-        settings_guard
-            .providers
-            .get(&model_settings.provider)
-            .and_then(|p| p.model(&model_settings.model))
-            .is_some_and(|m| m.modalities.iter().any(|md| md == "image"))
     };
     let mut ctx = ToolCtx {
         shell: terminal_shell.as_deref(),

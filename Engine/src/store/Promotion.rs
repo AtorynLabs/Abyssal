@@ -151,6 +151,8 @@ impl Db {
                     revision: stored.revision,
                     session: stored.promoted_session,
                     epoch: registry.epoch,
+                    drafts_len: 0,
+                    drafts_mtime_ns: 0,
                 },
             );
         }

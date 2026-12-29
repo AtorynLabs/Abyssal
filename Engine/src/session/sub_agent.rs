@@ -1574,10 +1574,38 @@ impl SubAgentManager {
                     entry.unread_wake = None;
                     entry.turn_seq += 1;
                     let turn = entry.turn_seq;
-                    let follow_up = prompt
+                    let base_follow_up = prompt
                         .map(str::trim)
                         .filter(|s| !s.is_empty())
                         .unwrap_or("Continue your assigned task from where you left off.");
+                    let lost_bg: Vec<String> = entry
+                        .background
+                        .list()
+                        .into_iter()
+                        .filter_map(|info| match info.status {
+                            super::background::BackgroundTaskStatus::Lost { reason, .. }
+                                if !info.answered =>
+                            {
+                                entry.background.told(&info.task_id);
+                                Some(format!(
+                                    "- {} (`{}`): {}",
+                                    info.task_id,
+                                    truncate_one_line(&info.command, 60),
+                                    reason.text()
+                                ))
+                            }
+                            _ => None,
+                        })
+                        .collect();
+                    let follow_up_owned = if lost_bg.is_empty() {
+                        base_follow_up.to_string()
+                    } else {
+                        format!(
+                            "{base_follow_up}\n\n<system_notification>\nBackground task(s) lost while stopped:\n{}\n</system_notification>",
+                            lost_bg.join("\n")
+                        )
+                    };
+                    let follow_up = follow_up_owned.as_str();
                     let now_ms = crate::store::now_ms();
                     entry.append_message(new_stored_message(
                         turn,
@@ -2123,9 +2151,9 @@ impl SubAgentManager {
                                 &rt,
                                 parent_st.id,
                                 LogLevel::Warn,
-                                "sub_agent",
+                                &format!("sub_agent:{sa_id}"),
                                 "retrying",
-                                format!("Sub-agent {name} ({sa_id}) retry {total}/{of}: {error}"),
+                                format!("{name} retry {total}/{of}: {error}"),
                                 Some(json!({ "reason": reason, "raw": raw_body })),
                             );
                         }
@@ -3013,6 +3041,13 @@ impl SubAgentManager {
                 notifier.notify(framed);
             }
         }
+        {
+            let mut entries = panic::lock(&self.entries);
+            if let Some(entry) = entries.iter_mut().find(|e| e.id == sa_id) {
+                entry.evict_transcript();
+            }
+        }
+        rt.events.reset_sub_agent(parent_st.id, sa_id);
     }
 
     #[cfg(test)]
@@ -3710,23 +3745,53 @@ fn read_session_jsonl(path: &Path) -> (Vec<StoredMessage>, Vec<StoredTool>, Vec<
 }
 
 fn read_jsonl_logs(path: &Path, limit: usize) -> Vec<LogEntry> {
-    let Ok(f) = fs::File::open(path) else {
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(mut f) = fs::File::open(path) else {
         return Vec::new();
     };
-    let mut all = Vec::new();
-    for line in BufReader::new(f).lines().map_while(std::result::Result::ok) {
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            continue;
+    let Ok(meta) = f.metadata() else {
+        return Vec::new();
+    };
+    let len = meta.len();
+    const MAX_TAIL_BYTES: u64 = 4 * 1024 * 1024;
+    let mut window: u64 = 256 * 1024;
+    let target = if limit == 0 { usize::MAX } else { limit };
+    loop {
+        let offset = len.saturating_sub(window);
+        if f.seek(SeekFrom::Start(offset)).is_err() {
+            return Vec::new();
         }
-        if let Ok(entry) = serde_json::from_str::<LogEntry>(trimmed) {
-            all.push(entry);
+        let mut buf = Vec::new();
+        if std::io::Read::by_ref(&mut f)
+            .take(window)
+            .read_to_end(&mut buf)
+            .is_err()
+        {
+            return Vec::new();
         }
+        let text = String::from_utf8_lossy(&buf);
+        let mut lines = text.lines();
+        if offset > 0 {
+            let _ = lines.next();
+        }
+        let mut entries = Vec::new();
+        for line in lines {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if let Ok(entry) = serde_json::from_str::<LogEntry>(trimmed) {
+                entries.push(entry);
+            }
+        }
+        if entries.len() >= target || offset == 0 || window >= MAX_TAIL_BYTES {
+            if limit > 0 && entries.len() > limit {
+                entries.drain(..entries.len() - limit);
+            }
+            return entries;
+        }
+        window = (window * 2).min(MAX_TAIL_BYTES);
     }
-    if limit > 0 && all.len() > limit {
-        all.drain(..all.len() - limit);
-    }
-    all
 }
 
 fn write_json_atomic<T: Serialize>(path: &Path, value: &T) -> std::io::Result<()> {
@@ -4422,9 +4487,10 @@ mod tests {
             loaded: true,
         });
         Arc::clone(&st.sub_agents).worker_loop("sa_par", ModelSettings::for_provider(&p));
-        let entries = panic::lock(&st.sub_agents.entries);
-        let e2 = entries.iter().find(|e| e.id == "sa_par").unwrap();
+        let mut entries = panic::lock(&st.sub_agents.entries);
+        let e2 = entries.iter_mut().find(|e| e.id == "sa_par").unwrap();
         assert_eq!(e2.status, "stopped");
+        e2.ensure_loaded();
         assert!(
             e2.rows
                 .iter()

@@ -17,6 +17,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -59,8 +60,14 @@ def run(binary: Path, home: Path, *args, check=True):
     return result
 
 
+def parse_version(text: str) -> str | None:
+    match = re.search(r"\b(\d+\.\d+\.\d+)\b", text)
+    return match.group(1) if match else None
+
+
 def fmt(home: Path) -> int:
-    return json.loads((home / "version.json").read_text())["version"]
+    data = json.loads((home / "version.json").read_text())
+    return data.get("format", data["version"])
 
 
 CHOICES = [("ui.theme", "cyan"), ("retry.max_attempts", "3"),
@@ -72,9 +79,13 @@ def in_force(binary: Path, home: Path) -> dict:
     held = {}
     for key, _ in CHOICES:
         said = run(binary, home, "-config", "explain", key, check=False)
-        first = said.stdout.splitlines()[0] if said.returncode == 0 and said.stdout else ""
-        if first.startswith(key):
-            held[key] = first.split("=", 1)[1].split("(")[0].strip().strip('"')
+        if said.returncode != 0 or not said.stdout:
+            continue
+        for line in said.stdout.splitlines():
+            stripped = line.strip()
+            if stripped.startswith(f"{key} =") or stripped.startswith(f"{key}="):
+                held[key] = stripped.split("=", 1)[1].split("(")[0].strip().strip('"')
+                break
     return held
 
 
@@ -116,9 +127,12 @@ def old_binaries() -> list[Path]:
         if not path.is_file() or path.stat().st_size < 5_000_000 or not os.access(path, os.X_OK):
             continue
         try:
-            version = subprocess.run([str(path), "-version"], capture_output=True, text=True,
-                                     timeout=10).stdout.split()[-1]
-        except (OSError, subprocess.SubprocessError, IndexError):
+            raw = subprocess.run([str(path), "-version"], capture_output=True, text=True,
+                                 timeout=10).stdout
+        except (OSError, subprocess.SubprocessError):
+            continue
+        version = parse_version(raw)
+        if not version:
             continue
         found.setdefault(version, path)
     return [found[v] for v in sorted(found, key=lambda v: tuple(int(p) for p in v.split(".")))]
@@ -145,7 +159,10 @@ def main() -> None:
             return
         binaries = [Path(p) for p in args.old] if args.old is not None else old_binaries()
         for old in binaries:
-            version = run(old, temp, "-version", check=False).stdout.split()[-1]
+            version = parse_version(run(old, temp, "-version", check=False).stdout)
+            if not version:
+                print(f"SKIP {old}: could not parse version")
+                continue
             home = temp / f"old-{version}" / ".rune"
             home.mkdir(parents=True)
             # Written by that build itself: its marker, layout and choices.

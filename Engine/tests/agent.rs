@@ -2335,6 +2335,26 @@ fn auto_asks_before_a_command_that_nothing_would_confine() {
     }
 
     std::fs::remove_dir_all(&h.project).unwrap();
+    h.engine.poll_workspaces();
+    let relocate_req = loop {
+        match h
+            .events
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("workspace_relocate wizard expected after deleting project")
+        {
+            Event::QuestionsRequest { action, req, .. } if action == "workspace_relocate" => {
+                break req;
+            }
+            _ => {}
+        }
+    };
+    h.engine.handle(Command::QuestionsReply {
+        id: 61,
+        session: h.session,
+        req: relocate_req,
+        reply: runeengine::tools::questions::Reply::Cancelled,
+    });
+    wait_for_ack(&h.events, 61);
     let events = prompt(&mut h, "list the files again", Decision::Deny);
     let (remember_as, reason) = card(&events).expect("the command was put to the person");
     assert_eq!(remember_as, None, "nothing about it may be remembered");

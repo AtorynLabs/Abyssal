@@ -33,7 +33,24 @@
 //! the rest lands in an empty composer. The terminal wraps a paste in
 //! `ESC[200~ … ESC[201~`, and that whole span becomes one [`Key::Paste`].
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
+
+/// True once the terminal has sent an explicit Kitty keyboard event type
+/// (`:1` press, `:2` repeat, `:3` release). When false, 2-tap confirmations
+/// use a short hold-verification window so held keys on legacy/SSH/tmux
+/// terminals never trigger stops or quits.
+static KITTY_EVENTS_SEEN: AtomicBool = AtomicBool::new(false);
+
+pub fn kitty_events_seen() -> bool {
+    KITTY_EVENTS_SEEN.load(Ordering::Relaxed)
+}
+
+#[cfg(test)]
+#[allow(dead_code)]
+pub fn reset_kitty_events_seen() {
+    KITTY_EVENTS_SEEN.store(false, Ordering::Relaxed);
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Key {
@@ -861,42 +878,57 @@ fn decode_csi(bytes: &[u8]) -> Decoded {
 
     if final_byte == b'u' {
         let mut parts = params.split(';');
-        let code = parts
+        let code_spec = parts.next().unwrap_or("");
+        let mut code_parts = code_spec.split(':');
+        let code = code_parts.next().and_then(|p| p.parse::<u32>().ok());
+        let shifted = code_parts
             .next()
-            .and_then(|p| p.split(':').next()?.parse::<u32>().ok());
-        let modifier = parts.next().unwrap_or("1");
-        let mut bits = modifier.split(':');
-        let flags = bits
-            .next()
-            .and_then(|m| m.parse::<u8>().ok())
-            .unwrap_or(1)
-            .saturating_sub(1);
-        let event_type = bits.next();
-        if event_type == Some("3") {
+            .filter(|p| !p.is_empty())
+            .and_then(|p| p.parse::<u32>().ok());
+        let (flags, event_type) = parse_csi_mod_event(parts.next());
+        if matches!(event_type, Some(1..=3)) {
+            KITTY_EVENTS_SEEN.store(true, Ordering::Relaxed);
+        }
+        if event_type == Some(3) {
             return Decoded::Skip(used);
         }
-        let is_repeat = event_type == Some("2");
-        return code
+        let effective_code = if flags == 1 {
+            if let Some(s) = shifted {
+                Some(s)
+            } else {
+                code.map(|c| {
+                    if (b'a' as u32..=b'z' as u32).contains(&c) {
+                        c - 32
+                    } else {
+                        c
+                    }
+                })
+            }
+        } else {
+            code
+        };
+        return effective_code
             .and_then(|c| encoded_key(c, flags))
             .map_or(Decoded::Skip(used), |key| {
-                Decoded::Key(
-                    if is_repeat {
-                        Key::Repeat(Box::new(key))
-                    } else {
-                        key
-                    },
-                    used,
-                )
+                apply_csi_event(key, event_type, used)
             });
     }
     if final_byte == b'~' && params.starts_with("27;") {
         let parts: Vec<_> = params.split(';').collect();
+        let (flags, event_type) = parse_csi_mod_event(parts.get(1).copied());
+        if matches!(event_type, Some(1..=3)) {
+            KITTY_EVENTS_SEEN.store(true, Ordering::Relaxed);
+        }
+        if event_type == Some(3) {
+            return Decoded::Skip(used);
+        }
         let key = parts
-            .get(1)
-            .and_then(|m| m.parse::<u8>().ok())
-            .zip(parts.get(2).and_then(|c| c.parse::<u32>().ok()))
-            .and_then(|(m, c)| encoded_key(c, m.saturating_sub(1)));
-        return key.map_or(Decoded::Skip(used), |key| Decoded::Key(key, used));
+            .get(2)
+            .and_then(|c| c.parse::<u32>().ok())
+            .and_then(|c| encoded_key(c, flags));
+        return key.map_or(Decoded::Skip(used), |key| {
+            apply_csi_event(key, event_type, used)
+        });
     }
     if let Some(direction) = match final_byte {
         b'A' => Some(Direction::Up),
@@ -907,10 +939,30 @@ fn decode_csi(bytes: &[u8]) -> Decoded {
         b'F' => Some(Direction::End),
         _ => None,
     } {
-        return motion_key(direction, modifier_of(&params))
-            .map_or(Decoded::Skip(used), |key| Decoded::Key(key, used));
+        let (flags, event_type) = parse_csi_mod_event(params.split(';').nth(1));
+        if matches!(event_type, Some(1..=3)) {
+            KITTY_EVENTS_SEEN.store(true, Ordering::Relaxed);
+        }
+        if event_type == Some(3) {
+            return Decoded::Skip(used);
+        }
+        return motion_key(direction, flags).map_or(Decoded::Skip(used), |key| {
+            apply_csi_event(key, event_type, used)
+        });
     }
-    let key = match (final_byte, params.as_str()) {
+    let mut parts = params.split(';');
+    let first = parts.next().unwrap_or("");
+    let (flags, event_type) = parse_csi_mod_event(parts.next());
+    if matches!(event_type, Some(1..=3)) {
+        KITTY_EVENTS_SEEN.store(true, Ordering::Relaxed);
+    }
+    if event_type == Some(3) {
+        return Decoded::Skip(used);
+    }
+    if flags != 0 && final_byte != b'Z' {
+        return Decoded::Skip(used);
+    }
+    let key = match (final_byte, first) {
         (b'Z', _) => Key::ShiftTab,
         (b'~', "3") => Key::Delete,
         (b'~', "5") => Key::PageUp,
@@ -919,7 +971,29 @@ fn decode_csi(bytes: &[u8]) -> Decoded {
         (b'~', "4") | (b'~', "8") => Key::End,
         _ => return Decoded::Skip(used),
     };
-    Decoded::Key(key, used)
+    apply_csi_event(key, event_type, used)
+}
+
+fn parse_csi_mod_event(param: Option<&str>) -> (u8, Option<u8>) {
+    let Some(param) = param else {
+        return (0, None);
+    };
+    let mut bits = param.split(':');
+    let flags = bits
+        .next()
+        .and_then(|m| m.parse::<u8>().ok())
+        .unwrap_or(1)
+        .saturating_sub(1);
+    let event_type = bits.next().and_then(|e| e.parse::<u8>().ok());
+    (flags, event_type)
+}
+
+fn apply_csi_event(key: Key, event_type: Option<u8>, used: usize) -> Decoded {
+    match event_type {
+        Some(3) => Decoded::Skip(used),
+        Some(2) => Decoded::Key(Key::Repeat(Box::new(key)), used),
+        _ => Decoded::Key(key, used),
+    }
 }
 
 fn motion_key(direction: Direction, flags: u8) -> Option<Key> {
@@ -1000,16 +1074,6 @@ fn encoded_key(code: u32, flags: u8) -> Option<Key> {
         _ if !c.is_control() => Key::Char(c),
         _ => return None,
     })
-}
-
-/// The xterm modifier bits of a key's parameters (`1;5` → 4, Ctrl), or 0
-/// when there is none.
-fn modifier_of(params: &str) -> u8 {
-    params
-        .split(';')
-        .nth(1)
-        .and_then(|m| m.parse::<u8>().ok())
-        .map_or(0, |m| m.saturating_sub(1))
 }
 
 /// One SGR mouse report: `<button;col;row` and whether it was a press.

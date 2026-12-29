@@ -522,9 +522,48 @@ impl JsonlStore {
 
     /// The newest `limit` lines of the log, oldest first.
     pub fn read_logs(&self, session_id: i64, limit: usize) -> Result<Vec<crate::proto::LogEntry>> {
-        let mut all: Vec<crate::proto::LogEntry> = self.read_lines(session_id, "logs.jsonl")?;
-        let skip = all.len().saturating_sub(limit);
-        Ok(all.split_off(skip))
+        let path = self.session_dir(session_id).join("logs.jsonl");
+        let Ok(mut file) = std::fs::File::open(&path) else {
+            return Ok(Vec::new());
+        };
+        let len = file.metadata()?.len();
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+        // Read from the tail in bounded chunks so multi-GB logs.jsonl files
+        // are never deserialized whole into memory.
+        use std::io::{Read, Seek, SeekFrom};
+        const MAX_TAIL_BYTES: u64 = 4 * 1024 * 1024;
+        let mut window: u64 = 256 * 1024;
+        loop {
+            let offset = len.saturating_sub(window);
+            file.seek(SeekFrom::Start(offset))?;
+            let mut buf = Vec::new();
+            std::io::Read::by_ref(&mut file)
+                .take(window)
+                .read_to_end(&mut buf)?;
+            let text = String::from_utf8_lossy(&buf);
+            let mut lines = text.lines();
+            if offset > 0 {
+                // Skip the potentially truncated first line.
+                let _ = lines.next();
+            }
+            let mut entries = Vec::new();
+            for line in lines {
+                let trimmed = line.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                if let Ok(entry) = serde_json::from_str::<crate::proto::LogEntry>(trimmed) {
+                    entries.push(entry);
+                }
+            }
+            if entries.len() >= limit || offset == 0 || window >= MAX_TAIL_BYTES {
+                let skip = entries.len().saturating_sub(limit);
+                return Ok(entries.split_off(skip));
+            }
+            window = (window * 2).min(MAX_TAIL_BYTES);
+        }
     }
 
     pub fn write_logs(&self, session_id: i64, entries: &[crate::proto::LogEntry]) -> Result<()> {

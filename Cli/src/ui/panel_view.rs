@@ -190,6 +190,22 @@ impl PanelView {
         self.drawn_viewport = viewport.max(1);
     }
 
+    /// Resolve the currently visible top row, honoring the saved content anchor
+    /// so live output growth before a wheel event does not shift the view.
+    pub fn resolved_top(&self, doc: &Document, width: usize, viewport: usize) -> usize {
+        let viewport = viewport.max(1);
+        let max = doc.sink.lines.len().saturating_sub(viewport);
+        self.anchor
+            .as_ref()
+            .and_then(|anchor| doc.anchored_top(anchor, width))
+            .unwrap_or_else(|| max.saturating_sub(self.scroll))
+            .min(max)
+    }
+
+    pub fn set_scroll_from_top(&mut self, max: usize, top: usize) {
+        self.scroll = max.saturating_sub(top.min(max));
+    }
+
     #[cfg(test)]
     pub(super) fn scrolled_up(&self) -> bool {
         self.scrolled_up
