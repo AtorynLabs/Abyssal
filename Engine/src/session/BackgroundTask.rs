@@ -171,6 +171,9 @@ pub enum BackgroundRecord {
         /// task, if lost, is lost for an unknown reason.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         identity: Option<Identity>,
+        /// Boot session UUID/ID recorded at start (immune to NTP clock steps).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        boot_id: Option<String>,
         /// Its tree's mark, so what is left of a lost task can be found.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         tree: Option<String>,
@@ -216,6 +219,13 @@ pub fn is_task_id(id: &str) -> bool {
 
 pub trait SessionWakeNotifier: Send + Sync {
     fn notify(&self, text: String);
+    /// Deliver `text`, returning `true` only when the notification was accepted
+    /// or persisted for the model. Returning `false` leaves the task unreported
+    /// so `deliver_pending()` retries once a window resumes the session.
+    fn try_notify(&self, text: String) -> bool {
+        self.notify(text);
+        true
+    }
     /// Take back a wake [`Self::notify`] gave, while it still waits unread for
     /// the work in progress: what it said is over. One already read, or one
     /// that began a turn of its own, stays where it is. Whether it was taken
@@ -726,6 +736,7 @@ impl BackgroundTaskManager {
             out_file: info.out_file.clone(),
             started_at: info.started_at,
             identity: Identity::of(info.pid),
+            boot_id: crate::platform::boot_id(),
             tree: info.tree.clone(),
         });
         self.register(info);
@@ -740,111 +751,101 @@ impl BackgroundTaskManager {
 
     /// Rebuild, once per opening of the session, every task its journal
     /// knows that this program does not hold (a task handed on by an upgrade
-    /// is watched here already), with the last state the journal saw — so a
-    /// task of an earlier opening is said exactly as it ended then, by its
-    /// wake and by `process_control`: Completed stays Completed with its exit
-    /// code, whatever happened to the machine after. A task whose end nobody saw (the host
-    /// crashed, the power went) is Lost, recorded as such once, with the
-    /// reason its identity tells. The model is told of every end it was never
-    /// told, once.
+    /// is watched here already), with the last state the journal saw.
+    ///
+    /// Journal projection (`Ended { Lost }`) always runs once so `/shells` and
+    /// `SessionView` show accurate state immediately. Marking `Told` and firing
+    /// the wake happen only when the session is NOT suspended and a notifier
+    /// is attached and accepts the wake — otherwise the task remains
+    /// `surfaced: false` so `deliver_pending()` delivers it once a window resumes.
     pub fn settle_unreported(&self) {
-        if self.settled.swap(true, Ordering::AcqRel) {
-            return;
-        }
-        let records = match self.journal.lock().ok().and_then(|lock| lock.clone()) {
-            Some(journal) => journal.read(),
-            None => return,
-        };
-        let mut order: Vec<String> = Vec::new();
-        let mut started: HashMap<String, (BackgroundTaskInfo, Option<Identity>)> = HashMap::new();
-        let mut ended: HashMap<String, BackgroundTaskStatus> = HashMap::new();
-        let mut told: std::collections::HashSet<String> = Default::default();
-        for record in records {
-            let id = record.task_id().to_string();
-            match record {
-                BackgroundRecord::Started {
-                    task_id,
-                    pid,
-                    command,
-                    out_file,
-                    started_at,
-                    identity,
-                    tree,
-                } => {
-                    order.push(id);
-                    let info = BackgroundTaskInfo {
-                        task_id: task_id.clone(),
+        if !self.settled.swap(true, Ordering::AcqRel) {
+            let records = match self.journal.lock().ok().and_then(|lock| lock.clone()) {
+                Some(journal) => journal.read(),
+                None => return,
+            };
+            let mut order: Vec<String> = Vec::new();
+            let mut started: HashMap<
+                String,
+                (BackgroundTaskInfo, Option<Identity>, Option<String>),
+            > = HashMap::new();
+            let mut ended: HashMap<String, BackgroundTaskStatus> = HashMap::new();
+            let mut told: std::collections::HashSet<String> = Default::default();
+            for record in records {
+                let id = record.task_id().to_string();
+                match record {
+                    BackgroundRecord::Started {
+                        task_id,
                         pid,
                         command,
                         out_file,
                         started_at,
-                        status: BackgroundTaskStatus::Running,
-                        surfaced: true,
-                        answered: false,
-                        capture_note: None,
-                        tail: String::new(),
-                        screen: None,
-                        reported: None,
-                        log_position: None,
-                        waiting: None,
+                        identity,
+                        boot_id,
                         tree,
-                    };
-                    started.insert(task_id, (info, identity));
-                }
-                BackgroundRecord::Ended { status, .. } => {
-                    // The first end recorded is the end: a kill's own exit
-                    // that follows it is never a second one.
-                    ended.entry(id).or_insert(status);
-                }
-                BackgroundRecord::Told { .. } => {
-                    told.insert(id);
+                    } => {
+                        order.push(id);
+                        let info = BackgroundTaskInfo {
+                            task_id: task_id.clone(),
+                            pid,
+                            command,
+                            out_file,
+                            started_at,
+                            status: BackgroundTaskStatus::Running,
+                            surfaced: false,
+                            answered: false,
+                            capture_note: None,
+                            tail: String::new(),
+                            screen: None,
+                            reported: None,
+                            log_position: None,
+                            waiting: None,
+                            tree,
+                        };
+                        started.insert(task_id, (info, identity, boot_id));
+                    }
+                    BackgroundRecord::Ended { status, .. } => {
+                        ended.entry(id).or_insert(status);
+                    }
+                    BackgroundRecord::Told { .. } => {
+                        told.insert(id);
+                    }
                 }
             }
-        }
-        for id in order {
-            if self.get(&id).is_some() {
-                continue;
-            }
-            let Some((mut info, identity)) = started.remove(&id) else {
-                continue;
-            };
-            let status = match ended.remove(&id) {
-                Some(status) => status,
-                None => {
-                    let status = BackgroundTaskStatus::Lost {
-                        reason: lost_reason(info.pid, identity, info.tree.clone()),
-                        finished_at: crate::store::now_ms(),
-                    };
-                    self.record(BackgroundRecord::Ended {
-                        task_id: id.clone(),
-                        status: status.clone(),
-                    });
-                    status
+            let mut settled_ids = Vec::new();
+            for id in order {
+                if self.get(&id).is_some() {
+                    continue;
                 }
-            };
-            let was_told = told.contains(&id);
-            info.status = status.clone();
-            info.answered = was_told;
-            self.register(info);
-            if was_told {
-                continue;
+                let Some((mut info, identity, boot_id)) = started.remove(&id) else {
+                    continue;
+                };
+                let status = match ended.remove(&id) {
+                    Some(status) => status,
+                    None => {
+                        let status = BackgroundTaskStatus::Lost {
+                            reason: lost_reason(info.pid, identity, boot_id, info.tree.clone()),
+                            finished_at: crate::store::now_ms(),
+                        };
+                        self.record(BackgroundRecord::Ended {
+                            task_id: id.clone(),
+                            status: status.clone(),
+                        });
+                        status
+                    }
+                };
+                let was_told = told.contains(&id);
+                info.status = status;
+                info.surfaced = was_told;
+                info.answered = was_told;
+                self.register(info);
+                if !was_told {
+                    settled_ids.push(id);
+                }
             }
-            // The same shape as every other wake (owner, 2026-11-03): Rune's
-            // line — which says how it ended, that its end was never seen, and
-            // why — and the output its log still holds.
-            let _telling = crate::panic::lock(&self.telling);
-            let config = self.config().snapshot();
-            let Some((told, ledger)) =
-                crate::session::background_report::report(self, &config, &id, self.queued())
-            else {
-                continue;
-            };
-            self.mark_reported(&id, ledger);
-            self.told(&id);
-            let text = told.text();
-            if let Ok(lock) = self.notifier.lock() {
-                if let Some(notifier) = lock.as_ref() {
-                    notifier.notify(text);
+            if !self.is_stopped() {
+                for id in settled_ids {
+                    self.notify_completed(&id);
                 }
             }
         }
@@ -863,7 +864,30 @@ impl BackgroundTaskManager {
         self.notify_changed();
     }
 
+    /// Join and remove finished monitor threads so their handles, `Weak<Pty>`,
+    /// and `Watch` instances never accumulate across a long session.
+    pub fn prune_finished_monitors(&self) {
+        let finished: Vec<Monitor> = {
+            let Ok(mut monitors) = self.monitors.lock() else {
+                return;
+            };
+            let done_ids: Vec<String> = monitors
+                .iter()
+                .filter(|(_, m)| m.thread.is_finished())
+                .map(|(k, _)| k.clone())
+                .collect();
+            done_ids
+                .into_iter()
+                .filter_map(|id| monitors.remove(&id))
+                .collect()
+        };
+        for monitor in finished {
+            let _ = monitor.thread.join();
+        }
+    }
+
     pub fn list(&self) -> Vec<BackgroundTaskInfo> {
+        self.prune_finished_monitors();
         self.tasks
             .lock()
             .map(|t| t.values().cloned().collect())
@@ -1080,7 +1104,11 @@ impl BackgroundTaskManager {
     }
 
     /// Detailed snapshot including bounded live output tail for `/shells`.
-    pub fn shells_detail(&self) -> (usize, Vec<serde_json::Value>) {
+    /// When `open` is `Some(ids)`, only reads disk tails for expanded entries.
+    pub fn shells_detail(
+        &self,
+        open: Option<&std::collections::HashSet<String>>,
+    ) -> (usize, Vec<serde_json::Value>) {
         let mut raw: Vec<BackgroundTaskInfo> = self.list();
         raw.sort_by(|a, b| {
             let a_live = matches!(a.status, BackgroundTaskStatus::Running);
@@ -1110,7 +1138,10 @@ impl BackgroundTaskManager {
             .into_iter()
             .map(|info| {
                 let summary = shell_summary(&info);
-                let tail = read_shell_tail(&info.out_file, &info.tail, 80, 16 * 1024);
+                let tail = match open {
+                    Some(ids) if !ids.contains(&summary.task_id) => String::new(),
+                    _ => read_shell_tail(&info.out_file, &info.tail, 80, 16 * 1024),
+                };
                 let (shell_title, shell_prompt, shell_syntax) =
                     per_task_meta.get(&summary.task_id).unwrap_or(&default_meta);
                 serde_json::json!({
@@ -1163,6 +1194,9 @@ impl BackgroundTaskManager {
         if self.is_stopped() {
             return;
         }
+        let Some(notifier) = self.notifier.lock().ok().and_then(|lock| lock.clone()) else {
+            return;
+        };
 
         if !self.claim_surface(task_id) {
             return;
@@ -1182,17 +1216,23 @@ impl BackgroundTaskManager {
         let Some((told, ledger)) =
             crate::session::background_report::report(self, &config, task_id, self.queued())
         else {
+            if let Ok(mut tasks) = self.tasks.lock() {
+                if let Some(task) = tasks.get_mut(task_id) {
+                    task.surfaced = false;
+                }
+            }
             return;
         };
         let notification = told.text();
 
-        // The output is in the wake now: nothing after an end says it again.
-        self.mark_reported(task_id, ledger);
-
-        self.told(task_id);
-        if let Ok(lock) = self.notifier.lock() {
-            if let Some(notifier) = lock.as_ref() {
-                notifier.notify(notification);
+        if notifier.try_notify(notification) {
+            // Mark reported and persist `Told` only after the notifier confirmed
+            // it accepted/queued the wake for the model.
+            self.mark_reported(task_id, ledger);
+            self.told(task_id);
+        } else if let Ok(mut tasks) = self.tasks.lock() {
+            if let Some(task) = tasks.get_mut(task_id) {
+                task.surfaced = false;
             }
         }
     }
@@ -1218,6 +1258,7 @@ impl BackgroundTaskManager {
         let rearm = Arc::new(AtomicBool::new(false));
         let rearmed = Arc::clone(&rearm);
         let terminal = Arc::downgrade(&pty);
+        self.prune_finished_monitors();
         // Registered before the thread starts, so typing into a task that has
         // just started finds its terminal.
         let Ok(mut monitors) = self.monitors.lock() else {
@@ -1304,10 +1345,23 @@ impl BackgroundTaskManager {
                 capture_note = Some(note);
             }
         }
+        const LIVE_PUBLISH_EVERY: Duration = Duration::from_millis(200);
+        let mut last_publish = Instant::now();
+        let mut dirty = false;
         while capture_note.is_none() {
             // Let go only of a task that still runs: one that has exited is
             // drained and reported here, by the monitor that saw it end.
             if exited.is_none() && release.load(Ordering::Acquire) {
+                if dirty {
+                    let _ = self.publish_output(
+                        &task_id,
+                        &mut file,
+                        &mut position,
+                        &mut screen,
+                        watch,
+                        Publication::Live,
+                    );
+                }
                 return Ending::Released {
                     pty,
                     file,
@@ -1326,19 +1380,39 @@ impl BackgroundTaskManager {
                         screen.resize(rows, cols);
                     }
                     screen.feed(&crate::terminal_screen::decode_utf8(&mut carry, &buf[..n]));
-                    if let Err(note) = self.publish_output(
-                        &task_id,
-                        &mut file,
-                        &mut position,
-                        &mut screen,
-                        watch,
-                        Publication::Live,
-                    ) {
-                        capture_note = Some(note);
-                        break;
+                    dirty = true;
+                    if last_publish.elapsed() >= LIVE_PUBLISH_EVERY {
+                        if let Err(note) = self.publish_output(
+                            &task_id,
+                            &mut file,
+                            &mut position,
+                            &mut screen,
+                            watch,
+                            Publication::Live,
+                        ) {
+                            capture_note = Some(note);
+                            break;
+                        }
+                        last_publish = Instant::now();
+                        dirty = false;
                     }
                 }
                 Ok(None) => {
+                    if dirty && last_publish.elapsed() >= LIVE_PUBLISH_EVERY {
+                        if let Err(note) = self.publish_output(
+                            &task_id,
+                            &mut file,
+                            &mut position,
+                            &mut screen,
+                            watch,
+                            Publication::Live,
+                        ) {
+                            capture_note = Some(note);
+                            break;
+                        }
+                        last_publish = Instant::now();
+                        dirty = false;
+                    }
                     if exited.is_none() {
                         if let Ok(Some(code)) = crate::platform::reap(pid, false) {
                             exited = Some((Instant::now(), code));
@@ -1745,19 +1819,30 @@ pub fn state_of(task: &BackgroundTaskInfo) -> String {
 /// nothing could see or stop it any more (as `adopt` stops one it cannot
 /// take over). Its number is only trusted with its start: a process that got
 /// the number since is never signalled.
-fn lost_reason(pid: i32, identity: Option<Identity>, tree: Option<String>) -> LostReason {
-    let Some(identity) = identity else {
-        return LostReason::Unknown;
+fn lost_reason(
+    pid: i32,
+    identity: Option<Identity>,
+    recorded_boot_id: Option<String>,
+    tree: Option<String>,
+) -> LostReason {
+    let same_boot = match (recorded_boot_id.as_deref(), crate::platform::boot_id()) {
+        (Some(recorded), Some(now)) => Some(recorded == now),
+        _ => {
+            let Some(id) = identity else {
+                return LostReason::Unknown;
+            };
+            crate::platform::boot_time()
+                .and_then(|boot| boot.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|boot| boot.as_secs().abs_diff(id.boot) <= 1)
+        }
     };
-    let boot = crate::platform::boot_time()
-        .and_then(|boot| boot.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|boot| boot.as_secs());
-    match boot {
-        // The kernel's boot time can drift by a second between reads.
-        Some(boot) if boot.abs_diff(identity.boot) <= 1 => {
+    match same_boot {
+        Some(true) => {
             // The group only when its leader is the very process the task
             // started; the tree's mark is its own, whatever pid it found.
-            let leader = if Identity::of(pid).is_some_and(|now| now.started == identity.started) {
+            let leader = if identity.is_some_and(|identity| {
+                Identity::of(pid).is_some_and(|now| now.started == identity.started)
+            }) {
                 pid
             } else {
                 0
@@ -1769,7 +1854,7 @@ fn lost_reason(pid: i32, identity: Option<Identity>, tree: Option<String>) -> Lo
             }
             LostReason::RuneStopped
         }
-        Some(_) => LostReason::Restart,
+        Some(false) => LostReason::Restart,
         None => LostReason::Unknown,
     }
 }
@@ -2170,6 +2255,7 @@ mod tests {
             out_file: log.clone(),
             started_at: 0,
             identity: Identity::of(pid),
+            boot_id: crate::platform::boot_id(),
             tree: None,
         });
         let handed = before.release().unwrap();
@@ -2451,6 +2537,7 @@ mod tests {
             out_file: PathBuf::from(format!("/x/{id}.txt")),
             started_at: 1,
             identity: None,
+            boot_id: None,
             tree: None,
         }
     }
@@ -2595,6 +2682,7 @@ mod tests {
             out_file: PathBuf::from(format!("/x/{id}.txt")),
             started_at: 1,
             identity,
+            boot_id: None,
             tree: None,
         }
     }
@@ -3540,13 +3628,13 @@ mod tests {
         assert_eq!(snap[1].task_id, "bg_old_done");
         assert_eq!(snap[1].status, "completed");
 
-        let (detail_running, details) = manager.shells_detail();
+        let (detail_running, details) = manager.shells_detail(None);
         assert_eq!(detail_running, 1);
         assert_eq!(details[0]["task_id"], "bg_live");
         assert!(details[0]["tail"].as_str().unwrap().contains("line 3"));
 
         manager.record_shell_meta("bg_live", std::path::Path::new("/bin/zsh"));
-        let (_, zsh_details) = manager.shells_detail();
+        let (_, zsh_details) = manager.shells_detail(None);
         assert_eq!(zsh_details[0]["shell"], "zsh");
         assert_eq!(zsh_details[0]["prompt"], "$");
 
@@ -3559,6 +3647,74 @@ mod tests {
         );
         let (after_running, _) = manager.snapshot();
         assert_eq!(after_running, 0);
+        let _ = std::fs::remove_file(&log_path);
+    }
+
+    #[test]
+    fn suspended_lost_task_projects_without_told_then_delivers_on_resume() {
+        #[derive(Default)]
+        struct WakeCap {
+            sent: Mutex<Vec<String>>,
+        }
+        impl SessionWakeNotifier for WakeCap {
+            fn notify(&self, message: String) {
+                self.sent.lock().unwrap().push(message);
+            }
+            fn try_notify(&self, message: String) -> bool {
+                self.sent.lock().unwrap().push(message);
+                true
+            }
+            fn withdraw(&self, _message: &str) -> bool {
+                false
+            }
+            fn waiting(&self) {}
+            fn changed(&self) {}
+        }
+        let log_path =
+            std::env::temp_dir().join(format!("rune-bg-susp-{}.log", std::process::id()));
+        std::fs::write(&log_path, "partial output\n").unwrap();
+        let manager = BackgroundTaskManager::new();
+        let cap = Arc::new(WakeCap::default());
+        manager.set_notifier(Arc::clone(&cap) as Arc<dyn SessionWakeNotifier>);
+        manager.suspend();
+        manager.register(BackgroundTaskInfo {
+            task_id: "bg_lost".into(),
+            pid: 99999,
+            command: "sleep 60".into(),
+            out_file: log_path.clone(),
+            started_at: 1000,
+            status: BackgroundTaskStatus::Lost {
+                reason: LostReason::Restart,
+                finished_at: 2000,
+            },
+            surfaced: false,
+            answered: false,
+            capture_note: None,
+            tail: String::new(),
+            screen: None,
+            reported: None,
+            log_position: None,
+            waiting: None,
+            tree: None,
+        });
+        manager.settle_unreported();
+        assert!(
+            cap.sent.lock().unwrap().is_empty(),
+            "suspended manager must not wake before client resumes"
+        );
+        manager.resume();
+        manager.deliver_pending();
+        assert_eq!(
+            cap.sent.lock().unwrap().len(),
+            1,
+            "resumed manager must deliver lost wake once"
+        );
+        manager.deliver_pending();
+        assert_eq!(
+            cap.sent.lock().unwrap().len(),
+            1,
+            "must not duplicate wake after delivery"
+        );
         let _ = std::fs::remove_file(&log_path);
     }
 }

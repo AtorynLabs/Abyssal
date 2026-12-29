@@ -34,12 +34,12 @@ impl Publisher {
 
     pub fn refresh(&self, rt: &Runtime, st: &SessionState) -> Result<Vec<FileChange>> {
         let _writes = self.write();
-        self.refresh_locked(rt, st, false)
+        self.refresh_locked(rt, st, false, true)
     }
 
     pub fn force_refresh(&self, rt: &Runtime, st: &SessionState) -> Result<Vec<FileChange>> {
         let _writes = self.write();
-        self.refresh_locked(rt, st, true)
+        self.refresh_locked(rt, st, true, true)
     }
 
     fn refresh_locked(
@@ -47,11 +47,16 @@ impl Publisher {
         rt: &Runtime,
         st: &SessionState,
         force: bool,
+        bypass_stat_cache: bool,
     ) -> Result<Vec<FileChange>> {
         // Keep this hold through publication: an older tally can never arrive
         // after a newer restore, regardless of which thread started first.
         let mut shown = panic::lock(&self.shown);
-        let changes = st.checkpoints.session_changes(st.id, &st.jail())?;
+        let changes = if bypass_stat_cache {
+            st.checkpoints.session_changes_fresh(st.id, &st.jail())?
+        } else {
+            st.checkpoints.session_changes(st.id, &st.jail())?
+        };
         if force || *shown != changes {
             let _ = rt.events.send(Event::FileChanges {
                 session: st.id,
@@ -104,7 +109,7 @@ impl Publisher {
                 // A read never opens a busy period, clears cancel, or resumes tasks.
                 // Known writes hold this barrier; external changes are sampled boundedly.
                 if let Ok(_writes) = st.files.writing.try_lock() {
-                    if let Err(error) = st.files.refresh_locked(&rt, &st, false) {
+                    if let Err(error) = st.files.refresh_locked(&rt, &st, false, false) {
                         st.files.failed(&rt, &st, error);
                     }
                 };

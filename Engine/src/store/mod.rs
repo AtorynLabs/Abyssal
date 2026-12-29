@@ -152,7 +152,16 @@ impl Db {
         }
         conn.pragma_update(None, "synchronous", "FULL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
+        // Keep the WAL bounded (8 MiB) so long-running detached hosts do not
+        // bloat `rune.db-wal` indefinitely on disk.
+        let _ = conn.pragma_update(None, "journal_size_limit", 8 * 1024 * 1024i64);
         Ok(())
+    }
+
+    /// Best-effort passive WAL checkpoint to keep `rune.db-wal` compact without
+    /// blocking concurrent readers.
+    pub fn checkpoint_wal(&self) {
+        let _ = self.conn.execute_batch("PRAGMA wal_checkpoint(PASSIVE);");
     }
 
     /// Where the engine keeps its state: `$RUNE_HOME`, else `~/.rune/`.
@@ -619,7 +628,7 @@ CREATE TABLE IF NOT EXISTS tasks (
 // `{name, mime, path}` — **paths, never bytes**.
 //
 // The bytes are read from disk when the request is built, once per round. That
-// is the difference between this and the Clode server's staging table, and it is
+// is the difference between this and the earlier staging table, and it is
 // a difference of situation rather than of taste: there, a file arrived over the
 // network and the server was the only place it existed, so it had to be stored.
 // Here the file is on the same machine, and a base64 copy in the database would

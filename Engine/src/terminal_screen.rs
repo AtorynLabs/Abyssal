@@ -427,7 +427,7 @@ mod tests {
     /// program's line; the rows stay the screen's.
     #[test]
     fn soft_wraps_are_read_from_the_grid_not_guessed_from_width() {
-        let path = "/home/noire/Project/Clode/Application/Studio/Cli";
+        let path = "/home/user/Project/App/Cli";
         let mut screen = Screen::new(10, 20, 10000);
         screen.feed(&format!("   Compiling runecli v0.2.6 ({path})\r\n"));
         assert_eq!(

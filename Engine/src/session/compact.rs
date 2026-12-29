@@ -162,6 +162,106 @@ pub fn maybe_compact(
     maybe_compact_with(rt, st, settings, system, force, &rows)
 }
 
+/// What triggered a compaction attempt.
+///
+/// Manual `/compact` **never** prompts for confirmation even when
+/// `compact.confirm` is set to `"always"`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Trigger {
+    Manual,
+    Threshold,
+    Overflow,
+}
+
+/// The person's answer to an automatic-compaction confirmation wizard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Confirm {
+    /// Proceed with summarising now.
+    Proceed,
+    /// Skip compaction for this round (threshold only).
+    ContinueWithout,
+    /// Stop this turn without compacting.
+    Stop,
+    /// The turn was cancelled while waiting.
+    Cancelled,
+}
+
+/// Ask before automatically compacting according to `compact.confirm`.
+/// Manual `/compact` never calls this.
+pub fn ask_confirm(rt: &Runtime, st: &SessionState, is_overflow: bool) -> Confirm {
+    use crate::perm::broker::Answer;
+    use crate::tools::questions::{OptionItem, Question, Reply, Selection};
+    let mut options = vec![OptionItem {
+        id: String::new(),
+        label: "Compact now (Recommended)".into(),
+        description: "Summarise older history and continue this turn.".into(),
+    }];
+    if !is_overflow {
+        options.push(OptionItem {
+            id: String::new(),
+            label: "Continue without compacting".into(),
+            description: "Send this round without compacting history.".into(),
+        });
+    }
+    options.push(OptionItem {
+        id: String::new(),
+        label: "Stop turn".into(),
+        description: "Pause this turn without compacting.".into(),
+    });
+    let mut questions = vec![Question {
+        id: String::new(),
+        title: "Compact".into(),
+        question: if is_overflow {
+            "The conversation exceeded the model context limit. Compact history now to continue?"
+                .into()
+        } else {
+            "History reached the automatic compaction threshold. Compact now?".into()
+        },
+        selection: Selection::Single,
+        options,
+    }];
+    crate::tools::questions::prepare(&mut questions);
+    let proceed_id = questions[0].options[0].id.clone();
+    let skip_id = (!is_overflow).then(|| questions[0].options[1].id.clone());
+    let req = st.questions.open(questions.clone());
+    let _ = rt.events.send(crate::proto::Event::QuestionsRequest {
+        session: st.id,
+        id: "compaction:confirm".into(),
+        req: req.clone(),
+        action: if is_overflow {
+            "Confirm overflow compaction".into()
+        } else {
+            "Confirm auto-compaction".into()
+        },
+        questions,
+    });
+    let answer = st.questions.wait(
+        &req,
+        &st.cancel,
+        rt.limits.config.duration("questions.timeout"),
+    );
+    let _ = rt.events.send(crate::proto::Event::QuestionsResolved {
+        session: st.id,
+        req,
+    });
+    match answer {
+        Answer::Decided(Reply::Answered { answers })
+            if answers.iter().any(|a| a.selected.contains(&proceed_id)) =>
+        {
+            Confirm::Proceed
+        }
+        Answer::Decided(Reply::Answered { answers })
+            if skip_id
+                .as_ref()
+                .is_some_and(|id| answers.iter().any(|a| a.selected.contains(id))) =>
+        {
+            Confirm::ContinueWithout
+        }
+        Answer::Cancelled | Answer::Decided(Reply::Cancelled) => Confirm::Cancelled,
+        _ => Confirm::Stop,
+    }
+}
+
 /// [`maybe_compact`] over a transcript the caller already holds — the turn
 /// reads it once per round and builds the request from the same rows.
 pub fn maybe_compact_with(
@@ -172,9 +272,28 @@ pub fn maybe_compact_with(
     force: bool,
     rows: &[Row],
 ) -> Result<bool> {
+    let trigger = if force {
+        Trigger::Manual
+    } else {
+        Trigger::Threshold
+    };
+    maybe_compact_for(rt, st, settings, system, trigger, rows)
+}
+
+/// Like [`maybe_compact_with`], with explicit trigger classification so
+/// `compact.confirm` distinguishes manual `/compact` (never prompts),
+/// threshold auto-compact, and provider overflow auto-compact.
+pub fn maybe_compact_for(
+    rt: &Runtime,
+    st: &SessionState,
+    settings: &ModelSettings,
+    system: &str,
+    trigger: Trigger,
+    rows: &[Row],
+) -> Result<bool> {
     Ok(announce(
         rt,
-        summarise(rt, st, settings, system, force, rows)?,
+        summarise_for(rt, st, settings, system, trigger, rows)?,
     ))
 }
 
@@ -190,7 +309,7 @@ pub fn compact_then_release(
 ) -> Result<bool> {
     // Read, then let the database go: the summary takes it again.
     let rows = panic::lock(&rt.db).history_shared(st.id);
-    let told = rows.and_then(|rows| summarise(rt, st, settings, "", true, &rows));
+    let told = rows.and_then(|rows| summarise_for(rt, st, settings, "", Trigger::Manual, &rows));
     st.cancel_and_join_parallel_compact();
     let result = told.map(|event| announce(rt, event));
     release();
@@ -358,16 +477,27 @@ fn announce(rt: &Runtime, told: Option<crate::proto::Event>) -> bool {
     }
 }
 
-/// Summarise when due, and hand back the announcement of it (`None`: nothing
-/// was compacted) for the caller to make once it is ready to be acted on.
-fn summarise(
+struct CompactCancelGuard<'a> {
+    st: &'a SessionState,
+}
+
+impl Drop for CompactCancelGuard<'_> {
+    fn drop(&mut self) {
+        *panic::lock(&self.st.compact_cancel) = None;
+    }
+}
+
+fn summarise_for(
     rt: &Runtime,
     st: &SessionState,
     settings: &ModelSettings,
     _system: &str,
-    force: bool,
+    trigger: Trigger,
     rows: &[Row],
 ) -> Result<Option<crate::proto::Event>> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    let force = !matches!(trigger, Trigger::Threshold);
     if let Some(mut job) = st.take_parallel_compact() {
         let joined = match job.handle.take() {
             Some(handle) => match handle.join() {
@@ -384,10 +514,95 @@ fn summarise(
             }
         }
     }
-    let Some(prepared) = prepare_summary(rt, st, settings, force, rows, &st.cancel)? else {
-        return Ok(None);
+    // Check `compact.confirm` before invoking the summariser. Manual `/compact`
+    // NEVER prompts even when `compact.confirm == "always"`.
+    if !matches!(trigger, Trigger::Manual) {
+        let is_overflow = matches!(trigger, Trigger::Overflow);
+        let policy = rt.limits.config.text("compact.confirm");
+        let should_ask = match policy.as_str() {
+            "never" => false,
+            "always" => true,
+            _ => is_overflow,
+        };
+        if should_ask && compaction_is_due(rt, st, settings, force, rows)? {
+            match ask_confirm(rt, st, is_overflow) {
+                Confirm::Proceed => {}
+                Confirm::ContinueWithout => return Ok(None),
+                Confirm::Stop | Confirm::Cancelled => return Err(crate::Error::Cancelled),
+            }
+        }
+    }
+    let compact_cancel = Arc::new(AtomicBool::new(st.cancel.load(Ordering::Acquire)));
+    *panic::lock(&st.compact_cancel) = Some(Arc::clone(&compact_cancel));
+    let _guard = CompactCancelGuard { st };
+    let res = prepare_summary(rt, st, settings, force, rows, &compact_cancel);
+    match res {
+        Ok(Some(prepared)) => commit_prepared(rt, st, settings, rows, prepared),
+        Ok(None) => Ok(None),
+        Err(crate::Error::Cancelled)
+            if compact_cancel.load(Ordering::Acquire)
+                && !st.cancel.load(Ordering::Acquire)
+                && matches!(trigger, Trigger::Threshold) =>
+        {
+            Ok(None)
+        }
+        Err(err) => Err(err),
+    }
+}
+
+fn compaction_is_due(
+    rt: &Runtime,
+    st: &SessionState,
+    settings: &ModelSettings,
+    force: bool,
+    rows: &[Row],
+) -> Result<bool> {
+    let already = {
+        let db = panic::lock(&rt.db);
+        db.compaction(st.id)?
     };
-    commit_prepared(rt, st, settings, rows, prepared)
+    let owned = apply(
+        rows.iter().collect(),
+        already.as_ref().map(|c| c.through_id),
+    );
+    if !force {
+        let measured = {
+            use rusqlite::OptionalExtension;
+            let db = panic::lock(&rt.db);
+            let compacted_at = db
+                .jsonl
+                .read_compactions(st.id)?
+                .into_iter()
+                .map(|record| record.created_at)
+                .max()
+                .unwrap_or(0);
+            db.conn()
+                .query_row(
+                    "SELECT tok_in FROM token_usage WHERE session_id=?1 AND provider=?2 AND model=?3 \
+                     AND role='agent' AND (details IS NULL OR json_extract(details,'$.input_known')=1) \
+                     AND timestamp > ?4 ORDER BY id DESC LIMIT 1",
+                    rusqlite::params![st.id, settings.provider, settings.model, compacted_at],
+                    |row| row.get::<_, u64>(0),
+                )
+                .optional()?
+        };
+        if measured.is_none_or(|input| input < compact_threshold(rt, settings) as u64) {
+            return Ok(false);
+        }
+    }
+    let measured_turns = turn_delta_tokens(&rt.db, st.id, settings);
+    let tail_budget = tail_token_budget(rt, settings);
+    let Some(cut) = select_cut(
+        &owned,
+        rt.limits.keep_recent_turns(),
+        &measured_turns,
+        tail_budget,
+    ) else {
+        return Ok(false);
+    };
+    Ok(!already
+        .as_ref()
+        .is_some_and(|c| cut.through_id <= c.through_id))
 }
 
 /// Phase 1: check thresholds/cut point, invoke the auxiliary model on
@@ -1077,9 +1292,15 @@ fn summarise_here(
     );
     if let Err(ref error) = result {
         if !call.media.is_empty()
+            && !crate::retry::is_credit_exhausted(error)
             && !matches!(
                 error,
-                crate::Error::Cancelled | crate::Error::ContextOverflow(_)
+                crate::Error::Cancelled
+                    | crate::Error::ContextOverflow(_)
+                    | crate::Error::Rejected {
+                        status: 401 | 402 | 403 | 429 | 500..=599,
+                        ..
+                    }
             )
         {
             super::log::warn(
@@ -2108,5 +2329,61 @@ mod tests {
             !preserved.contains("FIRST FULL PROMPT"),
             "older duplicate of the same skill is replaced: {preserved}"
         );
+    }
+
+    #[test]
+    fn cancel_compact_detaches_parallel_job_and_preserves_active_turn() {
+        let provider = std::sync::Arc::new(
+            crate::provider::scripted::Scripted::from_value(
+                &serde_json::json!({"responses":[]}),
+                "fixture".into(),
+            )
+            .unwrap(),
+        );
+        let fx = parallel_fixture("cancel-only", provider);
+        let tool_flag = fx.st.begin_call("tool-1");
+        let job_cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        *panic::lock(&fx.st.parallel_compact) = Some(super::super::ParallelCompactJob {
+            through_id: 1,
+            cancel: std::sync::Arc::clone(&job_cancel),
+            handle: None,
+        });
+        fx.st.ask_compaction();
+        assert!(fx.st.cancel_compact());
+        assert!(job_cancel.load(std::sync::atomic::Ordering::Acquire));
+        assert!(!fx.st.has_parallel_compact());
+        assert!(
+            !fx.st.take_compaction(),
+            "admission.compact must be cleared"
+        );
+        assert!(!fx.st.cancel.load(std::sync::atomic::Ordering::Acquire));
+        assert!(!tool_flag.load(std::sync::atomic::Ordering::Acquire));
+        fx.st.end_call("tool-1");
+    }
+
+    #[test]
+    fn compact_confirm_policy_defaults_and_validation() {
+        let cfg = crate::settings::configuration::Configuration::default();
+        assert_eq!(cfg.text("compact.confirm"), "overflow");
+        assert!(crate::settings::configuration::Configuration::parse_value(
+            "compact.confirm",
+            "\"always\""
+        )
+        .is_ok());
+        assert!(crate::settings::configuration::Configuration::parse_value(
+            "compact.confirm",
+            "\"never\""
+        )
+        .is_ok());
+        // Manual trigger must never prompt even under always (no questions emitted).
+        let home = std::env::temp_dir().join(format!("rune-confirm-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(home.join("rune.toml"), "[compact]\nconfirm = \"always\"\n").unwrap();
+        let loaded = crate::settings::configuration::Configuration::load(&home).unwrap();
+        assert_eq!(loaded.text("compact.confirm"), "always");
+        std::fs::write(home.join("rune.toml"), "[compact]\nconfirm = \"bogus\"\n").unwrap();
+        assert!(crate::settings::configuration::Configuration::load(&home).is_err());
+        let _ = std::fs::remove_dir_all(&home);
     }
 }

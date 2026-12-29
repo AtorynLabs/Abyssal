@@ -97,6 +97,14 @@ pub struct Engine {
     catalogues: Vec<JoinHandle<()>>,
     provider_work: Arc<Mutex<()>>,
     provider_models: HashMap<(i64, String), String>,
+    /// Pending workspace-relocation wizards keyed by session id.
+    pending_relocation: HashMap<i64, PendingRelocation>,
+    /// Sessions whose live turn was stopped due to a workspace move/delete and
+    /// are waiting for the worker thread to unwind before presenting the wizard.
+    pending_workspace_stop: HashMap<i64, (Option<PathBuf>, bool)>,
+    /// Dismissed relocation target per session so the wizard does not re-open
+    /// on every tick after the user chose "Stop here".
+    dismissed_relocation: HashMap<i64, Option<PathBuf>>,
     /// This engine is a session host and took over what the build before it
     /// handed on: from here, a session it opens tells the model of the
     /// background tasks it was never told ended ([`Engine::settle_background`]).
@@ -104,6 +112,13 @@ pub struct Engine {
     /// The configuration generation whose providers and keys this engine read
     /// ([`Engine::follow_configuration`]).
     configuration_seen: u64,
+}
+
+#[derive(Debug, Clone)]
+struct PendingRelocation {
+    req: String,
+    detected: Option<PathBuf>,
+    resume_after: bool,
 }
 
 impl Engine {
@@ -181,6 +196,9 @@ impl Engine {
             catalogues: Vec::new(),
             provider_work: Arc::new(Mutex::new(())),
             provider_models: HashMap::new(),
+            pending_relocation: HashMap::new(),
+            pending_workspace_stop: HashMap::new(),
+            dismissed_relocation: HashMap::new(),
             background_settled: false,
             configuration_seen,
         };
@@ -1075,13 +1093,14 @@ impl Engine {
                 if self.background_settled {
                     s.state.background.settle_unreported();
                 }
-                // What ended while no window watched is told now.
+                // What ended while no window watched (or before a reboot) is told now.
                 s.state.background.deliver_pending();
+                s.state.sub_agents.deliver_interrupted_wakes();
                 self.announce_session(&s);
                 let classifier_status =
                     crate::perm::classifier::session_status(&self.rt, &s.state).ok();
                 if switched_branch {
-                    s.state.checkpoints.clear_tallies(session);
+                    s.state.checkpoints.clear_tallies(Some(session));
                     crate::session::log::info(
                         &self.rt,
                         session,
@@ -1307,12 +1326,14 @@ impl Engine {
                 Ok(Some(json!({ "tasks": db.tasks(session)? })))
             }
 
-            Command::SessionShells { session, .. } => {
+            Command::SessionShells { session, open, .. } => {
                 let s = self.resume(session)?;
                 if self.background_settled {
                     s.state.background.settle_unreported();
                 }
-                let (running, shells) = s.state.background.shells_detail();
+                let open_set: Option<std::collections::HashSet<String>> =
+                    open.map(|ids| ids.into_iter().collect());
+                let (running, shells) = s.state.background.shells_detail(open_set.as_ref());
                 Ok(Some(json!({
                     "running": running,
                     "shells": shells,
@@ -1339,12 +1360,26 @@ impl Engine {
             Command::SessionSubAgentShells {
                 session,
                 sub_agent_id,
+                open,
                 ..
             } => {
                 let s = self.resume(session)?;
-                let (running, shells) = s.state.sub_agents.shells_detail(&sub_agent_id)?;
+                let open_set: Option<std::collections::HashSet<String>> =
+                    open.map(|ids| ids.into_iter().collect());
+                let (running, shells) = s
+                    .state
+                    .sub_agents
+                    .shells_detail(&sub_agent_id, open_set.as_ref())?;
                 Ok(Some(json!({ "running": running, "shells": shells })))
             }
+
+            Command::SessionRelocate {
+                session,
+                new_project,
+                ..
+            } => self
+                .relocate_session(session, std::path::Path::new(&new_project))
+                .map(Some),
 
             Command::SessionSubAgentContext {
                 session,
@@ -1414,17 +1449,30 @@ impl Engine {
                 ..
             } => self.submit_frontend(session, text, Vec::new(), Some(submission), branch),
 
-            Command::Cancel { session, call, .. } => {
+            Command::Cancel {
+                session,
+                call,
+                compact_only,
+                ..
+            } => {
                 let s = self.session(session)?;
-                let stopped = match call {
-                    None => {
-                        s.state.request_cancel();
-                        "turn"
+                let stopped = if compact_only {
+                    if s.state.cancel_compact() {
+                        "compact"
+                    } else {
+                        "nothing"
                     }
-                    Some(id) if s.state.cancel_call(&id) => "call",
-                    // The call finished a moment before the command arrived.
-                    // Not an error: a frontend cannot be asked to win that race.
-                    Some(_) => "nothing",
+                } else {
+                    match call {
+                        None => {
+                            s.state.request_cancel();
+                            "turn"
+                        }
+                        Some(id) if s.state.cancel_call(&id) => "call",
+                        // The call finished a moment before the command arrived.
+                        // Not an error: a frontend cannot be asked to win that race.
+                        Some(_) => "nothing",
+                    }
                 };
                 Ok(Some(json!({ "stopped": stopped })))
             }
@@ -1435,6 +1483,60 @@ impl Engine {
                 reply,
                 ..
             } => {
+                if self
+                    .pending_relocation
+                    .get(&session)
+                    .is_some_and(|pending| pending.req == req)
+                {
+                    let pending = self.pending_relocation.remove(&session).unwrap();
+                    self.emit(Event::QuestionsResolved { session, req });
+                    match reply {
+                        crate::tools::questions::Reply::Answered { answers } => {
+                            let answer = answers.first();
+                            let target = answer
+                                .map(|a| a.custom.trim())
+                                .filter(|s| !s.is_empty())
+                                .map(PathBuf::from)
+                                .or_else(|| {
+                                    let detected = pending.detected.as_ref()?;
+                                    let picked_switch = answer
+                                        .is_some_and(|a| a.selected.iter().any(|id| id == "q0o0"));
+                                    picked_switch.then(|| detected.clone())
+                                });
+                            let Some(target) = target else {
+                                self.dismissed_relocation.insert(session, pending.detected);
+                                return Ok(None);
+                            };
+                            if !target.is_dir() {
+                                let msg = format!(
+                                    "Workspace directory '{}' does not exist.",
+                                    target.display()
+                                );
+                                self.emit(Event::Error {
+                                    session: Some(session),
+                                    code: "workspace_missing".into(),
+                                    message: msg.clone(),
+                                });
+                                return Err(Error::invalid(msg));
+                            }
+                            let data = self.relocate_session(session, &target)?;
+                            if pending.resume_after {
+                                let _ = self.submit_frontend(
+                                    session,
+                                    "Continue the previous task in the relocated workspace.".into(),
+                                    Vec::new(),
+                                    None,
+                                    None,
+                                );
+                            }
+                            return Ok(Some(data));
+                        }
+                        _ => {
+                            self.dismissed_relocation.insert(session, pending.detected);
+                            return Ok(None);
+                        }
+                    }
+                }
                 let s = self.session(session)?;
                 if s.state.questions.reply(&req, reply) {
                     Ok(None)
@@ -1492,8 +1594,16 @@ impl Engine {
                 // Its lease, its host's lock, socket, key and log go with it.
                 let root = panic::lock(&self.rt.db).jsonl.root().to_path_buf();
                 crate::store::run_files::forget(&root, session);
+                {
+                    let db = panic::lock(&self.rt.db);
+                    db.jsonl.forget_session_dir(session);
+                    db.checkpoint_wal();
+                }
+                s.state.checkpoints.clear_tallies(Some(session));
+                self.rt.events.reset_session(session);
                 self.sessions.remove(&session);
                 self.running.remove(&session);
+                crate::platform::trim_heap();
                 Ok(Some(json!({
                     "deleted": removed,
                     "blobs_freed": swept.blobs,
@@ -2259,20 +2369,349 @@ impl Engine {
     }
 
     fn resume(&mut self, id: i64) -> Result<Session> {
-        if let Some(s) = self.sessions.get(&id) {
-            s.state.files.watch(&self.rt, &s.state);
-            return Ok(s.clone());
-        }
         let row = {
             let db = panic::lock(&self.rt.db);
             db.lease_session(id)?;
             db.get_session(id)?
         };
+        if let Some(s) = self.sessions.get(&id) {
+            let same_project = s.state.project == row.project;
+            if same_project {
+                s.state.files.watch(&self.rt, &s.state);
+                return Ok(s.clone());
+            }
+            // Self-heal if SQLite/meta.json was edited externally or relocated.
+            s.state.files.stop();
+            self.sessions.remove(&id);
+            panic::lock(&self.rt.db).jsonl.forget_session_dir(id);
+        }
         let jail = Jail::new(&row.project)?;
         let mode = Mode::parse(&row.mode).unwrap_or_default();
         let session = self.build(id, row.project, jail, mode)?;
         self.sessions.insert(id, session.clone());
         Ok(session)
+    }
+
+    /// Relocate a session to `new_project` completely in place (zero relaunch):
+    /// migrates session storage, metadata, SQLite project/permissions, drafts,
+    /// and MCP vault keys, rebuilds `SessionState`, and emits
+    /// `Event::WorkspaceSwitching` plus a fresh `Event::Session`.
+    pub fn relocate_session(
+        &mut self,
+        session: i64,
+        new_project: &std::path::Path,
+    ) -> Result<Value> {
+        let new_canon = crate::platform::canonical(new_project)?;
+        if !new_canon.is_dir() {
+            return Err(Error::invalid(format!(
+                "Workspace directory '{}' does not exist.",
+                new_canon.display()
+            )));
+        }
+        let new_project_str = new_canon.to_string_lossy().into_owned();
+        let old_project = if let Some(open) = self.sessions.get(&session) {
+            open.state.project.clone()
+        } else {
+            panic::lock(&self.rt.db).get_session(session)?.project
+        };
+        if old_project == new_project_str {
+            return Ok(json!({ "session": session, "project": new_project_str }));
+        }
+
+        self.emit(Event::WorkspaceSwitching {
+            session,
+            active: true,
+            label: "Switching workspace".into(),
+            from: Some(old_project.clone()),
+            to: Some(new_project_str.clone()),
+        });
+
+        let result =
+            self.relocate_session_inner(session, &old_project, &new_canon, &new_project_str);
+        if result.is_err() {
+            self.emit(Event::WorkspaceSwitching {
+                session,
+                active: false,
+                label: String::new(),
+                from: Some(old_project),
+                to: None,
+            });
+        }
+        result
+    }
+
+    fn relocate_session_inner(
+        &mut self,
+        session: i64,
+        old_project: &str,
+        new_canon: &std::path::Path,
+        new_project_str: &str,
+    ) -> Result<Value> {
+        if let Some(open) = self.sessions.remove(&session) {
+            open.state.request_cancel_because("workspace relocated");
+            if let Some(handle) = self.running.remove(&session) {
+                let _ = handle.join();
+            }
+            open.state.files.stop();
+            open.state.background.stop_all();
+            open.state.sub_agents.stop_all();
+            open.state.capabilities.close(&open.state.registry);
+            open.state.checkpoints.clear_tallies(Some(session));
+        }
+        self.pending_relocation.remove(&session);
+        self.pending_workspace_stop.remove(&session);
+        self.dismissed_relocation.remove(&session);
+
+        let old_path = std::path::Path::new(old_project);
+        let old_folder = crate::project::find(&self.home, old_path);
+        let new_folder = crate::project::open(&self.home, new_canon)?;
+
+        let siblings: i64 = {
+            let db = panic::lock(&self.rt.db);
+            let now = crate::store::now_ms();
+            db.conn().execute(
+                "UPDATE sessions SET project = ?1, updated_at = ?2 WHERE id = ?3",
+                rusqlite::params![new_project_str, now, session],
+            )?;
+            let count: i64 = db.conn().query_row(
+                "SELECT COUNT(*) FROM sessions WHERE project = ?1",
+                rusqlite::params![old_project],
+                |r| r.get(0),
+            )?;
+            let _ = db.conn().execute(
+                "INSERT OR IGNORE INTO permissions (project, tool, pattern, created_at) \
+                 SELECT ?1, tool, pattern, created_at FROM permissions WHERE project = ?2",
+                rusqlite::params![new_project_str, old_project],
+            );
+            if count == 0 {
+                let _ = db.conn().execute(
+                    "DELETE FROM permissions WHERE project = ?1",
+                    rusqlite::params![old_project],
+                );
+            }
+            count
+        };
+
+        if let Some(ref old_dir) = old_folder {
+            if old_dir != &new_folder {
+                let src_session = old_dir.join("sessions").join(session.to_string());
+                let dst_sessions = new_folder.join("sessions");
+                let dst_session = dst_sessions.join(session.to_string());
+                if src_session.is_dir() && !dst_session.exists() {
+                    std::fs::create_dir_all(&dst_sessions)?;
+                    move_dir_with_fallback(&src_session, &dst_session)?;
+                }
+                let src_objects = old_dir.join("objects");
+                if src_objects.is_dir() {
+                    let _ = copy_dir_missing(&src_objects, &new_folder.join("objects"));
+                }
+                let src_memory = old_dir.join("memory");
+                if src_memory.is_dir() {
+                    let _ = copy_dir_missing(&src_memory, &new_folder.join("memory"));
+                }
+                let old_has_sessions = std::fs::read_dir(old_dir.join("sessions"))
+                    .ok()
+                    .is_some_and(|mut rd| rd.next().is_some());
+                if !old_has_sessions && siblings == 0 {
+                    let _ = crate::project::remove(old_dir);
+                }
+            }
+        }
+
+        {
+            let db = panic::lock(&self.rt.db);
+            db.jsonl.forget_session_dir(session);
+            if let Some(mut meta) = db.jsonl.read_meta(session)? {
+                meta.project = new_project_str.to_string();
+                meta.updated_at = crate::store::now_ms();
+                db.jsonl.write_meta(&meta)?;
+            } else {
+                db.jsonl.register(session, new_project_str)?;
+            }
+            db.jsonl.invalidate_transcript(session);
+        }
+
+        if siblings == 0 {
+            let _ = crate::store::drafts::Drafts::new(&self.home).forget(old_path);
+        }
+
+        let vault_home = panic::lock(&self.rt.settings).home.clone();
+        if let Ok(mut secrets) = crate::settings::secrets::Secrets::load(&vault_home) {
+            let old_prefix = crate::capabilities::mcp::credential_prefix(old_path);
+            let new_prefix = crate::capabilities::mcp::credential_prefix(new_canon);
+            if let Err(err) = secrets.migrate_prefixed(&old_prefix, &new_prefix, siblings > 0) {
+                eprintln!("rune: could not migrate MCP vault keys on relocate: {err}");
+            } else {
+                panic::lock(&self.rt.settings).reload_secrets();
+            }
+        }
+
+        let s = self.resume(session)?;
+        {
+            use crate::store::sessions::{ContextKind, ContextMeta, NewMessage};
+            let db = panic::lock(&self.rt.db);
+            let turn = db.max_turn(session).unwrap_or(0);
+            let note = format!("Workspace path changed from {old_project} to {new_project_str}; session relocated in place.");
+            let text =
+                crate::frame::block("status_update", &[("event", "workspace_relocated")], &note);
+            let _ = db.append_message(
+                session,
+                NewMessage::context(
+                    turn,
+                    &text,
+                    ContextMeta {
+                        kind: ContextKind::ContextUpdate,
+                        status: std::collections::BTreeMap::new(),
+                        name: None,
+                        sources: std::collections::BTreeMap::new(),
+                        note: Some(note),
+                    },
+                ),
+            );
+        }
+        self.rt.events.reset_session(session);
+        self.emit(Event::WorkspaceSwitching {
+            session,
+            active: false,
+            label: String::new(),
+            from: Some(old_project.to_string()),
+            to: Some(new_project_str.to_string()),
+        });
+        self.announce_session(&s);
+        Ok(json!({ "session": session, "project": new_project_str }))
+    }
+
+    /// Inspect open sessions for renamed/deleted project folders. Cancels any
+    /// active API/tool turn immediately and opens the existing `QuestionsRequest`
+    /// wizard once the session is idle.
+    pub fn poll_workspaces(&mut self) {
+        let ids: Vec<i64> = self.sessions.keys().copied().collect();
+        for id in ids {
+            if self.pending_relocation.contains_key(&id) {
+                continue;
+            }
+            let Some(session) = self.sessions.get(&id) else {
+                continue;
+            };
+            let state = session.state.check_workspace();
+            match state {
+                crate::platform::WorkspaceState::Same => {
+                    self.dismissed_relocation.remove(&id);
+                    self.pending_workspace_stop.remove(&id);
+                }
+                crate::platform::WorkspaceState::Moved(ref new_path) => {
+                    let detected = Some(new_path.clone());
+                    if self.dismissed_relocation.get(&id) == Some(&detected) {
+                        continue;
+                    }
+                    if session.state.is_busy() {
+                        session.state.request_cancel_because("workspace moved");
+                        self.pending_workspace_stop
+                            .entry(id)
+                            .or_insert((detected, true));
+                        continue;
+                    }
+                    let resume_after = self
+                        .pending_workspace_stop
+                        .remove(&id)
+                        .is_some_and(|(_, was_busy)| was_busy);
+                    self.emit_relocation_wizard(
+                        id,
+                        session.state.project.clone(),
+                        detected,
+                        resume_after,
+                    );
+                }
+                crate::platform::WorkspaceState::Missing => {
+                    let detected = None;
+                    if self.dismissed_relocation.get(&id) == Some(&detected) {
+                        continue;
+                    }
+                    if session.state.is_busy() {
+                        session.state.request_cancel_because("workspace missing");
+                        self.pending_workspace_stop
+                            .entry(id)
+                            .or_insert((detected, true));
+                        continue;
+                    }
+                    let resume_after = self
+                        .pending_workspace_stop
+                        .remove(&id)
+                        .is_some_and(|(_, was_busy)| was_busy);
+                    self.emit_relocation_wizard(
+                        id,
+                        session.state.project.clone(),
+                        detected,
+                        resume_after,
+                    );
+                }
+            }
+        }
+    }
+
+    fn emit_relocation_wizard(
+        &mut self,
+        session: i64,
+        from: String,
+        detected: Option<PathBuf>,
+        resume_after: bool,
+    ) {
+        use crate::tools::questions::{OptionItem, Question, Selection};
+        let mut questions = match &detected {
+            Some(new_path) => vec![Question {
+                id: String::new(),
+                title: "Workspace".into(),
+                question: format!(
+                    "Project folder moved from {} to {}. Switch this session to the new path?",
+                    from,
+                    new_path.display()
+                ),
+                selection: Selection::Single,
+                options: vec![
+                    OptionItem {
+                        id: String::new(),
+                        label: "Switch workspace & continue (Recommended)".into(),
+                        description: format!("Relocate session #{session} to {}.", new_path.display()),
+                    },
+                    OptionItem {
+                        id: String::new(),
+                        label: "Stop here".into(),
+                        description: "Keep session paused without switching.".into(),
+                    },
+                ],
+            }],
+            None => vec![Question {
+                id: String::new(),
+                title: "Workspace".into(),
+                question: format!(
+                    "Project folder {} no longer exists. Choose Other to enter its new path, or stop.",
+                    from
+                ),
+                selection: Selection::Single,
+                options: vec![OptionItem {
+                    id: String::new(),
+                    label: "Stop here".into(),
+                    description: "Keep session paused without switching.".into(),
+                }],
+            }],
+        };
+        crate::tools::questions::prepare(&mut questions);
+        let req = format!("relocate-{session}-{}", crate::store::now_ms());
+        self.pending_relocation.insert(
+            session,
+            PendingRelocation {
+                req: req.clone(),
+                detected,
+                resume_after,
+            },
+        );
+        self.emit(Event::QuestionsRequest {
+            session,
+            id: String::new(),
+            req,
+            action: "workspace_relocate".into(),
+            questions,
+        });
     }
 
     fn build(&self, id: i64, project: String, jail: Jail, mode: Mode) -> Result<Session> {
@@ -3003,18 +3442,45 @@ impl Engine {
                 if let Some(session) = self.sessions.remove(id) {
                     session.state.files.stop();
                     session.state.background.stop_all();
+                    session.state.sub_agents.stop_all();
+                    session.state.sub_agents.evict_finished();
+                    session.state.checkpoints.clear_tallies(Some(*id));
                     session.state.capabilities.close(&session.state.registry);
-                    panic::lock(&self.rt.db)
-                        .session_leases
-                        .lock()
-                        .unwrap_or_else(|error| error.into_inner())
-                        .remove(id);
+                    {
+                        let db = panic::lock(&self.rt.db);
+                        db.session_leases
+                            .lock()
+                            .unwrap_or_else(|error| error.into_inner())
+                            .remove(id);
+                        db.jsonl.invalidate_transcript(*id);
+                    }
+                    self.rt.events.reset_session(*id);
                     self.provider_models.retain(|(session, _), _| session != id);
                     released.push(*id);
                 }
             }
         }
+        if !released.is_empty() {
+            panic::lock(&self.rt.db).checkpoint_wal();
+            crate::platform::trim_heap();
+        }
         released
+    }
+
+    /// Release cold in-memory caches and trim free allocator pages without
+    /// interrupting any active turn.
+    pub fn trim_memory(&self) {
+        {
+            let db = panic::lock(&self.rt.db);
+            db.jsonl.clear_transcript_cache();
+            db.checkpoint_wal();
+        }
+        for session in self.sessions.values() {
+            session.state.sub_agents.evict_finished();
+            session.state.checkpoints.clear_tallies(None);
+            session.state.background.prune_finished_monitors();
+        }
+        crate::platform::trim_heap();
     }
 
     /// A line the host could not parse. Reported and then forgotten: one bad
@@ -3301,11 +3767,15 @@ struct EngineNotifier {
 
 impl crate::session::background::SessionWakeNotifier for EngineNotifier {
     fn notify(&self, text: String) {
+        let _ = self.try_notify(text);
+    }
+
+    fn try_notify(&self, text: String) -> bool {
         let Some(state) = self.state.upgrade() else {
-            return;
+            return false;
         };
         if state.background.is_stopped() {
-            return;
+            return false;
         }
         if !text.starts_with("<system_notification>\nSub-agent ") {
             let summary = text
@@ -3357,6 +3827,7 @@ impl crate::session::background::SessionWakeNotifier for EngineNotifier {
                     let _busy = busy;
                     let _ = crate::session::turn::run_notification(&rt, &state, &text);
                 });
+                true
             }
             Ok(crate::session::Admitted::Backlog(busy)) => {
                 let rt = self.rt.clone();
@@ -3364,6 +3835,7 @@ impl crate::session::background::SessionWakeNotifier for EngineNotifier {
                     let _busy = busy;
                     let _ = crate::session::turn::run_queued(&rt, &state);
                 });
+                true
             }
             // The work in progress hands it to the model with its next
             // request; the person sees it now.
@@ -3373,8 +3845,9 @@ impl crate::session::background::SessionWakeNotifier for EngineNotifier {
                     text,
                     at: crate::store::now_ms(),
                 });
+                true
             }
-            Err(_) => {}
+            Err(_) => false,
         }
     }
 
@@ -3425,6 +3898,35 @@ impl crate::session::background::SessionWakeNotifier for EngineNotifier {
             tasks,
         });
     }
+}
+
+/// Move a directory, falling back to recursive copy + remove when source and
+/// destination sit on different filesystems.
+fn move_dir_with_fallback(src: &std::path::Path, dst: &std::path::Path) -> Result<()> {
+    if std::fs::rename(src, dst).is_ok() {
+        return Ok(());
+    }
+    copy_dir_missing(src, dst)?;
+    std::fs::remove_dir_all(src)?;
+    Ok(())
+}
+
+/// Copy files from `src` into `dst` recursively without overwriting existing
+/// files at `dst`.
+fn copy_dir_missing(src: &std::path::Path, dst: &std::path::Path) -> Result<()> {
+    std::fs::create_dir_all(dst)?;
+    for entry in std::fs::read_dir(src)? {
+        let entry = entry?;
+        let file_type = entry.file_type()?;
+        let from = entry.path();
+        let to = dst.join(entry.file_name());
+        if file_type.is_dir() {
+            copy_dir_missing(&from, &to)?;
+        } else if !to.exists() {
+            let _ = std::fs::copy(&from, &to)?;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -4418,5 +4920,308 @@ mod tests {
             rows.iter().any(|r| r.content.contains("Good body.")),
             "subsequent valid skill must still inject when an earlier mention fails"
         );
+    }
+
+    #[test]
+    fn relocate_session_moves_storage_updates_db_and_emits_switching() {
+        let mut t = TestEngine::new("relocate-session", Vec::new());
+        let old_dir = t.project("alpha");
+        let new_dir = t.project("beta");
+        let opened = t.engine.open(&old_dir).unwrap();
+        let session = opened.state.id;
+        {
+            let db = panic::lock(&t.engine.rt.db);
+            db.append_message(
+                session,
+                crate::store::sessions::NewMessage::plain(
+                    1,
+                    crate::store::sessions::Role::User,
+                    "hello before move",
+                ),
+            )
+            .unwrap();
+        }
+        while t.events.try_recv().is_ok() {}
+        let old_folder = crate::project::find(&t.engine.home, std::path::Path::new(&old_dir))
+            .expect("old project folder");
+        assert!(old_folder.exists());
+
+        let moved = t
+            .engine
+            .relocate_session(session, std::path::Path::new(&new_dir))
+            .unwrap();
+        let expected_new = crate::platform::canonical(std::path::Path::new(&new_dir))
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        assert_eq!(moved["project"], json!(expected_new));
+
+        let row = panic::lock(&t.engine.rt.db).get_session(session).unwrap();
+        assert_eq!(row.project, expected_new);
+        let meta = panic::lock(&t.engine.rt.db)
+            .jsonl
+            .read_meta(session)
+            .unwrap()
+            .expect("meta.json");
+        assert_eq!(meta.project, expected_new);
+        let history = panic::lock(&t.engine.rt.db)
+            .history_shared(session)
+            .unwrap();
+        assert!(
+            history
+                .iter()
+                .any(|m| m.content.contains("workspace_relocated")),
+            "expected status_update context row after relocate"
+        );
+        let mut saw_on = false;
+        let mut saw_off = false;
+        let mut saw_session = false;
+        while let Ok(ev) = t.events.try_recv() {
+            match ev {
+                Event::WorkspaceSwitching {
+                    session: s,
+                    active: true,
+                    ..
+                } if s == session => saw_on = true,
+                Event::WorkspaceSwitching {
+                    session: s,
+                    active: false,
+                    to,
+                    ..
+                } if s == session && to.as_deref() == Some(expected_new.as_str()) => saw_off = true,
+                Event::Session {
+                    session: s,
+                    project,
+                    ..
+                } if s == session && project == expected_new => saw_session = true,
+                _ => {}
+            }
+        }
+        assert!(
+            saw_on && saw_off && saw_session,
+            "on={saw_on} off={saw_off} session={saw_session}"
+        );
+    }
+
+    #[test]
+    fn workspace_missing_terminal_error_names_full_path() {
+        let mut t = TestEngine::new("missing-ws-term", Vec::new());
+        let project = t.project("vanishing");
+        let opened = t.engine.open(&project).unwrap();
+        let canonical = opened.state.project.clone();
+        std::fs::remove_dir_all(&project).unwrap();
+        let tool = crate::tools::terminal::TerminalUse::new(t.engine.rt.limits.clone());
+        let jail = opened.state.jail();
+        let sandbox = opened.state.sandbox();
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let mut ctx = crate::tools::ToolCtx {
+            shell: None,
+            capabilities: &opened.state.capabilities,
+            registry: &opened.state.registry,
+            questions: &opened.state.questions,
+            limits: &t.engine.rt.limits,
+            session: opened.state.id,
+            turn: 1,
+            call_id: "t1",
+            jail: &jail,
+            memory: &opened.state.memory,
+            checkpoints: &opened.state.checkpoints,
+            sandbox: &sandbox,
+            cancel: &cancel,
+            input: &opened.state.input,
+            tasks: &opened.state.tasks,
+            results: &opened.state.results,
+            term_size: (24, 80),
+            background: &opened.state.background,
+            sub_agents: &opened.state.sub_agents,
+            vision_capable: false,
+            reader: crate::tools::Reader::Model,
+            emit: &mut |_| {},
+            log: &|_, _, _, _| {},
+        };
+        let err = crate::tools::Tool::run(&tool, &mut ctx, &json!({ "command": "echo hi" }))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains(&canonical),
+            "missing path error must name full workspace: {err}"
+        );
+        assert!(!err.contains("directory . is not a directory"), "{err}");
+    }
+
+    #[test]
+    fn computer_use_vision_check_uses_round_snapshot() {
+        let mut vision_p = openai_provider("VisionP", vec![model_with_efforts("m-vision")]);
+        vision_p.models[0].modalities = vec!["text".into(), "image".into()];
+        let mut text_m = model_with_efforts("m-text");
+        text_m.modalities = vec!["text".into()];
+        vision_p.models.push(text_m);
+        let mut t = TestEngine::new("cu-vision-snap", vec![vision_p]);
+        let project = t.project("app");
+        let opened = t.engine.open(&project).unwrap();
+        let session = opened.state.id;
+        t.send(|id| Command::SettingsSelect {
+            id,
+            session,
+            provider: "VisionP".into(),
+            model: "m-vision".into(),
+            custom: false,
+        });
+        let snapshot = opened.state.settings();
+        // Flip live session settings to a non-vision model mid-round.
+        let mut live_text = snapshot.clone();
+        live_text.model = "m-text".into();
+        opened.state.set_settings(live_text);
+
+        let snap_has_vision = panic::lock(&t.engine.rt.settings)
+            .providers
+            .get(&snapshot.provider)
+            .and_then(|p| p.model(&snapshot.model))
+            .is_some_and(|m| m.modalities.iter().any(|md| md == "image"));
+        assert!(snap_has_vision, "round snapshot retains image modality");
+        let out = crate::session::call::run(
+            &t.engine.rt,
+            &opened.state,
+            1,
+            "c1",
+            "find_files",
+            &json!({ "action": "find", "pattern": "*.none" }),
+            None,
+            &snapshot,
+        );
+        assert!(out.is_ok(), "call::run with snapshot succeeded: {out:?}");
+    }
+
+    fn run_in_isolated_process(exact_test_name: &str) -> bool {
+        if std::env::var_os("RUNE_STRESS_ISOLATED").is_some() {
+            return false;
+        }
+        let exe = std::env::current_exe().expect("test binary path");
+        let status = std::process::Command::new(exe)
+            .args(["--exact", exact_test_name, "--nocapture"])
+            .env("RUNE_STRESS_ISOLATED", "1")
+            .status()
+            .expect("spawn isolated stress test");
+        assert!(
+            status.success(),
+            "isolated stress test {exact_test_name} failed: {status}"
+        );
+        true
+    }
+
+    #[test]
+    fn stress_long_running_jsonl_composer_and_cache_stay_bounded() {
+        if run_in_isolated_process(
+            "engine::tests::stress_long_running_jsonl_composer_and_cache_stay_bounded",
+        ) {
+            return;
+        }
+        const RSS_LIMIT: u64 = 128 * 1024 * 1024;
+        let mut t = TestEngine::new("stress-jsonl-composer", Vec::new());
+        let project = t.project("stress");
+        let opened = t.engine.open(&project).unwrap();
+        let session = opened.state.id;
+
+        let mut composer = crate::store::composer::Composer::default();
+        for i in 0..200u64 {
+            composer.operations.insert(format!("op-{i}"), i);
+        }
+        for i in 0..300u64 {
+            composer
+                .shell_receipts
+                .insert(format!("rc-{i:04}"), format!("hash-{i}"));
+        }
+        composer.prune_receipts();
+        assert!(composer.operations.len() <= 64);
+        assert!(composer.shell_receipts.len() <= 128);
+
+        // Append many messages and verify transcript cache stays bounded on read.
+        let payload = "x".repeat(2048);
+        {
+            let db = panic::lock(&t.engine.rt.db);
+            for turn in 1..=250 {
+                db.append_message(
+                    session,
+                    crate::store::sessions::NewMessage::plain(
+                        turn,
+                        crate::store::sessions::Role::User,
+                        &payload,
+                    ),
+                )
+                .unwrap();
+            }
+            let _ = db.history_shared(session).unwrap();
+            db.jsonl.clear_transcript_cache();
+        }
+        // Check metadata fast-path on unchanged file.
+        let file = std::path::Path::new(&project).join("unchanged.txt");
+        std::fs::write(&file, "stable content").unwrap();
+        let first = opened
+            .state
+            .files
+            .refresh(&t.engine.rt, &opened.state)
+            .unwrap();
+        let second = opened
+            .state
+            .files
+            .refresh(&t.engine.rt, &opened.state)
+            .unwrap();
+        assert_eq!(first, second);
+
+        if let Some(rss) = crate::platform::process_rss_bytes() {
+            eprintln!(
+                "stress_long_running_jsonl_composer_and_cache_stay_bounded RSS: {:.2} MiB",
+                rss as f64 / (1024.0 * 1024.0)
+            );
+            assert!(rss <= RSS_LIMIT, "RSS {rss} exceeded 128 MiB cap");
+        }
+    }
+
+    #[test]
+    fn stress_session_delete_reap_and_trim_memory_evict_caches() {
+        if run_in_isolated_process(
+            "engine::tests::stress_session_delete_reap_and_trim_memory_evict_caches",
+        ) {
+            return;
+        }
+        const RSS_LIMIT: u64 = 128 * 1024 * 1024;
+        const SLOPE_LIMIT: i64 = 5 * 1024 * 1024;
+        let mut t = TestEngine::new("stress-reap-trim", Vec::new());
+        let project = t.project("churn");
+        let mut baseline: Option<u64> = None;
+        for round in 0..20 {
+            let opened = t.engine.open_with(&project, true).unwrap();
+            let sid = opened.state.id;
+            {
+                let db = panic::lock(&t.engine.rt.db);
+                for turn in 1..=5 {
+                    db.append_message(
+                        sid,
+                        crate::store::sessions::NewMessage::plain(
+                            turn,
+                            crate::store::sessions::Role::User,
+                            "churn payload",
+                        ),
+                    )
+                    .unwrap();
+                }
+            }
+            let _ = t.engine.reap(&[sid]);
+            t.engine.trim_memory();
+            if round == 4 {
+                baseline = crate::platform::process_rss_bytes();
+            }
+        }
+        t.engine.trim_memory();
+        if let Some(rss) = crate::platform::process_rss_bytes() {
+            let slope = baseline.map_or(0, |b| rss as i64 - b as i64);
+            eprintln!(
+                "stress_session_delete_reap_and_trim_memory_evict_caches RSS: {:.2} MiB, slope: {:.2} MiB",
+                rss as f64 / (1024.0 * 1024.0),
+                slope as f64 / (1024.0 * 1024.0)
+            );
+            assert!(rss <= RSS_LIMIT, "RSS {rss} exceeded 128 MiB cap");
+            assert!(slope <= SLOPE_LIMIT, "leak slope {slope} exceeded 5 MiB");
+        }
     }
 }

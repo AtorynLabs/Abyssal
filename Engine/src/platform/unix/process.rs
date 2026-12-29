@@ -305,6 +305,43 @@ fn exit_on_broken_pipe() {
     }
 }
 
+/// Long-lived hosts (`-detached-host`, `-host`) must ignore `SIGPIPE` so an
+/// abrupt client disconnect returns `EPIPE` instead of killing every hosted
+/// session and background monitor.
+pub fn ignore_broken_pipe() {
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_IGN);
+    }
+}
+
+static SHUTDOWN_REQUESTED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+extern "C" fn on_shutdown_signal(_sig: libc::c_int) {
+    SHUTDOWN_REQUESTED.store(true, std::sync::atomic::Ordering::Release);
+}
+
+/// Register async-signal-safe `SIGTERM`/`SIGHUP` handlers for detached hosts
+/// so termination drains sessions, locks, sockets, and MCP children cleanly.
+pub fn install_shutdown_signal() {
+    SHUTDOWN_REQUESTED.store(false, std::sync::atomic::Ordering::Release);
+    unsafe {
+        libc::signal(
+            libc::SIGTERM,
+            on_shutdown_signal as *const () as libc::sighandler_t,
+        );
+        libc::signal(
+            libc::SIGHUP,
+            on_shutdown_signal as *const () as libc::sighandler_t,
+        );
+    }
+}
+
+/// Whether a graceful termination signal was received by this host.
+pub fn shutdown_requested() -> bool {
+    SHUTDOWN_REQUESTED.load(std::sync::atomic::Ordering::Acquire)
+}
+
 /// The exit code of child `pid` once it has ended, reaping it: `Ok(None)`
 /// while it runs (with `wait` false), the shell's `128 + signal` for one a
 /// signal ended. By pid rather than through a `Child` handle, because a

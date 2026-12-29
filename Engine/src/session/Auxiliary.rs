@@ -210,217 +210,268 @@ pub fn route(
 }
 
 pub fn run(rt: &Runtime, config: &Configuration, job: Job<'_>) -> Result<Output> {
-    let settings = route(rt, config, job.role, job.active, job.inherit)?.settings;
-    let timeout = match job.role {
-        "classifier" => Some(config.duration("classifier.timeout")),
-        "sanitizer" => Some(config.duration("sanitizer.timeout")),
-        _ => None,
-    };
-    // A job that offers exactly one tool is asking for that call and nothing
-    // else; the endpoint is told so where it can be.
-    let force_tool = (job.tools.len() == 1).then(|| job.tools[0].name.clone());
-    let request = Request {
-        system: job.system,
-        messages: vec![Message::user(job.input).with_media(job.media)],
-        tools: job.tools,
-        settings,
-        control: RequestControl {
-            cancel: Some(Arc::clone(&job.cancel)),
-            timeout,
-            role: Some(job.role),
-            config_revision: if job.role == "classifier" && !config.home.as_os_str().is_empty() {
-                let path = config.home.join(crate::settings::configuration::FILE);
-                Some((
-                    path.clone(),
-                    crate::settings::configuration::read_bounded(&path, 8 * 1024 * 1024)
-                        .ok()
-                        .map(|bytes| crate::checkpoint::objects::hash_of(&bytes)),
-                ))
-            } else {
-                None
-            },
-            attachment_text_chars: Some(config.number("attachments.max_text_chars") as usize),
-            force_tool,
-        },
-    };
-    let mut output = Output {
-        text: String::new(),
-        calls: Vec::new(),
-    };
-    let mut usage = None;
-    let mut overflow = false;
-    let mut bytes = 0usize;
-    let mut logged_attempt: Option<u32> = None;
-    let max = config.number("network.max_event_size") as usize;
-    let start = Instant::now();
-    let result = rt.provider.stream(&request, &mut |chunk| {
-        let timed_out = timeout.is_some_and(|t| start.elapsed() >= t);
-        if (job.cancel.load(Ordering::Relaxed) || timed_out)
-            && !matches!(&chunk, Chunk::Usage { .. })
-        {
-            return Flow::Stop;
-        }
-        match chunk {
-            Chunk::Text(s) => {
-                bytes = bytes.saturating_add(s.len());
-                if bytes <= max {
-                    output.text.push_str(&s);
-                }
-            }
-            Chunk::ToolCall { name, args, .. } => {
-                bytes = bytes.saturating_add(args.to_string().len());
-                if bytes <= max && output.calls.len() < 2 {
-                    output.calls.push((name, args));
+    const MAX_LIVE_RESTARTS: usize = 4;
+    let mut live_config = config.clone();
+    let mut live_active = job.active.clone();
+    let mut restarts = 0usize;
+    let retry_source = format!("{}_retry", job.role);
+    loop {
+        let _ = rt.limits.config.reload_if_changed();
+        let initial_gen = rt.limits.config.generation();
+        let initial_db_settings = job
+            .inherit
+            .then(|| {
+                panic::lock(&rt.db)
+                    .settings_json(job.session)
+                    .ok()
+                    .flatten()
+            })
+            .flatten();
+        let settings = route(rt, &live_config, job.role, &live_active, job.inherit)?.settings;
+        let timeout = match job.role {
+            "classifier" => Some(live_config.duration("classifier.timeout")),
+            "sanitizer" => Some(live_config.duration("sanitizer.timeout")),
+            _ => None,
+        };
+        // A job that offers exactly one tool is asking for that call and nothing
+        // else; the endpoint is told so where it can be.
+        let force_tool = (job.tools.len() == 1).then(|| job.tools[0].name.clone());
+        let request = Request {
+            system: job.system.clone(),
+            messages: vec![Message::user(job.input.clone()).with_media(job.media.clone())],
+            tools: job.tools.clone(),
+            settings,
+            control: RequestControl {
+                cancel: Some(Arc::clone(&job.cancel)),
+                timeout,
+                role: Some(job.role),
+                config_revision: if job.role == "classifier"
+                    && !live_config.home.as_os_str().is_empty()
+                {
+                    let path = live_config.home.join(crate::settings::configuration::FILE);
+                    Some((
+                        path.clone(),
+                        crate::settings::configuration::read_bounded(&path, 8 * 1024 * 1024)
+                            .ok()
+                            .map(|bytes| crate::checkpoint::objects::hash_of(&bytes)),
+                    ))
                 } else {
-                    overflow = true;
+                    None
+                },
+                attachment_text_chars: Some(
+                    live_config.number("attachments.max_text_chars") as usize
+                ),
+                force_tool,
+            },
+        };
+        let mut output = Output {
+            text: String::new(),
+            calls: Vec::new(),
+        };
+        let mut usage = None;
+        let mut overflow = false;
+        let mut route_changed = false;
+        let mut bytes = 0usize;
+        let mut logged_attempt: Option<u32> = None;
+        let max = live_config.number("network.max_event_size") as usize;
+        let start = Instant::now();
+        let result = rt.provider.stream(&request, &mut |chunk| {
+            let timed_out = timeout.is_some_and(|t| start.elapsed() >= t);
+            if (job.cancel.load(Ordering::Relaxed) || timed_out)
+                && !matches!(&chunk, Chunk::Usage { .. })
+            {
+                return Flow::Stop;
+            }
+            match chunk {
+                Chunk::Text(s) => {
+                    bytes = bytes.saturating_add(s.len());
+                    if bytes <= max {
+                        output.text.push_str(&s);
+                    }
+                }
+                Chunk::ToolCall { name, args, .. } => {
+                    bytes = bytes.saturating_add(args.to_string().len());
+                    if bytes <= max && output.calls.len() < 2 {
+                        output.calls.push((name, args));
+                    } else {
+                        overflow = true;
+                    }
+                }
+                Chunk::Usage {
+                    input,
+                    output,
+                    cached,
+                    details,
+                } => usage = Some((input, output, cached, details)),
+                // The attempt that produced what is held failed and the next one
+                // starts over (`Chunk::Reset`). Kept, its text would be glued to the
+                // retry's, and its calls counted as decisions the model never
+                // finished making — the classifier reads these calls too.
+                Chunk::Reset => {
+                    output.text.clear();
+                    output.calls.clear();
+                    bytes = 0;
+                    overflow = false;
+                }
+                Chunk::Retrying {
+                    attempt,
+                    of,
+                    wait_ms,
+                    rotated,
+                    reason,
+                    error,
+                    raw_error,
+                    per_key,
+                    key,
+                    keys,
+                    label,
+                    total,
+                } => {
+                    // Abort retry immediately and re-resolve route if the user
+                    // switched the session model or changed rune.toml while waiting.
+                    if restarts < MAX_LIVE_RESTARTS {
+                        let _ = rt.limits.config.reload_if_changed();
+                        let gen_changed = rt.limits.config.generation() != initial_gen;
+                        let model_changed = job.inherit
+                            && panic::lock(&rt.db)
+                                .settings_json(job.session)
+                                .ok()
+                                .flatten()
+                                != initial_db_settings;
+                        if gen_changed || model_changed {
+                            route_changed = true;
+                            return Flow::Stop;
+                        }
+                    }
+                    if logged_attempt != Some(total) {
+                        logged_attempt = Some(total);
+                        let raw_body = raw_error
+                            .as_deref()
+                            .filter(|s| !s.trim().is_empty())
+                            .unwrap_or(error.as_str());
+                        super::log::record(
+                            rt,
+                            job.session,
+                            crate::proto::LogLevel::Warn,
+                            &retry_source,
+                            "retrying",
+                            format!(
+                                "{} request failed: {error}; attempt {attempt} of {per_key} on {} ({total} of {of} overall) in {}s{}.",
+                                job.role,
+                                if label.is_empty() {
+                                    format!("key {key} of {keys}")
+                                } else {
+                                    format!("{label}, key {key} of {keys}")
+                                },
+                                wait_ms.div_ceil(1000),
+                                if rotated { " with the next API key" } else { "" }
+                            ),
+                            Some(serde_json::json!({
+                                "role": job.role,
+                                "reason": reason,
+                                "raw": raw_body,
+                            })),
+                        );
+                    }
+                    if job.role == "compact" {
+                        let _ = rt.events.send(crate::proto::Event::Retrying {
+                            session: job.session,
+                            attempt,
+                            of,
+                            wait_ms,
+                            rotated,
+                            reason: format!("Compacting · {reason}"),
+                            per_key,
+                            key,
+                            keys,
+                            label,
+                            total,
+                        });
+                    }
+                }
+                _ => {}
+            }
+            if bytes > max {
+                overflow = true;
+            }
+            if overflow {
+                Flow::Stop
+            } else {
+                Flow::Continue
+            }
+        });
+        if route_changed && restarts < MAX_LIVE_RESTARTS && !job.cancel.load(Ordering::Relaxed) {
+            restarts += 1;
+            live_config = (*rt.limits.config.snapshot()).clone();
+            if job.inherit {
+                if let Ok(Some(json)) = panic::lock(&rt.db).settings_json(job.session) {
+                    if let Ok(updated) = serde_json::from_str::<ModelSettings>(&json) {
+                        live_active = updated;
+                    }
                 }
             }
-            Chunk::Usage {
+            continue;
+        }
+        if let Some((input, output, cached, details)) = usage {
+            let cost = panic::lock(&rt.settings).price_of(
+                &request.settings.provider,
+                &request.settings.model,
                 input,
                 output,
                 cached,
-                details,
-            } => usage = Some((input, output, cached, details)),
-            // The attempt that produced what is held failed and the next one
-            // starts over (`Chunk::Reset`). Kept, its text would be glued to the
-            // retry's, and its calls counted as decisions the model never
-            // finished making — the classifier reads these calls too.
-            Chunk::Reset => {
-                output.text.clear();
-                output.calls.clear();
-                bytes = 0;
-                overflow = false;
-            }
-            Chunk::Retrying {
-                attempt,
-                of,
-                wait_ms,
-                rotated,
-                reason,
-                error,
-                raw_error,
-                per_key,
-                key,
-                keys,
-                label,
-                total,
-            } => {
-                if logged_attempt != Some(total) {
-                    logged_attempt = Some(total);
-                    let raw_body = raw_error
-                        .as_deref()
-                        .filter(|s| !s.trim().is_empty())
-                        .unwrap_or(error.as_str());
-                    super::log::record(
-                        rt,
-                        job.session,
-                        crate::proto::LogLevel::Warn,
-                        "retry",
-                        "retrying",
-                        format!(
-                            "{} request failed: {error}; attempt {attempt} of {per_key} on {} ({total} of {of} overall) in {}s{}.",
-                            job.role,
-                            if label.is_empty() {
-                                format!("key {key} of {keys}")
-                            } else {
-                                format!("{label}, key {key} of {keys}")
-                            },
-                            wait_ms.div_ceil(1000),
-                            if rotated { " with the next API key" } else { "" }
-                        ),
-                        Some(serde_json::json!({
-                            "role": job.role,
-                            "reason": reason,
-                            "raw": raw_body,
-                        })),
-                    );
-                }
-                if job.role == "compact" {
-                    let _ = rt.events.send(crate::proto::Event::Retrying {
-                        session: job.session,
-                        attempt,
-                        of,
-                        wait_ms,
-                        rotated,
-                        reason: format!("Compacting · {reason}"),
-                        per_key,
-                        key,
-                        keys,
-                        label,
-                        total,
-                    });
-                }
-            }
-            _ => {}
+                &details,
+            );
+            panic::lock(&rt.db).record_usage_role(
+                job.session,
+                job.turn,
+                input,
+                output,
+                cached,
+                cost,
+                &request.settings.provider,
+                &request.settings.model,
+                job.role,
+                &details,
+            )?;
+            let _ = rt.events.send(crate::proto::Event::AuxiliaryUsage {
+                session: job.session,
+                role: job.role.into(),
+                input,
+                output,
+                cached,
+                cost,
+            });
+            super::spend::publish(rt, job.session);
+            super::log::usage(
+                rt,
+                job.session,
+                job.role,
+                &request.settings.model,
+                input,
+                output,
+                cached,
+                cost,
+                &details,
+            );
         }
-        if bytes > max {
-            overflow = true;
+        if job.cancel.load(Ordering::Relaxed) {
+            return Err(Error::Cancelled);
         }
+        if timeout.is_some_and(|t| start.elapsed() >= t) {
+            return Err(Error::Provider(format!(
+                "{}_timeout: request deadline exceeded",
+                job.role
+            )));
+        }
+        result?;
         if overflow {
-            Flow::Stop
-        } else {
-            Flow::Continue
+            return Err(Error::Provider(format!(
+                "{}_invalid_response: output limit exceeded",
+                job.role
+            )));
         }
-    });
-    if let Some((input, output, cached, details)) = usage {
-        let cost = panic::lock(&rt.settings).price_of(
-            &request.settings.provider,
-            &request.settings.model,
-            input,
-            output,
-            cached,
-            &details,
-        );
-        panic::lock(&rt.db).record_usage_role(
-            job.session,
-            job.turn,
-            input,
-            output,
-            cached,
-            cost,
-            &request.settings.provider,
-            &request.settings.model,
-            job.role,
-            &details,
-        )?;
-        let _ = rt.events.send(crate::proto::Event::AuxiliaryUsage {
-            session: job.session,
-            role: job.role.into(),
-            input,
-            output,
-            cached,
-            cost,
-        });
-        super::spend::publish(rt, job.session);
-        super::log::usage(
-            rt,
-            job.session,
-            job.role,
-            &request.settings.model,
-            input,
-            output,
-            cached,
-            cost,
-            &details,
-        );
+        return Ok(output);
     }
-    if job.cancel.load(Ordering::Relaxed) {
-        return Err(Error::Cancelled);
-    }
-    if timeout.is_some_and(|t| start.elapsed() >= t) {
-        return Err(Error::Provider(format!(
-            "{}_timeout: request deadline exceeded",
-            job.role
-        )));
-    }
-    result?;
-    if overflow {
-        return Err(Error::Provider(format!(
-            "{}_invalid_response: output limit exceeded",
-            job.role
-        )));
-    }
-    Ok(output)
 }
 
 #[cfg(test)]

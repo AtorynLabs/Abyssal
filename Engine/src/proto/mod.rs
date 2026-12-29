@@ -17,7 +17,7 @@ use serde_json::Value;
 /// changed field. A frontend compares it with the `protocol` its session host
 /// reports and hands itself over to the installed build on a mismatch, instead
 /// of silently skipping lines it cannot parse.
-pub const PROTOCOL: u32 = 27;
+pub const PROTOCOL: u32 = 28;
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // FRONTEND → ENGINE
@@ -229,12 +229,25 @@ pub enum Command {
         session: i64,
     },
 
+    /// Move a session (and its project state when no sibling remains) to a
+    /// renamed or moved workspace path inside the running host.
+    #[serde(rename = "session.relocate")]
+    SessionRelocate {
+        #[serde(default)]
+        id: u64,
+        session: i64,
+        new_project: String,
+    },
+
     /// Background shell processes tracked in this session, with their live output tails.
     #[serde(rename = "session.shells")]
     SessionShells {
         #[serde(default)]
         id: u64,
         session: i64,
+        /// Task IDs whose output tails should be read from disk (`None` = legacy all).
+        #[serde(default)]
+        open: Option<Vec<String>>,
     },
 
     /// Active and recent sub-agents spawned in this session (`/sub-agent`).
@@ -271,6 +284,8 @@ pub enum Command {
         id: u64,
         session: i64,
         sub_agent_id: String,
+        #[serde(default)]
+        open: Option<Vec<String>>,
     },
 
     /// Read-only context inspection (`/context`) for one sub-agent.
@@ -376,6 +391,10 @@ pub enum Command {
         /// `tool_call` event carried. Omit it to abandon the turn.
         #[serde(default)]
         call: Option<String>,
+        /// Cancel only an active compaction job without stopping running tools
+        /// or the enclosing turn (Tier 1 stop).
+        #[serde(default)]
+        compact_only: bool,
     },
 
     /// Every project folder under the engine's home: the path it belongs to,
@@ -917,6 +936,7 @@ impl Command {
             | Command::SessionRename { id, .. }
             | Command::SessionTouch { id, .. }
             | Command::SessionCompact { id, .. }
+            | Command::SessionRelocate { id, .. }
             | Command::SessionClients { id, .. }
             | Command::SessionTasks { id, .. }
             | Command::SessionShells { id, .. }
@@ -1468,6 +1488,19 @@ pub enum Event {
     /// accepted and is safe to send again to the next host.
     #[serde(rename = "host_upgrading")]
     HostUpgrading { session: i64 },
+    /// Full-screen transition shown while a live session switches to a
+    /// relocated/renamed workspace directory without relaunching.
+    #[serde(rename = "workspace_switching")]
+    WorkspaceSwitching {
+        session: i64,
+        active: bool,
+        #[serde(default)]
+        label: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        to: Option<String>,
+    },
 
     /// Something the user may want to know that the turn does not depend on:
     /// the context Rune told the model, a status update, a retry, a cache miss,
@@ -1649,6 +1682,7 @@ impl Event {
             | Event::SessionRewound { session, .. }
             | Event::SessionBranchChanged { session, .. }
             | Event::HostUpgrading { session }
+            | Event::WorkspaceSwitching { session, .. }
             | Event::StreamReset { session } => Some(*session),
             Event::Error { session, .. } | Event::Log { session, .. } => *session,
             Event::Ready { .. } | Event::Upgrading | Event::Ack { .. } => None,

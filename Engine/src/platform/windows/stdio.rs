@@ -127,13 +127,37 @@ fn take_input(records: &[INPUT_RECORD], typed: &mut Typed) {
                     }
                     continue;
                 }
-                for _ in 0..key.wRepeatCount.max(1) {
+                let already_held = typed.held.contains(&unit);
+                for idx in 0..key.wRepeatCount.max(1) {
+                    let is_repeat = already_held || idx > 0;
+                    // Encode held repeats of 2-tap confirmation keys using the
+                    // Kitty `:2` repeat marker so the single input decoder rejects
+                    // them identically across all operating systems.
+                    if is_repeat {
+                        match unit {
+                            0x1b => {
+                                typed.bytes.extend(b"\x1b[27;1:2u");
+                                continue;
+                            }
+                            0x0d => {
+                                typed.bytes.extend(b"\x1b[13;1:2u");
+                                continue;
+                            }
+                            0x03 => {
+                                typed.bytes.extend(b"\x1b[99;5:2u");
+                                continue;
+                            }
+                            _ => {}
+                        }
+                    }
                     take_unit(unit, typed);
                 }
-                if typed.held.len() == HELD {
-                    typed.held.remove(0);
+                if !already_held {
+                    if typed.held.len() == HELD {
+                        typed.held.remove(0);
+                    }
+                    typed.held.push(unit);
                 }
-                typed.held.push(unit);
             }
             MOUSE_EVENT if mouse => {
                 let event = unsafe { record.Event.MouseEvent };

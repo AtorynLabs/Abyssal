@@ -88,6 +88,14 @@ impl Term {
         let mut out = std::io::stdout();
         // Alternate screen, cursor hidden, bracketed paste, auto-wrap off.
         out.write_all(b"\x1b[?1049h\x1b[?25l\x1b[?2004h\x1b[?7l")?;
+        #[cfg(not(test))]
+        if is_tty() && std::env::var("TERM").unwrap_or_default() != "dumb" {
+            let (vs16_widens, modern_wide, typed) = probe_emoji_widths(&mut out);
+            super::ansi::set_emoji_widths(vs16_widens, modern_wide);
+            if !typed.is_empty() {
+                super::input::feed(typed);
+            }
+        }
         out.flush()?;
         set_mouse(mouse);
         *saved() = Some(original);
@@ -331,6 +339,79 @@ pub fn wait_close_key() {
         }
     }
     let _ = original.apply(Typed::Keep);
+}
+
+/// Probe the terminal's rendered cell widths for VS16 (`U+26A0+U+FE0F`) and
+/// modern emoji (`U+1F6D1`) using CPR (`ESC [ 6 n`) with a strict 60 ms deadline
+/// per measurement. Returns `(vs16_widens, modern_wide, leftover_typed_bytes)`.
+#[cfg(not(test))]
+fn probe_emoji_widths(out: &mut std::io::Stdout) -> (bool, bool, Vec<u8>) {
+    let mut leftover = Vec::new();
+    let measure =
+        |sample: &str, out: &mut std::io::Stdout, leftover: &mut Vec<u8>| -> Option<usize> {
+            out.write_all(b"\r\x1b[K\x1b[6n").ok()?;
+            out.flush().ok()?;
+            let start_col = read_cpr_col(leftover, std::time::Duration::from_millis(60))?;
+            out.write_all(sample.as_bytes()).ok()?;
+            out.write_all(b"\x1b[6n").ok()?;
+            out.flush().ok()?;
+            let end_col = read_cpr_col(leftover, std::time::Duration::from_millis(60))?;
+            let _ = out.write_all(b"\r\x1b[K");
+            let _ = out.flush();
+            Some(end_col.saturating_sub(start_col))
+        };
+    let vs16_widens = match measure("\u{26a0}\u{fe0f}", out, &mut leftover) {
+        Some(1) => false,
+        Some(2) => true,
+        _ => true,
+    };
+    let modern_wide = match measure("\u{1f6d1}", out, &mut leftover) {
+        Some(1) => false,
+        Some(2) => true,
+        _ => true,
+    };
+    (vs16_widens, modern_wide, leftover)
+}
+
+#[cfg(not(test))]
+fn read_cpr_col(buf: &mut Vec<u8>, timeout: std::time::Duration) -> Option<usize> {
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        if let Some((col, start, end)) = take_cpr(buf) {
+            buf.drain(start..end);
+            return Some(col);
+        }
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() || !platform::wait_stdin(Some(left), None) {
+            return None;
+        }
+        let mut chunk = [0u8; 128];
+        let n = match platform::read_stdin(&mut chunk) {
+            Ok(n) if n > 0 => n,
+            _ => return None,
+        };
+        buf.extend_from_slice(&chunk[..n]);
+    }
+}
+
+#[cfg(not(test))]
+fn take_cpr(bytes: &[u8]) -> Option<(usize, usize, usize)> {
+    let mut i = 0;
+    while i + 3 < bytes.len() {
+        if bytes[i] == 0x1b && bytes[i + 1] == b'[' {
+            let body = &bytes[i + 2..];
+            if let Some(rel_end) = body.iter().position(|&b| b == b'R') {
+                let params = std::str::from_utf8(&body[..rel_end]).ok()?;
+                if let Some((_, col_s)) = params.split_once(';') {
+                    if let Ok(col) = col_s.parse::<usize>() {
+                        return Some((col, i, i + 2 + rel_end + 1));
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    None
 }
 
 /// Whether stdin and stdout are both a terminal. A pipe gets the protocol host,

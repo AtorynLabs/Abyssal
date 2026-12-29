@@ -878,7 +878,7 @@ mod tests {
     #[test]
     fn permission_changes_outside_the_workspace_are_put_to_the_user() {
         // The kernel sandbox cannot see chmod, so the tripwire has to.
-        assert!(is_ask("chmod 777 /home/noire/.bashrc"));
+        assert!(is_ask("chmod 777 /home/user/.bashrc"));
         assert!(is_ask("chown root /etc/hosts"));
         assert_eq!(risk("chmod +x scripts/build.sh"), Risk::Normal);
     }
@@ -886,7 +886,7 @@ mod tests {
     #[test]
     fn container_escape_shapes_are_severe() {
         assert!(is_severe("docker run --rm -v /:/host alpine sh"));
-        assert!(is_severe("docker run -v /home/noire:/h alpine rm -rf /h"));
+        assert!(is_severe("docker run -v /home/user:/h alpine rm -rf /h"));
         assert!(is_severe("docker run --privileged alpine"));
         assert!(is_severe("podman run --net=host alpine"));
         assert!(is_severe(

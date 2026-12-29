@@ -602,6 +602,50 @@ impl Secrets {
         );
     }
 
+    /// Copy or rename every entry whose name starts with `from_prefix` to
+    /// `to_prefix`. When `keep_old` is false, the old keys are removed.
+    pub fn migrate_prefixed(
+        &mut self,
+        from_prefix: &str,
+        to_prefix: &str,
+        keep_old: bool,
+    ) -> Result<usize> {
+        self.writable()?;
+        if from_prefix == to_prefix {
+            return Ok(0);
+        }
+        let pairs: Vec<(String, String)> = self
+            .keys
+            .keys()
+            .filter_map(|name| {
+                name.strip_prefix(from_prefix)
+                    .map(|rest| (name.clone(), format!("{to_prefix}{rest}")))
+            })
+            .collect();
+        if pairs.is_empty() {
+            return Ok(0);
+        }
+        let mut next = self.snapshot();
+        for (old_name, new_name) in &pairs {
+            if let Some(entries) = next.get(old_name).cloned() {
+                next.entry(new_name.clone()).or_insert(entries);
+            }
+            if !keep_old {
+                next.remove(old_name);
+            }
+        }
+        self.write(&next)?;
+        for (old_name, new_name) in &pairs {
+            if let Some(entries) = self.keys.get(old_name).cloned() {
+                self.keys.entry(new_name.clone()).or_insert(entries);
+            }
+            if !keep_old {
+                self.keys.remove(old_name);
+            }
+        }
+        Ok(pairs.len())
+    }
+
     /// Remove every entry whose name starts with `prefix`, in one save, and
     /// say how many went.
     pub fn remove_prefixed(&mut self, prefix: &str) -> Result<usize> {

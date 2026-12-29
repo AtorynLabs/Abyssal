@@ -5,7 +5,7 @@
 //! terminal attached to it, by what that terminal says it is: one attached as
 //! `xterm` (eight colours) — `docker exec -it` without `-e TERM` does exactly
 //! that — gets Rune's amber 256-colour index 172 as plain red (`31`;
-//! measured, tmux 3.3a, SeaDrive console 2026-10-21), and every accent of the
+//! measured, tmux 3.3a, web console 2026-10-21), and every accent of the
 //! theme with it. Told the truth, Rune picks the nearest of sixteen itself:
 //! amber stays a yellow.
 //!
@@ -98,13 +98,15 @@ fn client_depth(name: &str, features: &str) -> Option<Depth> {
     if name.is_empty() {
         return None;
     }
-    Some(if features.split(',').any(|f| f == "RGB") {
-        Depth::True
-    } else if name.contains("256color") || name.contains("direct") {
-        Depth::Ansi256
-    } else {
-        Depth::Ansi16
-    })
+    Some(
+        if features.split(',').any(|f| f == "RGB") || name.contains("direct") {
+            Depth::True
+        } else if name.contains("256color") {
+            Depth::Ansi256
+        } else {
+            Depth::Ansi16
+        },
+    )
 }
 
 /// Depths in the order of how much they show.
@@ -121,7 +123,7 @@ pub fn rank(depth: Depth) -> u8 {
 mod tests {
     use super::*;
 
-    /// The SeaDrive console: a viewer attached as `xterm` bounds the session
+    /// A web console: a viewer attached as `xterm` bounds the session
     /// to sixteen colours, whatever the other viewer could show.
     #[test]
     fn the_least_capable_client_of_this_session_bounds_the_colours() {
@@ -136,7 +138,7 @@ mod tests {
             ceiling_of("s\ns|xterm-kitty|clipboard,RGB,title\n"),
             Some(Depth::True)
         );
-        assert_eq!(ceiling_of("s\ns|foot-direct|\n"), Some(Depth::Ansi256));
+        assert_eq!(ceiling_of("s\ns|foot-direct|\n"), Some(Depth::True));
     }
 
     /// Nothing attached to this session, or nothing said: no ceiling, and

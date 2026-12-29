@@ -1011,7 +1011,7 @@ mod tests {
 
     #[test]
     fn middle_truncate_path_keeps_leaf_and_parent() {
-        let p = "/home/noire/Project/Atoryn/Cloud/SeaDrive/UI/Public";
+        let p = "/home/user/Project/App/UI/Public";
         let cut = middle_truncate_path(p, 30);
         assert!(ansi::width(&cut) <= 30, "{cut}");
         assert!(cut.ends_with("UI/Public"), "{cut}");

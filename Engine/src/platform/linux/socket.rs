@@ -38,6 +38,29 @@ pub(in crate::platform) fn peer_uid(stream: &UnixStream) -> Option<libc::uid_t> 
     (rc == 0).then_some(cred.uid)
 }
 
+/// Protect a stream socket against raising `SIGPIPE` on Linux (writes use `MSG_NOSIGNAL`).
+pub(in crate::platform) fn protect_stream(_stream: &UnixStream) {}
+
+/// Write to a stream socket without raising `SIGPIPE` (`MSG_NOSIGNAL`).
+pub(in crate::platform) fn write_stream(stream: &UnixStream, buf: &[u8]) -> io::Result<usize> {
+    if buf.is_empty() {
+        return Ok(0);
+    }
+    let n = unsafe {
+        libc::send(
+            stream.as_raw_fd(),
+            buf.as_ptr().cast(),
+            buf.len(),
+            libc::MSG_NOSIGNAL,
+        )
+    };
+    if n < 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(n as usize)
+    }
+}
+
 /// How a thread blocked in `accept` is woken: on Linux `shutdown` of the
 /// listening socket ends its `accept` at once, and every one after it.
 pub(in crate::platform) struct ListenerWake;

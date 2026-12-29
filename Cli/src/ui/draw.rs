@@ -27,7 +27,7 @@
 //!   › what is being typed
 //!   mimo-v2.5-pro thinking · Ask                 0.1.0
 //!   ─────────────────────────────────────────────────
-//!   ~/Project/Clode │ asks before anything that runs
+//!   ~/Project/App │ asks before anything that runs
 //! ```
 //!
 //! Five of those placements are answers to specific complaints and are worth
@@ -6249,7 +6249,7 @@ fn state_line(app: &App, cols: usize) -> String {
         }
     };
     let left = if app.working() {
-        let label = if app.compacting.is_some() {
+        let label = if app.compacting.is_some() || app.pending_compact {
             "Compacting"
         } else if app.label.is_empty() {
             "working"
@@ -13680,7 +13680,7 @@ mod tests {
         app.busy = true;
         app.label = "working".into();
         app.turn_started = Some(std::time::Instant::now());
-        app.project = "/home/noire/Project/Atoryn/Studio".into();
+        app.project = "/home/user/Project/App".into();
         app.settings["classifier_status"] =
             serde_json::json!({"active": false, "reason": serde_json::Value::Null});
 
@@ -14841,10 +14841,10 @@ mod tests {
 
     #[test]
     fn cut_label_keeps_the_folder_tail_of_a_path_row() {
-        let label = "/attach ~/.data/Atoryn/Cloud/SeaDriveDev/Workspace/Musik";
+        let label = "/attach ~/.data/Workspace/Archive/Project/Assets/Music";
         let cut = cut_label(label, 45);
         assert!(cut.starts_with("/attach "), "verb kept whole: {cut}");
-        assert!(cut.contains("Musik"), "folder tail kept: {cut}");
+        assert!(cut.contains("Music"), "folder tail kept: {cut}");
         assert!(ansi::width(&cut) <= 45, "fits the column: {cut}");
     }
 
@@ -15094,7 +15094,7 @@ mod tests {
             "bg_pEdiPAS1",
             1139359,
             std::path::Path::new(
-                "/home/noire/.rune/projects/p/sessions/537/tools_result/terminal_use/bg_pEdiPAS1.txt",
+                "/home/user/.rune/projects/p/sessions/537/tools_result/terminal_use/bg_pEdiPAS1.txt",
             ),
             runeengine::platform::InputWaitDetection::Every,
         );

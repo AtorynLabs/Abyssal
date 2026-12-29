@@ -41,7 +41,10 @@ impl LocalListener {
     /// The next connection.
     pub fn accept(&self) -> io::Result<LocalStream> {
         self.wake.before_accept(&self.socket)?;
-        self.socket.accept().map(|(stream, _)| LocalStream(stream))
+        self.socket.accept().map(|(stream, _)| {
+            os::protect_stream(&stream);
+            LocalStream(stream)
+        })
     }
 
     /// Every connection, as it comes; ends once [`LocalListener::wake`] was
@@ -75,13 +78,20 @@ impl LocalStream {
     /// Connect to the socket at `path`, however long the path is (see
     /// [`LocalListener::bind`]).
     pub fn connect(path: &Path) -> io::Result<LocalStream> {
-        os::connect(path).map(LocalStream)
+        os::connect(path).map(|stream| {
+            os::protect_stream(&stream);
+            LocalStream(stream)
+        })
     }
 
     /// Two ends connected to each other — for tests of what a connection
     /// carries.
     pub fn pair() -> io::Result<(LocalStream, LocalStream)> {
-        UnixStream::pair().map(|(a, b)| (LocalStream(a), LocalStream(b)))
+        UnixStream::pair().map(|(a, b)| {
+            os::protect_stream(&a);
+            os::protect_stream(&b);
+            (LocalStream(a), LocalStream(b))
+        })
     }
 
     /// Another handle on the same connection: a reader beside a writer.
@@ -144,7 +154,7 @@ impl Read for &LocalStream {
 
 impl Write for LocalStream {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.0.write(buf)
+        os::write_stream(&self.0, buf)
     }
 
     fn flush(&mut self) -> io::Result<()> {
@@ -154,7 +164,7 @@ impl Write for LocalStream {
 
 impl Write for &LocalStream {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        (&self.0).write(buf)
+        os::write_stream(&self.0, buf)
     }
 
     fn flush(&mut self) -> io::Result<()> {

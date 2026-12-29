@@ -300,6 +300,11 @@ pub struct SessionState {
     pub configuration_seen: std::sync::atomic::AtomicU64,
     compaction_seq: std::sync::atomic::AtomicU64,
     pub(crate) parallel_compact: Mutex<Option<ParallelCompactJob>>,
+    /// Cancel flag of an active synchronous or manual compaction (separate from
+    /// `cancel` so cancelling compact never stops active tools or turns).
+    pub(crate) compact_cancel: Mutex<Option<Arc<AtomicBool>>>,
+    /// Tracks the workspace directory across live renames on all OSes.
+    workspace_watch: Mutex<crate::platform::WorkspaceHandle>,
 }
 
 /// What a session needs to exist. A struct rather than nine arguments.
@@ -352,6 +357,7 @@ impl SessionState {
             inputs,
         };
         let sub_agent_log_dir = n.results.parent().unwrap_or(&n.results).join("sub_agents");
+        let project_for_watch = n.project.clone();
         SessionState {
             registry: n.registry,
             capabilities: n.capabilities,
@@ -410,6 +416,10 @@ impl SessionState {
             configuration_seen: std::sync::atomic::AtomicU64::new(n.config.generation()),
             compaction_seq: std::sync::atomic::AtomicU64::new(0),
             parallel_compact: Mutex::new(None),
+            compact_cancel: Mutex::new(None),
+            workspace_watch: Mutex::new(crate::platform::WorkspaceHandle::open(Path::new(
+                &project_for_watch,
+            ))),
         }
     }
 
@@ -596,21 +606,27 @@ impl SessionState {
         self.sync_sandbox();
     }
 
+    /// Check whether this session's project folder is still at the same path,
+    /// has moved/been renamed, or is missing on disk.
+    pub fn check_workspace(&self) -> crate::platform::WorkspaceState {
+        panic::lock(&self.workspace_watch).check()
+    }
+
     /// Bring the kernel sandbox in line with the mode, the reach set and the
     /// skill roots as they are now, building a new ruleset only when one of them
-    /// changed since the last build. Every change to them calls this, and the
-    /// turn calls it each round for the one input nothing announces: a media
-    /// directory an MCP tool creates mid-turn becomes a root the moment it exists.
-    pub(crate) fn sync_sandbox(&self) {
-        self.confine(false);
+    /// changed since the last build. Returns `true` when kernel enforcement
+    /// status changed (`enforced` flipped).
+    pub(crate) fn sync_sandbox(&self) -> bool {
+        self.confine(false)
     }
 
     /// Build the ruleset again even when nothing it is built from changed. Once
     /// per turn: a rule for a path that did not exist at the last build was
     /// skipped (which denies it), and a path created since must not stay denied
-    /// for the rest of the session.
-    pub(crate) fn rebuild_sandbox(&self) {
-        self.confine(true);
+    /// for the rest of the session. Returns `true` when kernel enforcement
+    /// status changed.
+    pub(crate) fn rebuild_sandbox(&self) -> bool {
+        self.confine(true)
     }
 
     /// The one writer of the sandbox.
@@ -625,7 +641,7 @@ impl SessionState {
     /// the command thread (`SessionMode`) — and a build that read the inputs
     /// before the other thread's change but stored after it would put an older,
     /// possibly wider, ruleset back in force.
-    fn confine(&self, force: bool) {
+    fn confine(&self, force: bool) -> bool {
         let mut held = panic::lock(&self.sandbox);
         let inputs = SandboxInputs {
             confined: self.confined(),
@@ -634,16 +650,20 @@ impl SessionState {
             local_services: self.local_services(),
         };
         if !force && held.inputs == inputs {
-            return;
+            return false;
         }
-        held.sandbox = Arc::new(build_sandbox(
+        let was_enforced = held.sandbox.report().enforced;
+        let next = Arc::new(build_sandbox(
             &self.base_jail,
             &self.scratch,
             &self.grants_ledger,
             &self.ask_service,
             &inputs,
         ));
+        let changed = next.report().enforced != was_enforced;
+        held.sandbox = next;
         held.inputs = inputs;
+        changed
     }
 
     /// Who asked for the cancellation, for the log line of whatever stopped.
@@ -711,6 +731,39 @@ impl SessionState {
 
     /// [`SessionState::request_cancel`], naming who asked. The reason is kept
     /// for the log line a cancelled operation writes, never for a decision.
+    /// Cancel only an active compaction (background parallel compact or
+    /// synchronous/manual compact) without stopping the active turn or tools.
+    ///
+    /// Always clears `admission.compact` when detaching a parallel job so the
+    /// next turn boundary never re-triggers or aborts the turn.
+    pub fn cancel_compact(&self) -> bool {
+        let mut cancelled = false;
+        if let Some(job) = panic::lock(&self.parallel_compact).take() {
+            job.cancel.store(true, Ordering::Release);
+            panic::lock(&self.admission).compact = false;
+            cancelled = true;
+            // Join in a detached thread so a cancel command stays non-blocking
+            // while still letting the compact worker exit cleanly.
+            if let Some(handle) = job.handle {
+                let _ = std::thread::Builder::new()
+                    .name("rune-compact-reap".into())
+                    .spawn(move || {
+                        let _ = handle.join();
+                    });
+            }
+        }
+        if let Some(flag) = panic::lock(&self.compact_cancel).take() {
+            flag.store(true, Ordering::Release);
+            panic::lock(&self.admission).compact = false;
+            cancelled = true;
+        }
+        if !cancelled && panic::lock(&self.admission).compact {
+            panic::lock(&self.admission).compact = false;
+            cancelled = true;
+        }
+        cancelled
+    }
+
     pub fn request_cancel_because(&self, why: &str) {
         if let Ok(mut held) = self.cancel_reason.lock() {
             *held = why.to_string();
@@ -718,6 +771,9 @@ impl SessionState {
         self.cancel.store(true, Ordering::Release);
         if let Some(job) = panic::lock(&self.parallel_compact).as_ref() {
             job.cancel.store(true, Ordering::Release);
+        }
+        if let Some(flag) = panic::lock(&self.compact_cancel).as_ref() {
+            flag.store(true, Ordering::Release);
         }
         // The calls in flight watch their own flags, not this one, so stopping
         // the turn has to reach in and set them too.

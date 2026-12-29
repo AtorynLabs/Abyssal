@@ -929,6 +929,7 @@ def main():
         window.send(b"\r")
         until(lambda: window.shows("UNDO"), "undo panel while busy", window)
         window.send(b"\r")
+        time.sleep(0.1)
         window.send(b"\r")
         until(lambda: window.shows("Not done: the session is working"), "restore refused while busy", window, 10)
         assert (PROJECT / "notes.txt").read_text() == "two\n"
@@ -1007,6 +1008,7 @@ def main():
             window.send(b"\x1b[B" if target > chosen else b"\x1b[A")
         until(lambda: row_with(window, "›", "a.txt") is not None, "a.txt chosen", window)
         window.send(b"\r")
+        time.sleep(0.1)
         window.send(b"\r")
         back = lambda: [(PROJECT / "a.txt").read_text() == "alpha\n", (PROJECT / "b.txt").read_text() == "beta\n"]
         until(lambda: any(back()), "one file put back", window)

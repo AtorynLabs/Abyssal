@@ -150,7 +150,7 @@ mod tests {
                 None,
                 "Ask",
                 ansi::OK,
-                "~/Project/Clode",
+                "~/Project/App",
             );
             assert_eq!(lines.len(), LOGO_H / 2 + 1);
             for line in &lines {

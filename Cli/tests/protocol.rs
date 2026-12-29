@@ -408,8 +408,10 @@ fn detached_host_cancels_unwatched_tool_without_waiting_idle_lifetime() {
         "idle host may remain, but unwatched work must stop"
     );
     let (mut reconnected, mut resumed_reader) = window(&socket).unwrap();
+    // Generous read headroom for loaded macOS/CI runners (2026-12-29 WarpBuild
+    // hit WouldBlock at 5 s while waiting for the post-reconnect turn's done).
     reconnected
-        .set_read_timeout(Some(Duration::from_secs(5)))
+        .set_read_timeout(Some(Duration::from_secs(30)))
         .unwrap();
     writeln!(
         reconnected,
@@ -514,7 +516,7 @@ fn detached_host_cancels_unwatched_tool_without_waiting_idle_lifetime() {
         std::thread::yield_now();
     };
     child_client
-        .set_read_timeout(Some(Duration::from_secs(5)))
+        .set_read_timeout(Some(Duration::from_secs(30)))
         .unwrap();
     writeln!(
         child_client,

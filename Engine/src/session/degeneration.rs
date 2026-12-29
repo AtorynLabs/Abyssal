@@ -340,7 +340,7 @@ mod tests {
     fn a_long_path_hash_or_token_is_not_a_loop() {
         let hash = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
         assert!(!detects(&hash.repeat(3)));
-        let path = "/home/noire/Project/Atoryn/Studio/Engine/src/session/degeneration.rs";
+        let path = "/home/user/Project/App/Engine/src/session/degeneration.rs";
         assert!(!detects(&path.repeat(20)));
     }
 

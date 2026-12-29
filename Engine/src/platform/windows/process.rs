@@ -1211,6 +1211,78 @@ pub fn terminate_tree(pid: i32, mark: Option<&str>, grace_ms: u64) {
     }
 }
 
+/// Windows does not raise `SIGPIPE` on closed pipes.
+pub fn ignore_broken_pipe() {}
+
+/// Windows detached hosts handle shutdown via IPC and idle lifecycle.
+pub fn install_shutdown_signal() {}
+
+/// Always `false` on Windows (no POSIX SIGTERM/SIGHUP).
+pub fn shutdown_requested() -> bool {
+    false
+}
+
+/// Optional boot identifier (Windows relies on `boot_time()`).
+pub fn boot_id() -> Option<String> {
+    None
+}
+
+/// Process RSS without pulling in `Win32_System_ProcessStatus`.
+pub fn process_rss_bytes() -> Option<u64> {
+    None
+}
+
+/// Windows heap trims automatically.
+pub fn trim_heap() {}
+
+/// Tracks a workspace directory on Windows **without** holding an open handle
+/// (an open directory handle would block Explorer/PowerShell from renaming the
+/// folder). When the original path disappears, scans immediate siblings for a
+/// matching `FileIdentity`.
+pub struct WorkspaceHandle {
+    original: PathBuf,
+    identity: Option<super::files::FileIdentity>,
+}
+
+impl WorkspaceHandle {
+    pub fn open(path: &Path) -> Self {
+        let original = super::files::canonical(path).unwrap_or_else(|_| path.to_path_buf());
+        let identity = super::files::FileIdentity::of_path(&original).ok();
+        Self { original, identity }
+    }
+
+    pub fn original(&self) -> &Path {
+        &self.original
+    }
+
+    pub fn check(&self) -> crate::platform::WorkspaceState {
+        if self.original.is_dir() {
+            if let Some(expected) = self.identity {
+                if super::files::FileIdentity::of_path(&self.original).ok() == Some(expected) {
+                    return crate::platform::WorkspaceState::Same;
+                }
+            } else {
+                return crate::platform::WorkspaceState::Same;
+            }
+        }
+        if let (Some(expected), Some(parent)) = (self.identity, self.original.parent()) {
+            if let Ok(entries) = std::fs::read_dir(parent) {
+                for entry in entries.flatten() {
+                    let candidate = entry.path();
+                    if candidate.is_dir()
+                        && super::files::FileIdentity::of_path(&candidate).ok() == Some(expected)
+                    {
+                        return crate::platform::WorkspaceState::Moved(
+                            super::files::canonical(&candidate).unwrap_or(candidate),
+                        );
+                    }
+                }
+            }
+        }
+        crate::platform::WorkspaceState::Missing
+    }
+}
+
 /// When this machine started, as the kernel keeps it
 /// (`SystemTimeOfDayInformation`): the same instant for every process of this
 /// boot. `None` when the system does not say.

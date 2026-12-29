@@ -81,6 +81,51 @@ static DEPTH: std::sync::RwLock<Option<Depth>> = std::sync::RwLock::new(None);
 /// normal one than a teletype. Inside tmux the terminals attached to it bound
 /// what the environment says (`multiplexer.rs`); an explicit `ui.color` is the
 /// person's word and is taken as said.
+/// Pure color-depth detector, unit-testable without mutating process env.
+pub fn depth_for(
+    os: runeengine::platform::Os,
+    colorterm: &str,
+    term: &str,
+    term_program: &str,
+    wt_session: bool,
+) -> Depth {
+    let ct = colorterm.to_ascii_lowercase();
+    let t = term.to_ascii_lowercase();
+    let tp = term_program.to_ascii_lowercase();
+    if os == runeengine::platform::Os::Windows || wt_session {
+        return Depth::True;
+    }
+    if matches!(ct.as_str(), "truecolor" | "24bit") {
+        return Depth::True;
+    }
+    if t.contains("direct")
+        || ["kitty", "ghostty", "wezterm", "alacritty", "foot", "rio"]
+            .iter()
+            .any(|p| t.starts_with(p) || t.contains(p))
+    {
+        return Depth::True;
+    }
+    if [
+        "iterm.app",
+        "wezterm",
+        "ghostty",
+        "warpterminal",
+        "vscode",
+        "hyper",
+        "tabby",
+        "rio",
+    ]
+    .iter()
+    .any(|p| tp == *p)
+    {
+        return Depth::True;
+    }
+    if tp == "apple_terminal" || t.contains("256color") {
+        return Depth::Ansi256;
+    }
+    Depth::Ansi16
+}
+
 pub fn depth() -> Depth {
     if let Ok(guard) = DEPTH.read() {
         if let Some(d) = *guard {
@@ -105,13 +150,13 @@ pub fn depth() -> Depth {
                 _ => Depth::True,
             }
         } else {
-            let own = if matches!(var("COLORTERM").as_str(), "truecolor" | "24bit") {
-                Depth::True
-            } else if term.contains("256color") || term.contains("direct") {
-                Depth::Ansi256
-            } else {
-                Depth::Ansi16
-            };
+            let own = depth_for(
+                runeengine::platform::OS,
+                &var("COLORTERM"),
+                &term,
+                &var("TERM_PROGRAM"),
+                !std::env::var("WT_SESSION").unwrap_or_default().is_empty(),
+            );
             // Inside tmux, `TERM` is tmux's screen; what reaches the person is
             // bounded by the terminals attached to it (`multiplexer.rs`).
             match super::multiplexer::ceiling() {
@@ -453,6 +498,16 @@ fn regional(c: char) -> bool {
     matches!(c as u32, 0x1f1e6..=0x1f1ff)
 }
 
+static EMOJI_VS16_WIDENS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+static EMOJI_MODERN_WIDE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Record the terminal's actual rendered width for VS16 (`U+26A0+U+FE0F`) and
+/// modern emoji (`U+1F6D1`) measured at interactive TTY startup.
+pub fn set_emoji_widths(vs16_widens: bool, modern_wide: bool) {
+    EMOJI_VS16_WIDENS.store(vs16_widens, std::sync::atomic::Ordering::Relaxed);
+    EMOJI_MODERN_WIDE.store(modern_wide, std::sync::atomic::Ordering::Relaxed);
+}
+
 impl Measure {
     /// Count one visible character; returns the total so far.
     fn add(&mut self, c: char) -> usize {
@@ -471,10 +526,11 @@ impl Measure {
             return self.total;
         }
         // U+FE0F asks for the *emoji* form of the character before it, which is
-        // two columns where the text form was one. It has no width of its own;
-        // what it really does is widen its neighbour.
+        // two columns on Unicode-9+ terminals and one on legacy wcwidth/xterm.js.
         if c == '\u{fe0f}' || c == '\u{20e3}' {
-            if self.previous_narrow {
+            if self.previous_narrow
+                && (c == '\u{20e3}' || EMOJI_VS16_WIDENS.load(std::sync::atomic::Ordering::Relaxed))
+            {
                 self.total += 1;
                 self.previous_narrow = false;
             }
@@ -494,7 +550,13 @@ impl Measure {
             return self.total;
         }
         self.regional = false;
-        let w = char_width(c);
+        let w = if matches!(c as u32, 0x1f6d1)
+            && !EMOJI_MODERN_WIDE.load(std::sync::atomic::Ordering::Relaxed)
+        {
+            1
+        } else {
+            char_width(c)
+        };
         self.previous_narrow = w == 1;
         self.total += w;
         self.total
@@ -1073,13 +1135,15 @@ pub fn byte_at_column(row: &str, column: usize) -> usize {
     row.len()
 }
 
-/// Cut to `cols` columns, keeping escape sequences intact.
+/// Cut to `cols` columns, keeping escape sequences intact and measuring
+/// grapheme/VS16/ZWJ clusters with [`Measure`].
 pub fn truncate(s: &str, cols: usize) -> String {
     if width(s) <= cols {
         return s.to_string();
     }
+    let limit = cols.saturating_sub(1);
     let mut out = String::new();
-    let mut used = 0;
+    let mut measure = Measure::default();
     let mut chars = s.chars().peekable();
     while let Some(c) = chars.next() {
         if c == '\x1b' {
@@ -1087,13 +1151,14 @@ pub fn truncate(s: &str, cols: usize) -> String {
             skip_escape(&mut chars, &mut sink);
             continue;
         }
-        let w = char_width(c);
-        if used + w > cols.saturating_sub(1) {
+        let mut next = measure;
+        let next_total = next.add(c);
+        if next_total > limit {
             out.push('…');
             break;
         }
+        measure = next;
         out.push(c);
-        used += w;
     }
     out.push_str(RESET);
     out
@@ -1555,6 +1620,60 @@ mod tests {
         assert!(marked.contains(REVERSE));
         assert_eq!(plain(&marked), "a日本b");
         assert_eq!(width(&marked), 6);
+    }
+
+    #[test]
+    fn depth_for_detects_windows_wt_direct_and_modern_terminals() {
+        use runeengine::platform::Os;
+        assert_eq!(depth_for(Os::Windows, "", "", "", false), Depth::True);
+        assert_eq!(depth_for(Os::Linux, "", "xterm", "", true), Depth::True);
+        assert_eq!(
+            depth_for(Os::Linux, "", "tmux-direct", "", false),
+            Depth::True
+        );
+        assert_eq!(
+            depth_for(Os::Linux, "", "xterm-direct", "", false),
+            Depth::True
+        );
+        assert_eq!(
+            depth_for(Os::MacOs, "", "xterm-256color", "iTerm.app", false),
+            Depth::True
+        );
+        assert_eq!(
+            depth_for(Os::Linux, "", "xterm-256color", "WezTerm", false),
+            Depth::True
+        );
+        assert_eq!(
+            depth_for(Os::Linux, "", "xterm-ghostty", "", false),
+            Depth::True
+        );
+        assert_eq!(
+            depth_for(Os::MacOs, "", "xterm-256color", "Apple_Terminal", false),
+            Depth::Ansi256
+        );
+        assert_eq!(
+            depth_for(Os::Linux, "", "xterm-256color", "", false),
+            Depth::Ansi256
+        );
+        assert_eq!(depth_for(Os::Linux, "", "vt100", "", false), Depth::Ansi16);
+    }
+
+    #[test]
+    fn emoji_width_probe_flags_adjust_measure_and_truncate() {
+        set_emoji_widths(false, false);
+        assert_eq!(width("\u{26a0}\u{fe0f}"), 1);
+        assert_eq!(width("\u{1f6d1}"), 1);
+        assert_eq!(
+            plain(&truncate("\u{26a0}\u{fe0f}abcd", 4)),
+            "\u{26a0}\u{fe0f}ab…"
+        );
+        set_emoji_widths(true, true);
+        assert_eq!(width("\u{26a0}\u{fe0f}"), 2);
+        assert_eq!(width("\u{1f6d1}"), 2);
+        assert_eq!(
+            plain(&truncate("\u{26a0}\u{fe0f}abcd", 4)),
+            "\u{26a0}\u{fe0f}a…"
+        );
     }
 }
 

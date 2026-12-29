@@ -13,14 +13,14 @@
 - Release build (default: GitHub Actions): Rune CI builds Linux gnu/musl (x86_64/aarch64), macOS (arm64/x86_64), and Windows (x64/arm64) artifacts. Local Docker `scripts/build_linux_release.sh [gnu|musl]` is a fallback only when CI is unavailable or the owner explicitly asks.
 - Runtime config / storage: `rune -config check|explain` | `rune -storage [list|prune]`
 
-### Testing (GitHub Actions-first; keep local light)
-- Primary gate: Rune CI on GitHub Actions. Push/PR runs the Rust quality gate + GUI/browser E2E matrix; `gh workflow run rune-ci.yml --ref main` (or a `rune/*` branch / `v*` tag) runs the full cross-platform release matrix (Linux release images, macOS, Windows). Wait for CI green and report the run id.
-- Local quick loop only: `cargo test -p runecli <filter>` / `cargo test -p runeengine <filter>` for the affected regression tests; do not run full workspace tests, full clippy/RunPTY/E2E, or release builds locally by default.
-- Cross-check targets (CI-owned when needed): `scripts/xcheck.sh <triple> clippy ...`
-- Git policy check (fast/light): `python3 scripts/check_git_policy.py --check-tracked && python3 -B scripts/test_git_policy.py`
+### Testing — local vs GitHub Actions (decide by necessity)
+- **Local testing = what is needed to trust the current edit before pushing:** `cargo check -p runeengine` / `cargo check -p runecli`, targeted `cargo test -p runecli <filter>` / `cargo test -p runeengine <filter>` for the affected regression tests, `cargo fmt --all -- --check` when needed, and the fast git policy check (`python3 scripts/check_git_policy.py --check-tracked && python3 -B scripts/test_git_policy.py`). Keep it light; do not run the full workspace suite, full clippy, RunPTY, E2E, or release builds locally out of habit.
+- **GitHub Actions = comprehensive and cross-platform proof:** full workspace tests, `cargo clippy --workspace --all-targets -- -D warnings`, full `cargo fmt --all -- --check`, RunPTY, GUI/browser E2E matrix, cross-target checks (`scripts/xcheck.sh <triple> clippy ...`), and Linux/Windows/macOS release builds + artifacts. Primary gate: push/PR runs the Rust quality gate + GUI/browser E2E matrix; `gh workflow run rune-ci.yml --ref main` (or a `rune/*` branch / `v*` tag) runs the full cross-platform release matrix. Wait for CI green and report the run id.
+- Local tests do not replace CI, and CI does not justify skipping a cheap targeted local check when it answers the question immediately. Never report full validation from local checks alone.
+- Current `AGENTS.md` overrides any older session context or memory note that still describes the previous local-first gate; when `<context_update>` says `AGENTS.md` changed, re-read it before relying on old loaded rules.
 
 ### Lint & Format
-- CI runs `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --all -- --check`; locally use `cargo fmt --all -- --check` only on touched files/quickly when needed.
+- CI owns `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --all -- --check`; locally run `cargo fmt --all -- --check` only on touched files/quickly when needed.
 
 ---
 
@@ -51,6 +51,7 @@
    - Never duplicate work: if a Rune CI run already builds/releases version `X`, do **not** rebuild `X` locally.
    - **Owner tests first**: a local build installed to `~/.local/bin/rune` is allowed for owner review, but never publish (DEV/PROD Releases) or deploy the website until the owner has tested it personally and says so.
    - Versioning: `0.Y.Z` (`Z` 0–9, `Y` 0–99). Layered changelog required in all 10 languages.
+   - **Same-version re-release keeps history**: republishing an existing version for an internal update never overwrites or deletes earlier files or hashes. Keep old and new archives side by side in that version's release folder and keep both sets of lines in `SHA256SUMS` (same `<hash>  <filename>` format as existing binaries). The latest archives keep the canonical names with `rune` / `rune.exe` inside; superseded archives are renamed with their old short commit suffix (e.g. `rune-0.13.1-linux-x86_64-gnu-<commit>.tar.gz`, `...-package.zip`) without repacking, so their original bytes and SHA-256 stay identical. Never rename a binary inside an already-published archive (repacking changes its SHA); if commit-named binaries are wanted, do it at build time for future artifacts. The website/catalog must still list/serve superseded files, and no release file is deleted without the total-usage audit rule.
 4. **Never Edit Profiles**: Installers never modify shell profiles; link/place binary in a writable `PATH` dir.
 
 ---

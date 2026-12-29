@@ -184,6 +184,17 @@ impl PanelView {
         self.width
     }
 
+    /// Keep `drawn_rows` and `drawn_viewport` fresh across batched wheel events.
+    pub fn sync_rows(&mut self, rows: usize, viewport: usize) {
+        self.drawn_rows = rows;
+        self.drawn_viewport = viewport.max(1);
+    }
+
+    #[cfg(test)]
+    pub(super) fn scrolled_up(&self) -> bool {
+        self.scrolled_up
+    }
+
     pub fn scroll_by(&mut self, up: bool, rows: usize) {
         let max = self.drawn_rows.saturating_sub(self.drawn_viewport);
         let next = if up {

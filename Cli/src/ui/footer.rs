@@ -34,11 +34,23 @@ impl Timing {
 
 impl super::App {
     pub(super) fn footer_text(&self) -> Option<&str> {
-        self.status.as_deref().or(self.retry_status.as_deref())
+        self.status
+            .as_deref()
+            .or(self.retry_status.as_deref())
+            .or((self.compacting.is_some() || self.pending_compact)
+                .then_some("Compacting session history… · Esc 2x to cancel compact"))
     }
 
     pub(super) fn confirmation_status(&self, now: Instant) -> Option<&'static str> {
         let config = super::runtime_configuration();
+        if self.compact_stop_armed
+            && (self.compacting.is_some() || self.pending_compact)
+            && self.compact_stop_armed_at.is_some_and(|at| {
+                now.saturating_duration_since(at) < config.duration("ui.stop_lifetime")
+            })
+        {
+            return Some("press esc again to cancel compact");
+        }
         if self.stop_armed
             && self.working()
             && self.stop_armed_at.is_some_and(|at| {
@@ -502,5 +514,50 @@ mod tests {
         // After lifetime (8s), unopposed retry status must cleanly expire
         app.footer_tick_at(now + Duration::from_secs(8), TIMING, false);
         assert_eq!(app.footer_text(), None);
+    }
+
+    #[test]
+    fn retry_log_sources_skip_footer_toast_and_keep_persistent_compact_hint() {
+        let mut app = crate::ui::App::for_test();
+        app.retry_status = Some("Retrying (1/3) in 2s".into());
+        for source in ["retry", "compact_retry", "title_retry", "classifier_retry"] {
+            app.log(runeengine::proto::LogEntry {
+                turn: Some(1),
+                level: runeengine::proto::LogLevel::Warn,
+                source: source.into(),
+                code: "retrying".into(),
+                message: "HTTP 429 rate limited".into(),
+                at: 0,
+                detail: None,
+            });
+        }
+        assert_eq!(
+            app.status, None,
+            "retry log warnings must not overwrite footer status with toast"
+        );
+        assert_eq!(
+            app.logs.len(),
+            4,
+            "retry warnings must still appear in /logs"
+        );
+        app.log(runeengine::proto::LogEntry {
+            turn: Some(1),
+            level: runeengine::proto::LogLevel::Warn,
+            source: "sub_agent:sa_1".into(),
+            code: "retrying".into(),
+            message: "HTTP 429 busy".into(),
+            at: 0,
+            detail: None,
+        });
+        assert_eq!(
+            app.status, None,
+            "sub-agent warning must not preempt active Orchestrator retry_status"
+        );
+        app.retry_status = None;
+        app.compacting = Some(Instant::now());
+        assert_eq!(
+            app.footer_text(),
+            Some("Compacting session history… · Esc 2x to cancel compact")
+        );
     }
 }

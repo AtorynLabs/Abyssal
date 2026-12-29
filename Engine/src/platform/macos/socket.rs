@@ -30,6 +30,26 @@ pub(in crate::platform) fn peer_uid(stream: &UnixStream) -> Option<libc::uid_t> 
     (unsafe { libc::getpeereid(stream.as_raw_fd(), &mut uid, &mut gid) } == 0).then_some(uid)
 }
 
+/// Disable `SIGPIPE` on macOS stream sockets (`SO_NOSIGPIPE`).
+pub(in crate::platform) fn protect_stream(stream: &UnixStream) {
+    let one: libc::c_int = 1;
+    unsafe {
+        libc::setsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_NOSIGPIPE,
+            (&one as *const libc::c_int).cast(),
+            std::mem::size_of::<libc::c_int>() as libc::socklen_t,
+        );
+    }
+}
+
+/// Write to a stream socket (`SO_NOSIGPIPE` is set by `protect_stream`).
+pub(in crate::platform) fn write_stream(mut stream: &UnixStream, buf: &[u8]) -> io::Result<usize> {
+    use std::io::Write;
+    stream.write(buf)
+}
+
 /// How a thread blocked in `accept` is woken: it waits on the socket and a
 /// pipe together, and a wake makes the pipe readable for good — that accept
 /// and every one after it fail at once.

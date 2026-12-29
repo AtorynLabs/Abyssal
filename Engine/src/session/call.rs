@@ -157,6 +157,7 @@ impl Finished {
 /// Emits `tool_call` before asking for permission — a frontend must be able to
 /// show what it is being asked about — and `checkpoint` afterwards if the call
 /// captured anything to undo.
+#[allow(clippy::too_many_arguments)]
 pub fn run(
     rt: &Runtime,
     st: &SessionState,
@@ -165,6 +166,7 @@ pub fn run(
     name: &str,
     args: &Value,
     response_refusal: Option<Error>,
+    model_settings: &crate::settings::ModelSettings,
 ) -> Result<Outcome> {
     run_as(
         rt,
@@ -177,6 +179,7 @@ pub fn run(
         Company::Alone,
         crate::tools::Reader::Model,
         None,
+        model_settings,
     )
 }
 
@@ -196,6 +199,7 @@ pub fn run_direct(
         crate::tools::canonical_args(tool.as_ref(), &mut normalized);
         crate::tools::ensure_action(&mut normalized, tool.as_ref());
     }
+    let ms = st.settings();
     run_as(
         rt,
         st,
@@ -207,6 +211,7 @@ pub fn run_direct(
         Company::Alone,
         crate::tools::Reader::Person,
         None,
+        &ms,
     )
 }
 
@@ -220,6 +225,7 @@ pub fn run_alongside(
     id: &str,
     name: &str,
     args: &Value,
+    model_settings: &crate::settings::ModelSettings,
 ) -> Result<Outcome> {
     run_as(
         rt,
@@ -232,6 +238,7 @@ pub fn run_alongside(
         Company::Alongside,
         crate::tools::Reader::Model,
         None,
+        model_settings,
     )
 }
 
@@ -285,6 +292,7 @@ pub(super) fn announce_for_batch<'a>(
     Ok(PreAnnounced { running })
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn run_announced_alongside(
     rt: &Runtime,
     st: &SessionState,
@@ -293,6 +301,7 @@ pub(super) fn run_announced_alongside(
     name: &str,
     args: &Value,
     announced: PreAnnounced<'_>,
+    model_settings: &crate::settings::ModelSettings,
 ) -> Result<Outcome> {
     let cancel = announced.running.flag();
     let _running = announced.running;
@@ -325,6 +334,7 @@ pub(super) fn run_announced_alongside(
         Company::Alongside,
         crate::tools::Reader::Model,
         None,
+        model_settings,
     )
 }
 
@@ -337,6 +347,7 @@ pub(super) fn run_manual_shell(
 ) -> Result<Outcome> {
     let command = crate::tools::field_str(args, "command")?;
     let submission = crate::perm::manual_shell(command);
+    let ms = st.settings();
     run_as(
         rt,
         st,
@@ -348,6 +359,7 @@ pub(super) fn run_manual_shell(
         Company::Alone,
         crate::tools::Reader::Model,
         Some(&submission),
+        &ms,
     )
 }
 
@@ -418,6 +430,7 @@ fn run_as(
     company: Company,
     reader: crate::tools::Reader,
     manual: Option<&crate::perm::ManualShell>,
+    model_settings: &crate::settings::ModelSettings,
 ) -> Result<Outcome> {
     let called = st.registry.get(name);
     let action = crate::tools::action_of(args).to_string();
@@ -501,7 +514,19 @@ fn run_as(
         crate::perm::classifier::forget(st, id);
     }
     execute(
-        rt, st, turn, id, &tool, name, args, made, &cancel, company, reader, manual,
+        rt,
+        st,
+        turn,
+        id,
+        &tool,
+        name,
+        args,
+        made,
+        &cancel,
+        company,
+        reader,
+        manual,
+        model_settings,
     )
 }
 
@@ -519,6 +544,7 @@ fn execute(
     company: Company,
     reader: crate::tools::Reader,
     manual: Option<&crate::perm::ManualShell>,
+    model_settings: &crate::settings::ModelSettings,
 ) -> Result<Outcome> {
     if company == Company::Alongside && crate::perm::classifier::judges(rt, st, made.0)? {
         return Err(Error::Denied(
@@ -573,7 +599,8 @@ fn execute(
     // A mode/grant may change while routing. No actual person answer means
     // this call must still be reviewed now; a real answer replaces review.
     if !allowed.person && company == Company::Alone {
-        let reviewed = crate::perm::classifier::take(rt, st, turn, id, made.0, made.1);
+        let reviewed =
+            crate::perm::classifier::take(rt, st, turn, id, made.0, made.1, model_settings);
         if reviewed.is_err() && asks_person(st, made.0, made.1)? {
             let ask = question(st, tool, name, action, args)?;
             allowed = st.gate.authorize(st.mode(), ask, &mut emit_fn, cancel)?;
@@ -628,12 +655,11 @@ fn execute(
         super::log::record(rt, st.id, level, name, code, message, detail)
     };
     let vision_capable = {
-        let ms = st.settings();
         let settings_guard = panic::lock(&rt.settings);
         settings_guard
             .providers
-            .get(&ms.provider)
-            .and_then(|p| p.model(&ms.model))
+            .get(&model_settings.provider)
+            .and_then(|p| p.model(&model_settings.model))
             .is_some_and(|m| m.modalities.iter().any(|md| md == "image"))
     };
     let mut ctx = ToolCtx {

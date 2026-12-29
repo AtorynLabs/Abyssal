@@ -530,12 +530,27 @@ fn press(app: &mut App, d: &mut Driver) {
     let Some(file) = target(app) else {
         return;
     };
+    if app.key_is_repeat {
+        return;
+    }
     let now = Instant::now();
+    let min_gap = if app.confirm_debounce {
+        Duration::from_millis(60)
+    } else {
+        Duration::ZERO
+    };
     app.undo_refused = None;
     match &app.undo_armed {
-        Some(arm) if arm.file == file && now.duration_since(arm.at) < CONFIRM => {
+        Some(arm)
+            if arm.file == file
+                && now.duration_since(arm.at) >= min_gap
+                && now.duration_since(arm.at) < CONFIRM =>
+        {
             app.undo_armed = None;
             restore(app, d, file);
+        }
+        Some(arm) if arm.file == file && now.duration_since(arm.at) < min_gap => {
+            // Ignore bounce inside minimum inter-tap interval.
         }
         _ => {
             app.undo_armed = Some(Arm {

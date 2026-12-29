@@ -239,6 +239,8 @@ struct SubAgentMeta {
     msg_seq: i64,
     #[serde(default)]
     compaction_seq: u64,
+    #[serde(default)]
+    interrupted_notified: bool,
 }
 
 /// Append-only record stored in `sub_agents/{sa_id}/session.jsonl`.
@@ -276,8 +278,15 @@ impl BackgroundJournal for SubAgentBgJournal {
                 .append(true)
                 .open(&self.path)
             {
-                let _ = writeln!(f, "{line}");
-                let _ = f.flush();
+                let mut record_bytes = Vec::with_capacity(line.len() + 1);
+                record_bytes.extend_from_slice(line.as_bytes());
+                record_bytes.push(b'\n');
+                if f.write_all(&record_bytes).is_ok() {
+                    let _ = f.sync_all();
+                    if let Some(parent) = self.path.parent() {
+                        let _ = crate::platform::sync_dir(parent);
+                    }
+                }
             }
         }
     }
@@ -345,9 +354,38 @@ struct SubAgentEntry {
     pending_perm: Option<PendingApproval>,
     background: Arc<BackgroundTaskManager>,
     unread_wake: Option<String>,
+    interrupted_notified: bool,
+    loaded: bool,
 }
 
 impl SubAgentEntry {
+    /// Load `session.jsonl` lazily when a finished sub-agent's transcript is
+    /// actually inspected or continued.
+    fn ensure_loaded(&mut self) {
+        if self.loaded {
+            return;
+        }
+        let (rows, toolcalls, compactions) = read_session_jsonl(&self.session_jsonl_path());
+        self.rows = rows;
+        self.toolcalls = toolcalls;
+        self.compactions = compactions;
+        self.loaded = true;
+    }
+
+    /// Release in-memory transcript vectors for a finished worker; all rows
+    /// remain durable in `session.jsonl`.
+    fn evict_transcript(&mut self) {
+        if !self.loaded || matches!(self.status.as_str(), "running" | "waiting_permission") {
+            return;
+        }
+        self.rows.clear();
+        self.rows.shrink_to_fit();
+        self.toolcalls.clear();
+        self.toolcalls.shrink_to_fit();
+        self.compactions.clear();
+        self.compactions.shrink_to_fit();
+        self.loaded = false;
+    }
     fn meta_path(&self) -> PathBuf {
         self.dir.join("meta.json")
     }
@@ -406,6 +444,7 @@ impl SubAgentEntry {
             turn_seq: self.turn_seq,
             msg_seq: self.msg_seq,
             compaction_seq: self.compaction_seq,
+            interrupted_notified: self.interrupted_notified,
         }
     }
 
@@ -422,6 +461,7 @@ impl SubAgentEntry {
     }
 
     fn append_message(&mut self, mut msg: StoredMessage) -> StoredMessage {
+        self.ensure_loaded();
         self.msg_seq += 1;
         msg.id = self.msg_seq;
         self.rows.push(msg.clone());
@@ -431,6 +471,7 @@ impl SubAgentEntry {
     }
 
     fn append_toolcall(&mut self, call: StoredTool) {
+        self.ensure_loaded();
         if let Some(existing) = self.toolcalls.iter_mut().find(|t| t.id == call.id) {
             *existing = call.clone();
         } else {
@@ -440,6 +481,7 @@ impl SubAgentEntry {
     }
 
     fn append_compaction(&mut self, rec: CompactionRecord) {
+        self.ensure_loaded();
         self.compactions.push(rec.clone());
         self.append_session_record(&SessionRecord::Compaction(rec));
         self.save_meta();
@@ -576,6 +618,55 @@ impl SubAgentManager {
         *panic::lock(&self.runtime) = Some(rt);
         *panic::lock(&self.parent_state) = Some(state);
         *panic::lock(&self.notifier) = Some(notifier);
+    }
+
+    /// Deliver one-shot parent wake notifications for sub-agents that were
+    /// running when Rune stopped or the machine rebooted. Called once a
+    /// window attaches/resumes so wakes are never swallowed silently.
+    pub fn deliver_interrupted_wakes(&self) {
+        let Some(notifier) = panic::lock(&self.notifier).clone() else {
+            return;
+        };
+        let pending: Vec<(String, String, String, String, Option<String>)> = {
+            let entries = panic::lock(&self.entries);
+            entries
+                .iter()
+                .filter(|e| e.status == "interrupted" && !e.interrupted_notified)
+                .map(|e| {
+                    (
+                        e.id.clone(),
+                        e.name.clone(),
+                        e.model.clone(),
+                        e.logs_jsonl_path().display().to_string(),
+                        e.error.clone(),
+                    )
+                })
+                .collect()
+        };
+        for (sa_id, name, model, log_path, err) in pending {
+            let reason = err.as_deref().unwrap_or(
+                "interrupted by restart or reboot; use sub_agent_control(continue) to resume",
+            );
+            let framed = format!(
+                "<system_notification>\nSub-agent {name} ({model}, id {sa_id}) was interrupted: {reason}. Log: {log_path}\n</system_notification>"
+            );
+            if notifier.try_notify(framed.clone()) {
+                let mut entries = panic::lock(&self.entries);
+                if let Some(entry) = entries.iter_mut().find(|e| e.id == sa_id) {
+                    entry.interrupted_notified = true;
+                    entry.unread_wake = Some(framed);
+                    entry.save_meta();
+                }
+            }
+        }
+    }
+
+    /// Evict cached transcripts of finished sub-agents from RAM.
+    pub fn evict_finished(&self) {
+        let mut entries = panic::lock(&self.entries);
+        for entry in entries.iter_mut() {
+            entry.evict_transcript();
+        }
     }
 
     fn next_seq(&self) -> u64 {
@@ -866,6 +957,8 @@ impl SubAgentManager {
                 pending_perm: None,
                 background,
                 unread_wake: None,
+                interrupted_notified: true,
+                loaded: true,
             };
             if !initial_context.trim().is_empty() {
                 let mut ctx_row = new_stored_message(
@@ -990,6 +1083,7 @@ impl SubAgentManager {
             matched
                 .into_iter()
                 .map(|e| {
+                    e.ensure_loaded();
                     if matches!(
                         e.status.as_str(),
                         "done" | "error" | "stopped" | "interrupted"
@@ -1086,7 +1180,11 @@ impl SubAgentManager {
         Ok(entry.read_logs(limit))
     }
 
-    pub fn shells_detail(&self, sa_id: &str) -> Result<(usize, Vec<Value>)> {
+    pub fn shells_detail(
+        &self,
+        sa_id: &str,
+        open: Option<&std::collections::HashSet<String>>,
+    ) -> Result<(usize, Vec<Value>)> {
         let bg = {
             let entries = panic::lock(&self.entries);
             let entry = entries
@@ -1096,15 +1194,16 @@ impl SubAgentManager {
             Arc::clone(&entry.background)
         };
         bg.settle_unreported();
-        Ok(bg.shells_detail())
+        Ok(bg.shells_detail(open))
     }
 
     pub fn build_context(&self, parent_st: &SessionState, sa_id: &str) -> Result<Value> {
-        let entries = panic::lock(&self.entries);
+        let mut entries = panic::lock(&self.entries);
         let entry = entries
-            .iter()
+            .iter_mut()
             .find(|e| e.id == sa_id)
             .ok_or_else(|| Error::NotFound(format!("sub-agent `{sa_id}`")))?;
+        entry.ensure_loaded();
         let tools: Vec<ToolDecl> = parent_st
             .registry
             .declarations()
@@ -1141,11 +1240,12 @@ impl SubAgentManager {
         let first = account.run.as_ref().map(|run| run.first_turn);
         let earlier = |turn: i64| first.is_none_or(|f| turn < f);
         let view_base = {
-            let entries = panic::lock(&self.entries);
+            let mut entries = panic::lock(&self.entries);
             let entry = entries
-                .iter()
+                .iter_mut()
                 .find(|e| e.id == sa_id)
                 .ok_or_else(|| Error::NotFound(format!("sub-agent `{sa_id}`")))?;
+            entry.ensure_loaded();
 
             // Patch model/provider in BOTH top-level fields and nested `settings`
             // so the composer header, model badge, thinking label, and context
@@ -1444,6 +1544,7 @@ impl SubAgentManager {
                         .filter(|e| matches!(e.status.as_str(), "running" | "waiting_permission"))
                         .count();
                     let entry = find_entry_mut(&mut entries, target)?;
+                    entry.ensure_loaded();
                     if matches!(entry.status.as_str(), "running" | "waiting_permission") {
                         return Err(Error::invalid(format!(
                             "sub-agent `{}` is already {}; use `sub_agent_send` instead",
@@ -3484,22 +3585,30 @@ fn load_persisted_entries(log_dir: &Path) -> (Vec<SubAgentEntry>, u64) {
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default();
-        let (rows, toolcalls, compactions) = read_session_jsonl(&dir.join("session.jsonl"));
+        let was_active = matches!(meta.status.as_str(), "running" | "waiting_permission");
+        let (rows, toolcalls, compactions, rows_loaded) = if was_active {
+            let (r, tc, cmp) = read_session_jsonl(&dir.join("session.jsonl"));
+            (r, tc, cmp, true)
+        } else {
+            (Vec::new(), Vec::new(), Vec::new(), false)
+        };
         let results_dir = dir.join("tools_result");
         let _ = fs::create_dir_all(&results_dir);
         let background = Arc::new(BackgroundTaskManager::new());
         background.set_journal(SubAgentBgJournal::new(dir.join("background_tasks.jsonl")));
+        // Project Ended(Lost) into `tasks` so `/shells` sees the task right
+        // away; because `notifier` is None here, no `Told` is written yet.
         background.settle_unreported();
         let steers: Vec<String> = fs::read_to_string(dir.join("steers.json"))
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
             .unwrap_or_default();
 
-        let was_active = matches!(meta.status.as_str(), "running" | "waiting_permission");
         if was_active {
             meta.status = "interrupted".into();
             meta.finished_at = Some(crate::store::now_ms());
             meta.pending_permission = None;
+            meta.interrupted_notified = false;
             meta.error = Some(
                 "interrupted by restart or reboot; use sub_agent_control(continue) to resume"
                     .into(),
@@ -3564,6 +3673,8 @@ fn load_persisted_entries(log_dir: &Path) -> (Vec<SubAgentEntry>, u64) {
             pending_perm: None,
             background,
             unread_wake: None,
+            interrupted_notified: meta.interrupted_notified,
+            loaded: rows_loaded,
         });
     }
     loaded.sort_by_key(|e| e.started_at);
@@ -4051,6 +4162,8 @@ mod tests {
             pending_perm: None,
             background: Arc::new(BackgroundTaskManager::new()),
             unread_wake: None,
+            interrupted_notified: false,
+            loaded: true,
         });
         let parent_view = crate::settings::manage::describe(&settings, &st.settings(), false);
         let view = st
@@ -4234,6 +4347,8 @@ mod tests {
             pending_perm: None,
             background: Arc::new(BackgroundTaskManager::new()),
             unread_wake: None,
+            interrupted_notified: false,
+            loaded: true,
         });
         Arc::clone(&st.sub_agents).worker_loop("sa_rep", ModelSettings::for_provider(&p));
         let entries = panic::lock(&st.sub_agents.entries);
@@ -4303,6 +4418,8 @@ mod tests {
             pending_perm: None,
             background: Arc::new(BackgroundTaskManager::new()),
             unread_wake: None,
+            interrupted_notified: false,
+            loaded: true,
         });
         Arc::clone(&st.sub_agents).worker_loop("sa_par", ModelSettings::for_provider(&p));
         let entries = panic::lock(&st.sub_agents.entries);
@@ -4349,6 +4466,7 @@ mod tests {
             files_modified: vec!["Engine/src/lib.rs".into()],
             started_at: 1000,
             finished_at: None,
+            interrupted_notified: false,
             error: None,
             summary: None,
             pending_permission: None,
@@ -4571,6 +4689,8 @@ mod tests {
                 pending_perm: None,
                 background: bg,
                 unread_wake: None,
+                interrupted_notified: false,
+                loaded: true,
             });
         }
 
@@ -4664,6 +4784,8 @@ mod tests {
                 pending_perm: None,
                 background: Arc::new(BackgroundTaskManager::new()),
                 unread_wake: None,
+                interrupted_notified: false,
+                loaded: true,
             };
             entry.append_toolcall(StoredTool {
                 shell: None,
@@ -4768,6 +4890,8 @@ mod tests {
                 pending_perm: None,
                 background: bg,
                 unread_wake: None,
+                interrupted_notified: false,
+                loaded: true,
             };
             entry.save_meta();
             entries.push(entry);
@@ -4782,6 +4906,7 @@ mod tests {
             out_file: sa_dir.join("tools_result/bg_1.out"),
             started_at: 1000,
             identity: None,
+            boot_id: None,
             tree: None,
         };
         let line = serde_json::to_string(&bg_record).unwrap();
@@ -4878,6 +5003,8 @@ mod tests {
                 pending_perm: None,
                 background: Arc::new(BackgroundTaskManager::new()),
                 unread_wake: Some(framed.clone()),
+                interrupted_notified: true,
+                loaded: true,
             });
         }
 
@@ -4891,6 +5018,113 @@ mod tests {
         // Second call does not withdraw again.
         let _ = mgr.status(Some("sa_1"), 10, false).unwrap();
         assert_eq!(panic::lock(&notifier.withdrawn).len(), 1);
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn sub_agent_interrupted_wakes_parent_once() {
+        #[derive(Default)]
+        struct WakeRecorder {
+            sent: Mutex<Vec<String>>,
+        }
+        impl SessionWakeNotifier for WakeRecorder {
+            fn notify(&self, text: String) {
+                panic::lock(&self.sent).push(text);
+            }
+            fn try_notify(&self, text: String) -> bool {
+                panic::lock(&self.sent).push(text);
+                true
+            }
+        }
+        let base = std::env::temp_dir().join(format!("rune-sa-int-wake-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let log_dir = base.join("sub_agents");
+        fs::create_dir_all(&log_dir).unwrap();
+        let mgr = SubAgentManager::new(1, log_dir);
+        let notifier = Arc::new(WakeRecorder::default());
+        let (_, _rx) = {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let rt = Arc::new(Runtime {
+                mcp: crate::capabilities::mcp::Runtime::new().unwrap(),
+                db: Arc::new(Mutex::new(crate::store::Db::memory().unwrap())),
+                registry: Arc::new(crate::tools::Registry::default()),
+                limits: Arc::new(crate::limits::Limits::default()),
+                provider: Arc::new(
+                    crate::provider::scripted::Scripted::from_value(
+                        &serde_json::json!({"responses":[]}),
+                        "fixture".into(),
+                    )
+                    .unwrap(),
+                ),
+                settings: Arc::new(Mutex::new(crate::settings::Settings::empty())),
+                events: crate::session::live::Bus::new(tx),
+            });
+            mgr.bind(
+                (*rt).clone(),
+                std::sync::Weak::new(),
+                Arc::clone(&notifier) as Arc<dyn crate::session::background::SessionWakeNotifier>,
+            );
+            (rt, rx)
+        };
+        let sa_dir = base.join("sub_agents/sa_int");
+        fs::create_dir_all(&sa_dir).unwrap();
+        {
+            let mut entries = panic::lock(&mgr.entries);
+            entries.push(SubAgentEntry {
+                id: "sa_int".into(),
+                dir: sa_dir.clone(),
+                results_dir: sa_dir.join("tools_result"),
+                name: "worker".into(),
+                model: "openai:w".into(),
+                mode: SubAgentMode::ReadOnly,
+                path: None,
+                task: "Work".into(),
+                status: "interrupted".into(),
+                step: 1,
+                step_warning: None,
+                warned_step: false,
+                tok_in: 0,
+                tok_out: 0,
+                cache_in: 0,
+                context_used: 0,
+                cost_usd: 0.0,
+                cost_known: false,
+                priced_calls: 0,
+                unpriced_calls: 0,
+                files_modified: Vec::new(),
+                started_at: 1000,
+                finished_at: Some(2000),
+                error: Some("interrupted by shutdown".into()),
+                summary: None,
+                tasks: Vec::new(),
+                rows: Vec::new(),
+                toolcalls: Vec::new(),
+                compactions: Vec::new(),
+                turn_seq: 1,
+                msg_seq: 0,
+                compaction_seq: 0,
+                steers: Vec::new(),
+                cancel: Arc::new(AtomicBool::new(false)),
+                stopped_by_parent: false,
+                pending_perm: None,
+                background: Arc::new(BackgroundTaskManager::new()),
+                unread_wake: None,
+                interrupted_notified: false,
+                loaded: true,
+            });
+        }
+        mgr.deliver_interrupted_wakes();
+        let first_count = panic::lock(&notifier.sent).len();
+        assert_eq!(
+            first_count, 1,
+            "interrupted sub-agent must wake parent once"
+        );
+        mgr.deliver_interrupted_wakes();
+        assert_eq!(
+            panic::lock(&notifier.sent).len(),
+            1,
+            "must not duplicate wake"
+        );
         let _ = fs::remove_dir_all(&base);
     }
 }

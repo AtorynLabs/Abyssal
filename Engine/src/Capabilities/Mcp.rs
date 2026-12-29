@@ -106,8 +106,12 @@ pub const STDERR_LOG: &str = "stderr.log";
 const STDERR_KEEP: usize = 16 * 1024;
 
 async fn keep_stderr(mut stderr: crate::platform::PipeReader, log: std::path::PathBuf) {
+    use std::time::{Duration, Instant};
+    const FLUSH_EVERY: Duration = Duration::from_millis(300);
     let mut kept: Vec<u8> = Vec::new();
     let mut buf = [0u8; 4096];
+    let mut dirty = false;
+    let mut last_write: Option<Instant> = None;
     while let Ok(n) = stderr.read(&mut buf).await {
         if n == 0 {
             break;
@@ -116,6 +120,15 @@ async fn keep_stderr(mut stderr: crate::platform::PipeReader, log: std::path::Pa
         if kept.len() > STDERR_KEEP {
             kept.drain(..kept.len() - STDERR_KEEP);
         }
+        dirty = true;
+        let due = last_write.is_none_or(|t| t.elapsed() >= FLUSH_EVERY);
+        if due {
+            let _ = std::fs::write(&log, &kept);
+            last_write = Some(Instant::now());
+            dirty = false;
+        }
+    }
+    if dirty {
         let _ = std::fs::write(&log, &kept);
     }
 }

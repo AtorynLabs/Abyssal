@@ -12,6 +12,7 @@ Location: Settings → Generation → compact rows. Scope: global. Purpose: summ
 | `compact.fallback_context_tokens` |200000| Reported input-token threshold for automatic compaction when the model's context limit is unknown, range 1000–10000000. Does not enlarge a model's limit or infer tokens from text length. |
 | `compact.message_chars` |32000| Historical assistant/tool-result text considered per message, range 100–1000000 characters. |
 | `compact.tool_chars` |2000| Historical arguments considered per tool call, range 100–1000000 characters. |
+| `compact.confirm` |overflow| When automatic compaction asks before running: `overflow` (default), `always`, or `never`. Manual `/compact` never prompts. |
 
 Original user instructions are treated separately from the assistant/tool excerpts above. Nevertheless, summarization can lose historical detail; it is not a perfect copy of every earlier fact. Compaction is different from deleting a session or freeing disk space.
 
@@ -43,3 +44,4 @@ These are factory values, not a claim about the current user's saved choices. In
 | `compact.fallback_context_tokens` | `200000` | Whole number 1000–10000000 |
 | `compact.message_chars` | `32000` | Whole number 100–1000000 |
 | `compact.tool_chars` | `2000` | Whole number 100–1000000 |
+| `compact.confirm` | `"overflow"` | `overflow`, `always`, or `never` (manual `/compact` never prompts) |

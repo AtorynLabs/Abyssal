@@ -2270,21 +2270,36 @@ impl App {
         if key != Key::Esc {
             self.stop_armed = false;
             self.stop_armed_at = None;
+            self.compact_stop_armed = false;
+            self.compact_stop_armed_at = None;
         }
 
         if key == Key::Ctrl('c') {
             if self.working() {
                 let now = Instant::now();
+                if self.key_is_repeat {
+                    return;
+                }
+                let min_gap = if self.confirm_debounce {
+                    std::time::Duration::from_millis(60)
+                } else {
+                    std::time::Duration::ZERO
+                };
+                let max_gap = super::runtime_configuration().duration("ui.quit_lifetime");
+                let too_soon = self.quit_armed
+                    && self
+                        .quit_armed_at
+                        .is_some_and(|at| now.saturating_duration_since(at) < min_gap);
                 let armed = self.quit_armed
                     && self.quit_armed_at.is_some_and(|at| {
-                        now.duration_since(at)
-                            < super::runtime_configuration().duration("ui.quit_lifetime")
+                        let gap = now.saturating_duration_since(at);
+                        gap >= min_gap && gap < max_gap
                     });
                 if armed {
                     self.quit = true;
                     self.quit_armed = false;
                     self.quit_armed_at = None;
-                } else {
+                } else if !too_soon {
                     self.quit_armed = true;
                     self.quit_armed_at = Some(now);
                     self.tick_footer(now);
@@ -2317,6 +2332,9 @@ impl App {
                 if key == Key::Esc {
                     self.stop_armed = false;
                     self.stop_armed_at = None;
+                    self.compact_stop_armed = false;
+                    self.compact_stop_armed_at = None;
+                    self.esc_dismissed_at = Some(Instant::now());
                 }
                 if let Key::Mouse(m) = key {
                     self.on_mouse(m, d);
@@ -2478,7 +2496,13 @@ impl App {
         if self.panel != Panel::None && key == Key::Esc {
             self.stop_armed = false;
             self.stop_armed_at = None;
-            if matches!(self.panel, Panel::Undo | Panel::Redo) && super::undo::esc(self) {
+            self.compact_stop_armed = false;
+            self.compact_stop_armed_at = None;
+            self.esc_dismissed_at = Some(Instant::now());
+            if self.panel == Panel::SubAgents && self.sub_agent_open.take().is_some() {
+                // Step back from sub-agent detail to the sub-agent list first.
+                self.panel_view.reset();
+            } else if matches!(self.panel, Panel::Undo | Panel::Redo) && super::undo::esc(self) {
                 // The diff went back to the list, or a countdown stopped.
             } else {
                 self.show_panel(Panel::None);
@@ -2493,6 +2517,7 @@ impl App {
                 .values()
                 .any(|request| matches!(request, Awaiting::Sessions))
         {
+            self.esc_dismissed_at = Some(Instant::now());
             self.show_panel(Panel::None);
             self.end_sessions_loading();
             self.clear_status();
@@ -2505,16 +2530,74 @@ impl App {
             && self.mcp_input.is_none()
         {
             let now = Instant::now();
+            // Reject OS auto-repeat and rapid post-overlay bleed so holding Esc
+            // in Settings/Panels/Questions/Permission never stops the AI turn.
+            if self.key_is_repeat
+                || (self.confirm_debounce
+                    && self.esc_dismissed_at.is_some_and(|at| {
+                        now.saturating_duration_since(at) < std::time::Duration::from_millis(250)
+                    }))
+            {
+                return;
+            }
+            let min_gap = if self.confirm_debounce {
+                std::time::Duration::from_millis(60)
+            } else {
+                std::time::Duration::ZERO
+            };
+            let max_gap = super::runtime_configuration().duration("ui.stop_lifetime");
+            // Tier 1: while compacting, Esc 2x cancels compact ONLY (tools and AI keep running).
+            if self.compacting.is_some() || self.pending_compact {
+                let too_soon = self.compact_stop_armed
+                    && self
+                        .compact_stop_armed_at
+                        .is_some_and(|at| now.saturating_duration_since(at) < min_gap);
+                let armed = self.compact_stop_armed
+                    && self.compact_stop_armed_at.is_some_and(|at| {
+                        let gap = now.saturating_duration_since(at);
+                        gap >= min_gap && gap < max_gap
+                    });
+                if armed {
+                    self.compact_stop_armed = false;
+                    self.compact_stop_armed_at = None;
+                    if let Some(session) = self.session {
+                        d.handle(Command::Cancel {
+                            id: 0,
+                            session,
+                            call: None,
+                            compact_only: true,
+                        });
+                    }
+                    self.compacting = None;
+                    self.compacting_id = None;
+                    self.pending_compact = false;
+                    self.note_control(if self.busy {
+                        "cancelling compact…"
+                    } else {
+                        "stopping…"
+                    });
+                } else if !too_soon {
+                    self.compact_stop_armed = true;
+                    self.compact_stop_armed_at = Some(now);
+                    self.tick_footer(now);
+                }
+                return;
+            }
+            // Tier 2: stop active turn/tools.
+            let too_soon = self.stop_armed
+                && self
+                    .stop_armed_at
+                    .is_some_and(|at| now.saturating_duration_since(at) < min_gap);
             let armed = self.stop_armed
                 && self.stop_armed_at.is_some_and(|at| {
-                    now.duration_since(at)
-                        < super::runtime_configuration().duration("ui.stop_lifetime")
+                    let gap = now.saturating_duration_since(at);
+                    gap >= min_gap && gap < max_gap
                 });
             if armed {
                 self.stop_armed = false;
                 self.stop_armed_at = None;
                 self.stop_or_quit(d);
-            } else {
+            } else if !too_soon {
                 self.stop_armed = true;
                 self.stop_armed_at = Some(now);
                 self.tick_footer(now);
@@ -2613,11 +2696,14 @@ impl App {
             }
             Key::Esc => {
                 if self.panel == Panel::SubAgents && self.sub_agent_open.take().is_some() {
+                    self.esc_dismissed_at = Some(Instant::now());
                     self.panel_view.reset();
                     self.transcript_dirty = true;
                 } else if self.panel != Panel::None {
+                    self.esc_dismissed_at = Some(Instant::now());
                     self.show_panel(Panel::None);
                 } else if self.viewing_sub_agent.is_some() {
+                    self.esc_dismissed_at = Some(Instant::now());
                     self.exit_sub_agent_view(true, d);
                 } else {
                     self.clear_status();
@@ -3155,6 +3241,7 @@ impl App {
                 id: 0,
                 session,
                 call: None,
+                compact_only: false,
             });
             self.set_retry_status(None);
             self.note_control("stopping…");
@@ -4608,6 +4695,7 @@ impl App {
                 } else {
                     "Compacting session history…"
                 });
+                self.pending_compact = true;
                 self.request(d, Awaiting::Compact, |id| Command::SessionCompact {
                     id,
                     session,
@@ -10302,6 +10390,73 @@ mod tests {
         assert_eq!(prefixed[0].verb, "set");
         assert!(prefixed[0].strong);
 
+        d.engine.shutdown();
+    }
+
+    #[test]
+    fn esc_repeat_bounce_and_overlay_cooldown_never_stop_turn() {
+        let mut d = super::super::test_driver("esc-guards");
+        let mut app = App::for_test();
+        app.confirm_debounce = true;
+        app.session = Some(1);
+        app.busy = true;
+        // 1. OS repeat Esc never arms or fires stop.
+        app.key_is_repeat = true;
+        app.on_key(Key::Esc, &mut d);
+        assert!(!app.stop_armed);
+        // 2. Fresh Esc arms stop; immediate bounce (< 60ms) does not stop.
+        app.key_is_repeat = false;
+        app.on_key(Key::Esc, &mut d);
+        assert!(app.stop_armed);
+        app.on_key(Key::Esc, &mut d);
+        assert!(app.busy, "rapid bounce inside 60ms must not cancel turn");
+        // 3. After closing an overlay, Esc within 250ms cooldown does not arm stop.
+        app.stop_armed = false;
+        app.stop_armed_at = None;
+        app.esc_dismissed_at = Some(Instant::now());
+        app.on_key(Key::Esc, &mut d);
+        assert!(!app.stop_armed, "post-overlay cooldown must suppress Esc");
+        d.engine.shutdown();
+    }
+
+    #[test]
+    fn compact_tier1_esc_cancels_compact_only_then_tier2_stops_turn() {
+        let mut d = super::super::test_driver("esc-compact-tiers");
+        let mut app = App::for_test();
+        app.session = Some(1);
+        app.busy = true;
+        app.compacting = Some(Instant::now());
+        let mut tool = crate::ui::Tool::new("tool-run".into(), "terminal_use".into(), "run".into());
+        tool.args = Some(serde_json::json!({"command": "sleep 5"}));
+        tool.state = ToolState::Running;
+        tool.started = Some(Instant::now());
+        app.blocks.push(Block::Tool(Box::new(tool)));
+        // Tier 1: arm, wait past min interval, confirm -> clears compact, tool stays Running!
+        app.on_key(Key::Esc, &mut d);
+        assert!(app.compact_stop_armed && !app.stop_armed);
+        app.compact_stop_armed_at = Some(Instant::now() - std::time::Duration::from_millis(200));
+        app.on_key(Key::Esc, &mut d);
+        assert!(app.compacting.is_none());
+        assert!(app.busy);
+        assert_eq!(app.blocks[0].tool().unwrap().state, ToolState::Running);
+        // Tier 2: now Esc arms turn stop.
+        app.on_key(Key::Esc, &mut d);
+        assert!(app.stop_armed);
+        d.engine.shutdown();
+    }
+
+    #[test]
+    fn sub_agent_detail_esc_steps_back_to_list() {
+        let mut d = super::super::test_driver("sa-detail-esc");
+        let mut app = App::for_test();
+        app.panel = Panel::SubAgents;
+        app.sub_agent_open = Some("sa_1".into());
+        app.on_key(Key::Esc, &mut d);
+        assert_eq!(app.panel, Panel::SubAgents);
+        assert!(app.sub_agent_open.is_none());
+        // Second Esc closes the panel.
+        app.on_key(Key::Esc, &mut d);
+        assert_eq!(app.panel, Panel::None);
         d.engine.shutdown();
     }
 }

@@ -1512,11 +1512,70 @@ pub fn resume_workspace(
     }
     let wanted = match crate::driver::workspace(Some(std::path::PathBuf::from(&belongs))) {
         Ok(path) => path,
-        Err(e) => {
+        Err(_) => {
+            // The recorded project folder no longer exists on disk (moved or
+            // deleted): offer a 1-click relocate into the current workspace.
+            let (tx, rx) = std::sync::mpsc::channel();
+            super::input::spawn(tx);
+            let mut selected = 0usize;
+            let mut shown: Vec<String> = Vec::new();
+            loop {
+                let (_, cols) = term.size();
+                let cols_n = cols.max(20) as usize;
+                let title = format!("{ACCENT}{BOLD}Missing workspace{RESET}");
+                let sub = format!("{MUTED}session #{session}{RESET}");
+                let head_w = "Missing workspace".len() + 1 + format!("session #{session}").len();
+                let rule = "─".repeat(cols_n.saturating_sub(head_w + 2).max(4));
+                let path_w = cols_n.saturating_sub(15).max(8);
+                let frame = vec![
+                    format!("{title} {sub} {RULE}{rule}{RESET}"),
+                    String::new(),
+                    format!(
+                        "  {MUTED}Previous{RESET}   {FAINT}{} (missing){RESET}",
+                        truncate(&belongs, path_w.saturating_sub(10))
+                    ),
+                    format!(
+                        "  {MUTED}Current{RESET}    {TEXT}{}{RESET}",
+                        truncate(&current, path_w)
+                    ),
+                    String::new(),
+                    workspace_row(
+                        0,
+                        selected,
+                        &format!("Move session #{session} to this workspace and resume"),
+                    ),
+                    workspace_row(1, selected, "Cancel"),
+                    String::new(),
+                    format!("  {FAINT}↑↓ to choose · Enter to confirm · Esc to cancel{RESET}"),
+                ];
+                paint_prompt(&mut shown, &frame);
+                match rx.recv_timeout(Duration::from_millis(50)) {
+                    Ok(key) => match workspace_key(&mut selected, &key) {
+                        Some(WorkspaceChoice::Switch) => {
+                            if let Err(e) = d.call(|id| runeengine::Command::SessionRelocate {
+                                id,
+                                session,
+                                new_project: current.clone(),
+                            }) {
+                                drop(term);
+                                return Err(format!(
+                                    "Could not move session #{session} to {current}: {e}"
+                                ));
+                            }
+                            return Ok(Some((current, Some(term))));
+                        }
+                        Some(WorkspaceChoice::Quit) => {
+                            drop(term);
+                            return Ok(None);
+                        }
+                        None => {}
+                    },
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                }
+            }
             drop(term);
-            return Err(format!(
-                "Session #{session} belongs to {belongs}, which cannot be opened: {e}"
-            ));
+            return Ok(None);
         }
     };
 
@@ -1988,7 +2047,7 @@ mod tests {
     #[test]
     fn compose_renders_foto1_layout() {
         let sessions = dummy_sessions(3);
-        let mut picker = SessionPicker::new(sessions, Some("/home/user/Clode".into()));
+        let mut picker = SessionPicker::new(sessions, Some("/home/user/App".into()));
         let lines = picker.compose(24, 80);
 
         assert!(!lines.is_empty());
@@ -2002,7 +2061,7 @@ mod tests {
         assert!(full.contains("⌕ Search..."));
 
         // Workspace label
-        assert!(full.contains("Clode"));
+        assert!(full.contains("App"));
 
         // Session list content
         assert!(full.contains("Session 1"));
@@ -2210,20 +2269,15 @@ mod tests {
 
     #[test]
     fn the_workspace_choice_names_the_session_both_folders_and_the_keys() {
-        let frame = workspace_prompt_frame(
-            854,
-            "/home/noire/Project/Atoryn/Studio",
-            "/home/noire/Project/Atoryn",
-            0,
-            100,
-        );
+        let frame =
+            workspace_prompt_frame(854, "/home/user/Project/App", "/home/user/Project", 0, 100);
         let full = frame.join("\n");
         assert!(full.contains("Another workspace"));
         assert!(full.contains("session #854"));
         assert!(full.contains("Workspace"));
-        assert!(full.contains("/home/noire/Project/Atoryn"));
+        assert!(full.contains("/home/user/Project"));
         assert!(full.contains("Current"));
-        assert!(full.contains("/home/noire/Project/Atoryn/Studio"));
+        assert!(full.contains("/home/user/Project/App"));
         assert!(full.contains('❯'), "the keyboard's row keeps the app caret");
         assert!(
             full.contains('●'),

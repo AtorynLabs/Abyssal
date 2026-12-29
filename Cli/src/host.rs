@@ -232,9 +232,18 @@ pub fn detached(
     tasks: Vec<runeengine::session::background::SessionTasks>,
     owners: Vec<crate::handover::Owner>,
 ) -> Result<(), String> {
+    runeengine::platform::ignore_broken_pipe();
+    runeengine::platform::install_shutdown_signal();
+    // Never keep the detached host's CWD inside the user's project directory
+    // on Windows (an open CWD prevents renaming or deleting the folder).
+    if runeengine::platform::OS == runeengine::platform::Os::Windows {
+        if let Ok(home) = runeengine::store::Db::home_dir() {
+            let _ = std::env::set_current_dir(home);
+        }
+    }
     crate::session_ipc::adopt_ownership(&owners);
     let (msg_tx, msg_rx) = std::sync::mpsc::channel();
-    let (host, _ui_rx) = match crate::session_ipc::SessionHost::start(
+    let host = match crate::session_ipc::SessionHost::start(
         session,
         msg_tx,
         std::mem::replace(&mut driver.events, std::sync::mpsc::channel().1),
@@ -280,20 +289,62 @@ pub fn detached(
     for error in driver.engine.adopt_tasks(tasks) {
         eprintln!("rune: {error}");
     }
+    // Start suspended before settling background tasks so Ended(Lost) projects
+    // immediately while AI wakes fire once a client attaches and resumes
+    // (avoiding 0-client, SessionDetached, -branch, and pre-network reboot races).
+    if let Ok(s) = driver.engine.session(session) {
+        s.state.background.suspend();
+    }
     // Only now, with what the build before handed on taken over: a task
-    // that is neither here nor handed on was lost, and the model is told.
+    // that is neither here nor handed on was lost, and the model is told
+    // when a window attaches.
     driver.engine.settle_background();
 
     let mut last_activity = std::time::Instant::now();
+    let mut last_mem_check = std::time::Instant::now();
+    let mut last_workspace_check = std::time::Instant::now();
+    let mut last_mem_warn: Option<std::time::Instant> = None;
     let mut installed = Installed::here(&driver)?;
     let mut upgrade = false;
     let mut handed_tasks = Vec::new();
     let mut departed = Departed::default();
     while let Some(ref host) = driver.host {
+        if runeengine::platform::shutdown_requested() {
+            break;
+        }
         // The socket the windows reach must still be this host's file: one
         // `stat` a pass, and a fresh socket goes back at the path if the old
         // one was swept away under a host that is still serving.
         host.maintain();
+        if host.has_clients() && last_workspace_check.elapsed() >= std::time::Duration::from_secs(1)
+        {
+            last_workspace_check = std::time::Instant::now();
+            driver.engine.poll_workspaces();
+        }
+        if last_mem_check.elapsed() >= std::time::Duration::from_secs(60) {
+            last_mem_check = std::time::Instant::now();
+            if driver.engine.idle() {
+                driver.engine.trim_memory();
+            }
+            if let Some(rss) = runeengine::platform::process_rss_bytes() {
+                const SOFT_TRIM_BYTES: u64 = 256 * 1024 * 1024;
+                const WARN_BYTES: u64 = 512 * 1024 * 1024;
+                if rss > SOFT_TRIM_BYTES {
+                    driver.engine.trim_memory();
+                }
+                if rss > WARN_BYTES
+                    && last_mem_warn
+                        .is_none_or(|t| t.elapsed() >= std::time::Duration::from_secs(300))
+                {
+                    last_mem_warn = Some(std::time::Instant::now());
+                    eprintln!(
+                        "rune: memory watchdog: detached host RSS {} MiB (sessions: {})",
+                        rss / (1024 * 1024),
+                        host.sessions().len()
+                    );
+                }
+            }
+        }
         // A turn in flight is waited out, and so is a provider or catalogue
         // worker — joined only after the windows were told to reconnect, it
         // could outlast their patience. A background task is not waited out:
@@ -382,6 +433,7 @@ pub fn detached(
                     Err(std::sync::mpsc::TryRecvError::Empty) => {
                         let released = driver.engine.reap(&detached);
                         drop(admission);
+                        departed.forget(&released);
                         host.release_children(&released);
                         // Their hosts' locks are gone with the children: a
                         // session nobody holds now takes its scratch with it.
@@ -423,17 +475,19 @@ pub fn detached(
     // provider will accept, and one that poisons the session permanently. Stop
     // the turn first so the engine writes the closing result for every call it
     // opened, then let `shutdown` join it.
-    driver
-        .engine
-        .session(session)
-        .map(|s| {
-            s.state.request_cancel_because("its window leaving");
-            // On an upgrade the tasks were handed on, still running.
-            if !upgrade {
-                s.state.background.stop_all();
-            }
-        })
-        .ok();
+    for id in driver.engine.open_sessions() {
+        driver
+            .engine
+            .session(id)
+            .map(|s| {
+                s.state.request_cancel_because("its window leaving");
+                // On an upgrade the tasks were handed on, still running.
+                if !upgrade {
+                    s.state.background.stop_all();
+                }
+            })
+            .ok();
+    }
     let sessions = driver
         .host
         .as_ref()
@@ -544,6 +598,14 @@ impl Departed {
     /// Since when session `id` has had no window.
     fn since(&mut self, id: i64) -> std::time::Instant {
         *self.since.entry(id).or_insert_with(std::time::Instant::now)
+    }
+
+    /// Forget reaped session IDs so `since`/`returning` never leak.
+    fn forget(&mut self, ids: &[i64]) {
+        for id in ids {
+            self.since.remove(id);
+            self.returning.remove(id);
+        }
     }
 }
 

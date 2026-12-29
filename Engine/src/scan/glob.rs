@@ -595,41 +595,35 @@ mod tests {
     fn brace_expansion_cartesian_and_real_session_714_patterns() {
         // Pattern 7
         assert_eq!(
-            expand_braces("{WebsiteDev.sh,Studio/WebsiteDev.sh,Cloud/SeaDrive/WebsiteDev.sh}"),
+            expand_braces("{WebsiteDev.sh,Studio/WebsiteDev.sh,Services/Web/WebsiteDev.sh}"),
             vec![
                 "WebsiteDev.sh",
                 "Studio/WebsiteDev.sh",
-                "Cloud/SeaDrive/WebsiteDev.sh"
+                "Services/Web/WebsiteDev.sh"
             ]
         );
 
         // Pattern 11: 3 x 4 = 12 combinations
         let p11 = expand_braces(
-            "Cloud/SeaDrive/docs/Current/{Desktop,Mobile,Backend}/**/*{Deploy,Port,Build,Release}*.md",
+            "Services/Web/docs/Current/{Desktop,Mobile,Backend}/**/*{Deploy,Port,Build,Release}*.md",
         );
         assert_eq!(p11.len(), 12);
-        assert_eq!(p11[0], "Cloud/SeaDrive/docs/Current/Desktop/**/*Deploy*.md");
-        assert_eq!(
-            p11[3],
-            "Cloud/SeaDrive/docs/Current/Desktop/**/*Release*.md"
-        );
-        assert_eq!(p11[4], "Cloud/SeaDrive/docs/Current/Mobile/**/*Deploy*.md");
-        assert_eq!(
-            p11[11],
-            "Cloud/SeaDrive/docs/Current/Backend/**/*Release*.md"
-        );
+        assert_eq!(p11[0], "Services/Web/docs/Current/Desktop/**/*Deploy*.md");
+        assert_eq!(p11[3], "Services/Web/docs/Current/Desktop/**/*Release*.md");
+        assert_eq!(p11[4], "Services/Web/docs/Current/Mobile/**/*Deploy*.md");
+        assert_eq!(p11[11], "Services/Web/docs/Current/Backend/**/*Release*.md");
 
         // Pattern 12: heterogeneous paths
         let p12 = expand_braces(
-            "Cloud/SeaDrive/{DeploySeaDrive.sh,scripts/*.sh,Application/Desktop/**/*.sh,Application/Mobile/**/*.sh}",
+            "Services/Web/{DeployWeb.sh,scripts/*.sh,Application/Desktop/**/*.sh,Application/Mobile/**/*.sh}",
         );
         assert_eq!(
             p12,
             vec![
-                "Cloud/SeaDrive/DeploySeaDrive.sh",
-                "Cloud/SeaDrive/scripts/*.sh",
-                "Cloud/SeaDrive/Application/Desktop/**/*.sh",
-                "Cloud/SeaDrive/Application/Mobile/**/*.sh"
+                "Services/Web/DeployWeb.sh",
+                "Services/Web/scripts/*.sh",
+                "Services/Web/Application/Desktop/**/*.sh",
+                "Services/Web/Application/Mobile/**/*.sh"
             ]
         );
 
@@ -651,12 +645,12 @@ mod tests {
     #[test]
     fn common_walk_root_calculation() {
         let p1 = vec![
-            "Cloud/SeaDrive/docs/Current/Desktop/**/*.md".to_string(),
-            "Cloud/SeaDrive/docs/Current/Mobile/**/*.md".to_string(),
-            "Cloud/SeaDrive/docs/Current/Backend/**/*.md".to_string(),
+            "Services/Web/docs/Current/Desktop/**/*.md".to_string(),
+            "Services/Web/docs/Current/Mobile/**/*.md".to_string(),
+            "Services/Web/docs/Current/Backend/**/*.md".to_string(),
         ];
         let (root, rels) = common_walk_root(&p1);
-        assert_eq!(root, "Cloud/SeaDrive/docs/Current");
+        assert_eq!(root, "Services/Web/docs/Current");
         assert_eq!(
             rels,
             vec!["Desktop/**/*.md", "Mobile/**/*.md", "Backend/**/*.md"]
@@ -665,7 +659,7 @@ mod tests {
         let p2 = vec![
             "WebsiteDev.sh".to_string(),
             "Studio/WebsiteDev.sh".to_string(),
-            "Cloud/SeaDrive/WebsiteDev.sh".to_string(),
+            "Services/Web/WebsiteDev.sh".to_string(),
         ];
         let (root, rels) = common_walk_root(&p2);
         assert_eq!(root, "");
@@ -674,7 +668,7 @@ mod tests {
             vec![
                 "WebsiteDev.sh",
                 "Studio/WebsiteDev.sh",
-                "Cloud/SeaDrive/WebsiteDev.sh"
+                "Services/Web/WebsiteDev.sh"
             ]
         );
     }

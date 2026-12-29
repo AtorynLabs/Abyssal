@@ -27,9 +27,10 @@ pub use files::{
 pub use home::{default_shell, find_program, home_dir};
 pub use kept::{keep_from_children, KeptFromChildren};
 pub use process::{
-    at_start, exit_code, group_alive, new_tree_mark, reap, reap_exited, replace_process,
-    running_elevated, spawn_detached, spawn_on_terminal, spawn_piped, terminate_group,
-    terminate_tree, PipeReader, PipeWriter, PipedProcess, Process, TREE_VAR,
+    at_start, exit_code, group_alive, ignore_broken_pipe, install_shutdown_signal, new_tree_mark,
+    reap, reap_exited, replace_process, running_elevated, shutdown_requested, spawn_detached,
+    spawn_on_terminal, spawn_piped, terminate_group, terminate_tree, PipeReader, PipeWriter,
+    PipedProcess, Process, TREE_VAR,
 };
 pub use pty::{open_pty, Pty, PtySlave};
 pub use socket::{is_socket, LocalListener, LocalStream};

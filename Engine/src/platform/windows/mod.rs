@@ -44,10 +44,12 @@ pub use files::{
 pub use home::{default_shell, home_dir, system_caches};
 pub use pipe::{is_socket, LocalListener, LocalStream};
 pub use process::{
-    at_start, boot_time, exit_code, find_program, group_alive, installed_program, new_tree_mark,
-    own_program, process_started, program_at, program_launch, reap, reap_exited, replace_process,
-    running_elevated, running_program, spawn_detached, spawn_on_terminal, spawn_piped,
-    terminate_group, terminate_tree, PipeReader, PipeWriter, PipedProcess, Process, TREE_VAR,
+    at_start, boot_id, boot_time, exit_code, find_program, group_alive, ignore_broken_pipe,
+    install_shutdown_signal, installed_program, new_tree_mark, own_program, process_rss_bytes,
+    process_started, program_at, program_launch, reap, reap_exited, replace_process,
+    running_elevated, running_program, shutdown_requested, spawn_detached, spawn_on_terminal,
+    spawn_piped, terminate_group, terminate_tree, trim_heap, PipeReader, PipeWriter, PipedProcess,
+    Process, WorkspaceHandle, TREE_VAR,
 };
 pub use pty::{open_pty, Pty, PtySlave};
 pub use stdio::{read_stdin, read_stdin_timeout, wait_stdin, InputWaker};

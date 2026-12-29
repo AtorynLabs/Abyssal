@@ -6,7 +6,7 @@ How a build made for a newer glibc than a system has is run there:
 `ld-linux-x86-64.so.2 --library-path <newer glibc> ./rune`. The kernel then
 runs the loader, and Rune 0.7.7 started its session host as the loader with
 Rune's arguments — `-detached-host: cannot open shared object file`, exit 127,
-no session (SeaDrive console, 2026-10-20). Here the window is started through
+no session (web console, 2026-10-20). Here the window is started through
 this system's own loader, with a `--library-path` naming the folder its glibc
 is in (the loader's own answer to `--list`): the prompt must be answered
 through a session host started the same way — the loader, the same options,

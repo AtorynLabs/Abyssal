@@ -415,6 +415,15 @@ pub fn local_date() -> Option<String> {
     ))
 }
 
+/// Whether a session workspace directory is still at its original path, was
+/// moved/renamed to a new path, or is gone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WorkspaceState {
+    Same,
+    Moved(PathBuf),
+    Missing,
+}
+
 #[cfg(unix)]
 mod unix;
 #[cfg(unix)]
@@ -432,9 +441,10 @@ use macos as os;
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use os::{
-    boot_time, installed_program, own_program, process_started, program_at, program_launch,
-    running_program, set_clipboard, system_caches, Confinement, Grants, Unconfined, DEVICES,
-    INPUT_WAIT_DETECTION, OS, REPLACES_IN_PLACE,
+    boot_id, boot_time, installed_program, own_program, process_rss_bytes, process_started,
+    program_at, program_launch, running_program, set_clipboard, system_caches, trim_heap,
+    Confinement, Grants, Unconfined, WorkspaceHandle, DEVICES, INPUT_WAIT_DETECTION, OS,
+    REPLACES_IN_PLACE,
 };
 
 /// What a confinement leaves reachable that its grants do not say, named so

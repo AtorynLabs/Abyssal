@@ -6,12 +6,11 @@ use crate::settings::ModelSettings;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct PendingPrompt {
-    #[serde(default)]
     pub manual_shell: bool,
     pub id: i64,
-    #[serde(default)]
     pub message_id: Option<i64>,
     pub text: String,
     pub media: Vec<crate::media::Attachment>,
@@ -49,6 +48,33 @@ impl Default for Composer {
             mode: "ask".into(),
             preference_changed: false,
             cleared: false,
+        }
+    }
+}
+
+const MAX_OPERATIONS: usize = 64;
+const MAX_SHELL_RECEIPTS: usize = 128;
+
+impl Composer {
+    /// Bound `operations` and `shell_receipts` so `composer.json` and RAM never
+    /// grow without limit across long-lived sessions.
+    pub fn prune_receipts(&mut self) {
+        if self.operations.len() > MAX_OPERATIONS {
+            let mut entries: Vec<(String, u64)> = self
+                .operations
+                .iter()
+                .map(|(k, v)| (k.clone(), *v))
+                .collect();
+            entries.sort_by_key(|(_, rev)| std::cmp::Reverse(*rev));
+            entries.truncate(MAX_OPERATIONS);
+            self.operations = entries.into_iter().collect();
+        }
+        while self.shell_receipts.len() > MAX_SHELL_RECEIPTS {
+            if let Some(first) = self.shell_receipts.keys().next().cloned() {
+                self.shell_receipts.remove(&first);
+            } else {
+                break;
+            }
         }
     }
 }
@@ -170,6 +196,7 @@ impl Composer {
             ));
         }
         next.restore(project);
+        next.prune_receipts();
         next.validate()?;
         next.revision = self
             .revision

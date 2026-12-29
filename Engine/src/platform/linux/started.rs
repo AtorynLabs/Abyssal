@@ -3,7 +3,7 @@
 //!
 //! A program built for a newer C library than a system has is run there by
 //! starting a newer library's loader on it — `ld-linux-x86-64.so.2
-//! --library-path <dir> ./rune` (a SeaDrive container on Debian 12,
+//! --library-path <dir> ./rune` (a Debian 12 container,
 //! 2026-10-20). The kernel then runs the loader: `/proc/self/exe` names the
 //! loader, and every place that starts Rune again (a session host, a newer
 //! build, the upgrade check, the way back) started the loader with Rune's

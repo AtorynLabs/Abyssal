@@ -159,6 +159,9 @@ const UNFILED: &str = ".unfiled";
 /// least recent one from disk, which is only as slow as before the cache.
 const CACHED_TRANSCRIPTS: usize = 8;
 
+/// Maximum combined transcript bytes kept in RAM across cached sessions.
+const CACHED_TRANSCRIPT_BYTES: usize = 32 * 1024 * 1024;
+
 /// The parsed `session.jsonl` of recently read sessions.
 ///
 /// The file is append-only — every writer appends a line, or writes the whole
@@ -211,10 +214,21 @@ impl JsonlStore {
         Ok(dir)
     }
 
-    /// Where `session_id` lives, if any project folder holds it.
+    /// Where `session_id` lives, if any project folder holds it. Verifies the
+    /// cached directory still exists so a renamed/moved project folder is
+    /// discovered instead of recreated under the old path.
     fn locate(&self, session_id: i64) -> Option<PathBuf> {
-        if let Some(dir) = crate::panic::lock(&self.dirs).get(&session_id) {
-            return Some(dir.clone());
+        let stale = {
+            let dirs = crate::panic::lock(&self.dirs);
+            match dirs.get(&session_id) {
+                Some(dir) if dir.is_dir() => return Some(dir.clone()),
+                Some(_) => true,
+                None => false,
+            }
+        };
+        if stale {
+            crate::panic::lock(&self.dirs).remove(&session_id);
+            self.invalidate_transcript(session_id);
         }
         let found = fs::read_dir(self.root.join("projects"))
             .ok()?
@@ -223,6 +237,17 @@ impl JsonlStore {
             .find(|dir| dir.is_dir())?;
         crate::panic::lock(&self.dirs).insert(session_id, found.clone());
         Some(found)
+    }
+
+    /// Forget where `session_id` was cached (used after relocation or deletion).
+    pub fn forget_session_dir(&self, session_id: i64) {
+        crate::panic::lock(&self.dirs).remove(&session_id);
+        self.invalidate_transcript(session_id);
+    }
+
+    /// Release all cached parsed transcripts (e.g. under memory pressure).
+    pub fn clear_transcript_cache(&self) {
+        crate::panic::lock(&self.transcripts).by_session.clear();
     }
 
     /// Where a session's files live: inside its project's folder. A session no
@@ -315,6 +340,20 @@ impl JsonlStore {
     /// crash cut short) is closed off first: what follows starts a line of its
     /// own, and only the record that was never whole is lost.
     fn append_line(&self, session_id: i64, file: &str, line: &str) -> Result<()> {
+        self.append_line_inner(session_id, file, line, true)
+    }
+
+    fn append_line_buffered(&self, session_id: i64, file: &str, line: &str) -> Result<()> {
+        self.append_line_inner(session_id, file, line, false)
+    }
+
+    fn append_line_inner(
+        &self,
+        session_id: i64,
+        file: &str,
+        line: &str,
+        durable: bool,
+    ) -> Result<()> {
         let dir = self.ensure_session_dir(session_id)?;
         let path = dir.join(file);
         let mut f = OpenOptions::new()
@@ -329,8 +368,10 @@ impl JsonlStore {
         record.extend_from_slice(line.as_bytes());
         record.push(b'\n');
         f.write_all(&record)?;
-        f.sync_all()?;
-        crate::platform::sync_dir(&dir)?;
+        if durable {
+            f.sync_all()?;
+            crate::platform::sync_dir(&dir)?;
+        }
         Ok(())
     }
 
@@ -400,15 +441,25 @@ impl JsonlStore {
             entry.offset += parse_appended(&bytes, Arc::make_mut(&mut entry.messages)) as u64;
         }
         let messages = Arc::clone(&entry.messages);
-        if cache.by_session.len() > CACHED_TRANSCRIPTS {
-            if let Some(oldest) = cache
+        while cache.by_session.len() > CACHED_TRANSCRIPTS
+            || (cache.by_session.len() > 1
+                && cache
+                    .by_session
+                    .values()
+                    .map(|t| t.offset as usize)
+                    .sum::<usize>()
+                    > CACHED_TRANSCRIPT_BYTES)
+        {
+            let Some(oldest) = cache
                 .by_session
                 .iter()
+                .filter(|(id, _)| **id != session_id)
                 .min_by_key(|(_, t)| t.used)
                 .map(|(id, _)| *id)
-            {
-                cache.by_session.remove(&oldest);
-            }
+            else {
+                break;
+            };
+            cache.by_session.remove(&oldest);
         }
         Ok(messages)
     }
@@ -417,7 +468,13 @@ impl JsonlStore {
 
     pub fn append_toolcall(&self, session_id: i64, call: &ToolCall) -> Result<()> {
         let line = serde_json::to_string(call)?;
-        self.append_line(session_id, "toolcalls.jsonl", &line)
+        // In-flight write-ahead entries (`ok: None`) do not need full fsync +
+        // dir sync barriers; settled toolcall entries remain durable.
+        if call.ok.is_none() && call.ended_at.is_none() {
+            self.append_line_buffered(session_id, "toolcalls.jsonl", &line)
+        } else {
+            self.append_line(session_id, "toolcalls.jsonl", &line)
+        }
     }
 
     pub fn read_toolcalls(&self, session_id: i64) -> Result<Vec<ToolCall>> {
@@ -458,7 +515,9 @@ impl JsonlStore {
     /// every round, and a log line there would be parsed by every request.
     pub fn append_log(&self, session_id: i64, entry: &crate::proto::LogEntry) -> Result<()> {
         let line = serde_json::to_string(entry)?;
-        self.append_line(session_id, "logs.jsonl", &line)
+        // Diagnostic logs are buffered writes (avoiding fsync + sync_dir SSD
+        // amplification on every single retry/context/status line).
+        self.append_line_buffered(session_id, "logs.jsonl", &line)
     }
 
     /// The newest `limit` lines of the log, oldest first.

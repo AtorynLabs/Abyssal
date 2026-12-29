@@ -65,6 +65,25 @@ pub(crate) fn find_host_through_upgrade(
     }
 }
 
+/// Fast reconnect probe for non-upgrade disconnects (`HostGone`): if the
+/// host's ownership lock is already free and no socket answers within 500 ms,
+/// return `None` immediately so the caller launches a fresh host instead of
+/// stalling for the full 15 s `RESUME_DEADLINE`.
+pub(crate) fn find_host_fast(
+    session: i64,
+    store: Option<&std::path::Path>,
+) -> Option<(crate::session_ipc::SessionClient, Receiver<Event>)> {
+    if let Some(found) = find_host(session, std::time::Duration::from_millis(500)) {
+        return Some(found);
+    }
+    if !store.is_some_and(runeengine::upgrade::underway)
+        && crate::session_ipc::host_lock_free(session)
+    {
+        return None;
+    }
+    find_host_through_upgrade(session, store, RESUME_DEADLINE)
+}
+
 pub struct Driver {
     pub engine: Engine,
     pub events: Receiver<Event>,
@@ -618,6 +637,10 @@ impl HostLauncher {
             self.session,
         );
         std::fs::create_dir_all(log_path.parent().unwrap()).map_err(|error| error.to_string())?;
+        const MAX_HOST_LOG_BYTES: u64 = 4 * 1024 * 1024;
+        if std::fs::metadata(&log_path).is_ok_and(|meta| meta.len() > MAX_HOST_LOG_BYTES) {
+            let _ = std::fs::File::create(&log_path);
+        }
         let log =
             runeengine::platform::open_private(&log_path, runeengine::platform::Private::Append)
                 .map_err(|error| error.to_string())?;
@@ -1141,6 +1164,7 @@ mod tests {
             id,
             session: 1,
             call: None,
+            compact_only: false,
         }
     }
 

@@ -2523,9 +2523,9 @@ mod tests {
         let (root, jail) = workspace("brace_scope");
 
         // 1. Pattern 11: docs/Current/{Desktop,Mobile,Backend}/**/*{Deploy,Port,Build,Release}*.md
-        let p11 = "Cloud/SeaDrive/docs/Current/{Desktop,Mobile,Backend}/**/*{Deploy,Port,Build,Release}*.md";
+        let p11 = "Services/Web/docs/Current/{Desktop,Mobile,Backend}/**/*{Deploy,Port,Build,Release}*.md";
         let scope = Scope::of(&jail, p11).unwrap();
-        assert_eq!(scope.dir, root.join("Cloud/SeaDrive/docs/Current"));
+        assert_eq!(scope.dir, root.join("Services/Web/docs/Current"));
         let glob = scope.glob.as_ref().unwrap();
         assert!(glob.matches("Desktop/Deploy.md"));
         assert!(glob.matches("Desktop/Sub/DeployInstructions.md"));
@@ -2536,11 +2536,11 @@ mod tests {
         assert!(!glob.matches("Other/Deploy.md"));
 
         // 2. Pattern 12: heterogeneous paths
-        let p12 = "Cloud/SeaDrive/{DeploySeaDrive.sh,scripts/*.sh,Application/Desktop/**/*.sh,Application/Mobile/**/*.sh}";
+        let p12 = "Services/Web/{DeployWeb.sh,scripts/*.sh,Application/Desktop/**/*.sh,Application/Mobile/**/*.sh}";
         let scope = Scope::of(&jail, p12).unwrap();
-        assert_eq!(scope.dir, root.join("Cloud/SeaDrive"));
+        assert_eq!(scope.dir, root.join("Services/Web"));
         let glob = scope.glob.as_ref().unwrap();
-        assert!(glob.matches("DeploySeaDrive.sh"));
+        assert!(glob.matches("DeployWeb.sh"));
         assert!(glob.matches("scripts/start.sh"));
         assert!(!glob.matches("scripts/sub/start.sh")); // single star inside scripts/*.sh
         assert!(glob.matches("Application/Desktop/build.sh"));
@@ -2552,14 +2552,14 @@ mod tests {
         std::fs::write(root.join("WebsiteDev.sh"), "#!/bin/sh").unwrap();
         std::fs::create_dir_all(root.join("Studio")).unwrap();
         std::fs::write(root.join("Studio/WebsiteDev.sh"), "#!/bin/sh").unwrap();
-        let p7 = "{WebsiteDev.sh,Studio/WebsiteDev.sh,Cloud/SeaDrive/WebsiteDev.sh}";
+        let p7 = "{WebsiteDev.sh,Studio/WebsiteDev.sh,Services/Web/WebsiteDev.sh}";
         let scope = Scope::of(&jail, p7).unwrap();
         assert_eq!(scope.files.len(), 2);
         assert!(scope.files.contains(&root.join("WebsiteDev.sh")));
         assert!(scope.files.contains(&root.join("Studio/WebsiteDev.sh")));
         assert!(!scope
             .files
-            .contains(&root.join("Cloud/SeaDrive/WebsiteDev.sh")));
+            .contains(&root.join("Services/Web/WebsiteDev.sh")));
 
         let _ = std::fs::remove_dir_all(&root);
     }

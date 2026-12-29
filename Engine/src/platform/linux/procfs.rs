@@ -51,6 +51,79 @@ pub(super) fn group_members(group: libc::pid_t) -> Vec<libc::pid_t> {
         .collect()
 }
 
+/// The machine's unique boot identifier (`/proc/sys/kernel/random/boot_id`),
+/// immune to NTP clock steps during the same boot.
+pub fn boot_id() -> Option<String> {
+    let raw = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()?;
+    let id = raw.trim();
+    (!id.is_empty()).then(|| id.to_string())
+}
+
+/// Current resident set size (RSS) of this process in bytes (`/proc/self/statm`).
+pub fn process_rss_bytes() -> Option<u64> {
+    let statm = std::fs::read_to_string("/proc/self/statm").ok()?;
+    let pages: u64 = statm.split_whitespace().nth(1)?.parse().ok()?;
+    let page_size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+    (page_size > 0).then(|| pages.saturating_mul(page_size as u64))
+}
+
+/// Return free glibc arena pages back to the OS (`malloc_trim(0)`).
+/// No-op on musl (whose allocator already releases free pages promptly).
+pub fn trim_heap() {
+    #[cfg(target_env = "gnu")]
+    unsafe {
+        libc::malloc_trim(0);
+    }
+}
+
+/// Lightweight handle tracking a workspace directory via `O_PATH | O_DIRECTORY | O_CLOEXEC`
+/// so a live rename (`mv a/b/c a/b/e`) is reported immediately through `/proc/self/fd`.
+pub struct WorkspaceHandle {
+    original: std::path::PathBuf,
+    fd: Option<std::fs::File>,
+}
+
+impl WorkspaceHandle {
+    pub fn open(path: &std::path::Path) -> Self {
+        use std::os::unix::fs::OpenOptionsExt;
+        let original = crate::platform::canonical(path).unwrap_or_else(|_| path.to_path_buf());
+        let fd = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_PATH | libc::O_DIRECTORY | libc::O_CLOEXEC)
+            .open(&original)
+            .ok();
+        Self { original, fd }
+    }
+
+    pub fn original(&self) -> &std::path::Path {
+        &self.original
+    }
+
+    pub fn check(&self) -> crate::platform::WorkspaceState {
+        use std::os::fd::AsRawFd;
+        let Some(fd) = &self.fd else {
+            return if self.original.is_dir() {
+                crate::platform::WorkspaceState::Same
+            } else {
+                crate::platform::WorkspaceState::Missing
+            };
+        };
+        let link = format!("/proc/self/fd/{}", fd.as_raw_fd());
+        let Ok(target) = std::fs::read_link(link) else {
+            return crate::platform::WorkspaceState::Missing;
+        };
+        let raw = target.to_string_lossy();
+        if raw.ends_with(" (deleted)") {
+            return crate::platform::WorkspaceState::Missing;
+        }
+        if target == self.original {
+            crate::platform::WorkspaceState::Same
+        } else {
+            crate::platform::WorkspaceState::Moved(target)
+        }
+    }
+}
+
 /// When this machine started: nothing a process of an earlier boot left can
 /// still be in use. `None` when the system does not say.
 pub fn boot_time() -> Option<std::time::SystemTime> {

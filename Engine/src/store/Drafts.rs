@@ -9,7 +9,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Entry {
     pub token: String,
     pub order: u64,
@@ -18,14 +19,18 @@ pub struct Entry {
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DraftSignal {
+    #[serde(default)]
     pub generation: u64,
     #[serde(default)]
     pub revision: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<i64>,
+    #[serde(default)]
+    pub epoch: u64,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ProjectDrafts {
     pub project: String,
     pub generation: u64,
@@ -54,8 +59,12 @@ pub struct ProjectDrafts {
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Registry {
     pub clock: u64,
+    /// Monotonic registry epoch mirrored into `run/*.gen` so orphaned signal
+    /// files left behind after `drafts.json` is reset/replaced are ignored.
+    pub epoch: u64,
     pub projects: BTreeMap<String, ProjectDrafts>,
 }
 
@@ -129,6 +138,58 @@ pub struct Drafts {
     root: PathBuf,
 }
 
+enum ParseOutcome {
+    Ok(Registry),
+    Partial { registry: Registry, dropped: usize },
+    Corrupt,
+}
+
+/// Deserialize `drafts.json` fault-tolerantly per project entry so a single
+/// malformed project never wipes out drafts for every other project.
+fn parse_registry_tolerant(bytes: &[u8]) -> ParseOutcome {
+    if let Ok(registry) = serde_json::from_slice::<Registry>(bytes) {
+        return ParseOutcome::Ok(registry);
+    }
+    let Ok(serde_json::Value::Object(mut root)) =
+        serde_json::from_slice::<serde_json::Value>(bytes)
+    else {
+        return ParseOutcome::Corrupt;
+    };
+    let clock = root
+        .get("clock")
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(0);
+    let epoch = root
+        .get("epoch")
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(0);
+    let Some(serde_json::Value::Object(map)) = root.remove("projects") else {
+        return ParseOutcome::Corrupt;
+    };
+    let mut projects = BTreeMap::new();
+    let mut dropped = 0usize;
+    for (key, value) in map {
+        match serde_json::from_value::<ProjectDrafts>(value) {
+            Ok(project) => {
+                projects.insert(key, project);
+            }
+            Err(_) => {
+                dropped += 1;
+            }
+        }
+    }
+    let registry = Registry {
+        clock,
+        epoch,
+        projects,
+    };
+    if dropped == 0 {
+        ParseOutcome::Ok(registry)
+    } else {
+        ParseOutcome::Partial { registry, dropped }
+    }
+}
+
 impl Drafts {
     pub fn new(root: &Path) -> Self {
         Self {
@@ -143,23 +204,53 @@ impl Drafts {
             crate::lock::exclusive(&self.root.join("run/Drafts.lock"), crate::lock::Wait::Yes)?;
         let path = self.root.join("drafts.json");
         let (existed, mut registry) = match std::fs::read(&path) {
-            Ok(bytes) => match serde_json::from_slice(&bytes) {
-                Ok(registry) => (true, registry),
+            Ok(bytes) => match parse_registry_tolerant(&bytes) {
+                ParseOutcome::Ok(registry) => (true, registry),
+                ParseOutcome::Partial { registry, dropped } => {
+                    let aside = self
+                        .root
+                        .join("backups")
+                        .join(format!("Drafts-{}.json", super::now_ms()));
+                    std::fs::create_dir_all(aside.parent().expect("backups folder"))?;
+                    let _ = std::fs::copy(&path, &aside);
+                    eprintln!(
+                        "rune: skipped {dropped} malformed draft entry(s) in {}; backup saved to {}",
+                        path.display(),
+                        aside.display()
+                    );
+                    (true, registry)
+                }
                 // A registry something else damaged never stops a window from
                 // opening (owner, 2026-10-16): it is kept aside — it may hold
-                // words not yet sent — and a fresh one is started.
-                Err(_) => {
+                // words not yet sent — and a fresh one is started. Stale
+                // `run/*.gen` files are purged so windows never bounce back
+                // to the previous promoted session in a hijack loop.
+                ParseOutcome::Corrupt => {
                     let aside = self
                         .root
                         .join("backups")
                         .join(format!("Drafts-{}.json", super::now_ms()));
                     std::fs::create_dir_all(aside.parent().expect("backups folder"))?;
                     std::fs::rename(&path, &aside)?;
-                    (false, Registry::default())
+                    Self::purge_signals(&self.root);
+                    eprintln!(
+                        "rune: drafts.json could not be parsed; moved aside to {} and reset draft signals",
+                        aside.display()
+                    );
+                    let fresh = Registry {
+                        epoch: super::now_ms().max(1) as u64,
+                        ..Default::default()
+                    };
+                    (false, fresh)
                 }
             },
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                (false, Registry::default())
+                Self::purge_signals(&self.root);
+                let fresh = Registry {
+                    epoch: super::now_ms().max(1) as u64,
+                    ..Default::default()
+                };
+                (false, fresh)
             }
             Err(error) => return Err(error.into()),
         };
@@ -187,6 +278,18 @@ impl Drafts {
         Ok(())
     }
 
+    pub(crate) fn purge_signals(root: &Path) {
+        let Ok(rd) = std::fs::read_dir(root.join("run")) else {
+            return;
+        };
+        for entry in rd.flatten() {
+            let p = entry.path();
+            if p.extension().is_some_and(|ext| ext == "gen") {
+                let _ = std::fs::remove_file(p);
+            }
+        }
+    }
+
     pub(crate) fn signal_path(root: &Path, key: &str) -> PathBuf {
         root.join("run").join(format!("{key}.gen"))
     }
@@ -201,27 +304,43 @@ impl Drafts {
         }
     }
 
-    /// Lightweight poll for `DraftCheck`: reads `run/{key}.gen` directly when valid
-    /// JSON or legacy 8-byte generation file, falling back to the registry lock once.
+    /// Lightweight poll for `DraftCheck`: verifies the cached signal against
+    /// `drafts.json` existence, mtime, and `epoch` so an orphaned `.gen` file
+    /// left after editing/deleting/moving `drafts.json` can never hijack `/new`.
     pub fn read_signal(&self, project: &Path) -> Result<DraftSignal> {
         let canonical =
             crate::platform::canonical(project).unwrap_or_else(|_| project.to_path_buf());
         let key = crate::project::project_key(&canonical);
         let gen_file = Self::signal_path(&self.root, &key);
-        if let Ok(bytes) = std::fs::read(&gen_file) {
-            if let Ok(signal) = serde_json::from_slice::<DraftSignal>(&bytes) {
-                return Ok(signal);
-            }
-            if bytes.len() == 8 {
-                let generation = u64::from_le_bytes(bytes.try_into().unwrap());
-                return Ok(DraftSignal {
-                    generation,
-                    revision: 0,
-                    session: None,
-                });
+        let drafts_path = self.root.join("drafts.json");
+        let Ok(drafts_meta) = std::fs::metadata(&drafts_path) else {
+            let _ = std::fs::remove_file(&gen_file);
+            return Ok(DraftSignal::default());
+        };
+        if !drafts_meta.is_file() {
+            let _ = std::fs::remove_file(&gen_file);
+            return Ok(DraftSignal::default());
+        }
+        let externally_modified = match (
+            drafts_meta.modified(),
+            std::fs::metadata(&gen_file).and_then(|m| m.modified()),
+        ) {
+            (Ok(d_mtime), Ok(g_mtime)) => d_mtime
+                .duration_since(g_mtime)
+                .is_ok_and(|delta| delta > std::time::Duration::from_secs(1)),
+            _ => false,
+        };
+        if !externally_modified {
+            if let Ok(bytes) = std::fs::read(&gen_file) {
+                if let Ok(signal) = serde_json::from_slice::<DraftSignal>(&bytes) {
+                    return Ok(signal);
+                }
             }
         }
         self.locked(|registry| {
+            if registry.epoch == 0 {
+                registry.epoch = super::now_ms().max(1) as u64;
+            }
             let signal = registry
                 .projects
                 .get(&key)
@@ -229,8 +348,12 @@ impl Drafts {
                     generation: stored.generation,
                     revision: stored.revision,
                     session: stored.promoted_session,
+                    epoch: registry.epoch,
                 })
-                .unwrap_or_default();
+                .unwrap_or(DraftSignal {
+                    epoch: registry.epoch,
+                    ..DraftSignal::default()
+                });
             Self::write_signal(&self.root, &key, signal);
             Ok(signal)
         })
@@ -298,7 +421,7 @@ impl Drafts {
                         composer.cleared = true;
                     }
                 }
-                if signal_dirty {
+                if signal_dirty || registry.epoch > 0 {
                     Self::write_signal(
                         &self.root,
                         &key,
@@ -306,9 +429,14 @@ impl Drafts {
                             generation,
                             revision: stored.revision,
                             session: promoted_session,
+                            epoch: registry.epoch,
                         },
                     );
                 }
+            } else {
+                // Reconcile orphaned `.gen` file when this project is absent
+                // from the authoritative `drafts.json` registry.
+                let _ = std::fs::remove_file(Self::signal_path(&self.root, &key));
             }
             Ok(Draft {
                 token,
@@ -403,6 +531,9 @@ impl Drafts {
             } else {
                 stored.entries.push(entry);
             }
+            if registry.epoch == 0 {
+                registry.epoch = super::now_ms().max(1) as u64;
+            }
             Self::write_signal(
                 &self.root,
                 &key,
@@ -410,6 +541,7 @@ impl Drafts {
                     generation: stored.generation,
                     revision: stored.revision,
                     session: stored.promoted_session,
+                    epoch: registry.epoch,
                 },
             );
             Ok(Draft {
@@ -498,6 +630,9 @@ fn clear_shared(
         stored.shared = None;
         stored.entries.clear();
         composer.cleared = true;
+        if registry.epoch == 0 {
+            registry.epoch = super::now_ms().max(1) as u64;
+        }
         Drafts::write_signal(
             root,
             key,
@@ -505,6 +640,7 @@ fn clear_shared(
                 generation: stored.generation,
                 revision: stored.revision,
                 session: stored.promoted_session,
+                epoch: registry.epoch,
             },
         );
     }
@@ -828,14 +964,8 @@ mod tests {
             .unwrap();
         assert_eq!(a.composer.revision, 1);
         let sig1 = drafts.read_signal(&p1).unwrap();
-        assert_eq!(
-            sig1,
-            DraftSignal {
-                generation: 0,
-                revision: 1,
-                session: None
-            }
-        );
+        assert_eq!((sig1.generation, sig1.revision, sig1.session), (0, 1, None));
+        assert!(sig1.epoch > 0);
         assert_eq!(drafts.read_signal(&p2).unwrap().revision, 0);
 
         // Terminal B fetches via open() and sees A's composition immediately.
@@ -866,7 +996,8 @@ mod tests {
             .text
             .is_empty());
 
-        // Legacy 8-byte .gen files remain readable via read_signal.
+        // Orphaned legacy 8-byte .gen files for projects absent from drafts.json
+        // must reconcile cleanly to generation 0 instead of hijacking `/new`.
         let p3 = db.jsonl.root().join("project-legacy-gen");
         std::fs::create_dir_all(&p3).unwrap();
         let canon3 = crate::platform::canonical(&p3).unwrap();
@@ -874,14 +1005,9 @@ mod tests {
         let gen3 = Drafts::signal_path(db.jsonl.root(), &key3);
         std::fs::create_dir_all(gen3.parent().unwrap()).unwrap();
         std::fs::write(&gen3, 7u64.to_le_bytes()).unwrap();
-        assert_eq!(
-            drafts.read_signal(&p3).unwrap(),
-            DraftSignal {
-                generation: 7,
-                revision: 0,
-                session: None
-            }
-        );
+        let sig3 = drafts.read_signal(&p3).unwrap();
+        assert_eq!((sig3.generation, sig3.revision, sig3.session), (0, 0, None));
+        assert!(sig3.epoch > 0);
     }
 
     #[test]
@@ -903,14 +1029,16 @@ mod tests {
             )
             .unwrap();
         let committed = db.promote(&saved, Vec::new()).unwrap();
+        let sig_committed = drafts.read_signal(&project).unwrap();
         assert_eq!(
-            drafts.read_signal(&project).unwrap(),
-            DraftSignal {
-                generation: 1,
-                revision: 0,
-                session: Some(committed.meta.id),
-            }
+            (
+                sig_committed.generation,
+                sig_committed.revision,
+                sig_committed.session
+            ),
+            (1, 0, Some(committed.meta.id))
         );
+        assert!(sig_committed.epoch > 0);
 
         let peer_a = drafts.open(&project, Composer::default(), None).unwrap();
         let peer_b = drafts.open(&project, Composer::default(), None).unwrap();
@@ -931,14 +1059,16 @@ mod tests {
             .unwrap();
         assert_eq!(cleared.composer.revision, 2);
         assert!(cleared.composer.cleared);
+        let sig_cleared = drafts.read_signal(&project).unwrap();
         assert_eq!(
-            drafts.read_signal(&project).unwrap(),
-            DraftSignal {
-                generation: 1,
-                revision: 2,
-                session: Some(committed.meta.id),
-            }
+            (
+                sig_cleared.generation,
+                sig_cleared.revision,
+                sig_cleared.session
+            ),
+            (1, 2, Some(committed.meta.id))
         );
+        assert!(sig_cleared.epoch > 0);
 
         let synced_b = drafts
             .open(&project, Composer::default(), Some(peer_b.token))
@@ -947,5 +1077,96 @@ mod tests {
         assert!(synced_b.composer.cleared);
         assert_eq!(synced_b.composer.revision, 2);
         assert_eq!(synced_b.promoted_session, Some(committed.meta.id));
+    }
+
+    #[test]
+    fn corrupt_drafts_purges_stale_gen_signals_without_hijack() {
+        let db = super::super::Db::memory().unwrap();
+        let drafts = Drafts::new(db.jsonl.root());
+        let project = db.jsonl.root().join("project-corrupt-gen");
+        std::fs::create_dir_all(&project).unwrap();
+        let canon = crate::platform::canonical(&project).unwrap();
+        let key = crate::project::project_key(&canon);
+        let gen = Drafts::signal_path(db.jsonl.root(), &key);
+        std::fs::create_dir_all(gen.parent().unwrap()).unwrap();
+        std::fs::write(
+            &gen,
+            serde_json::to_vec(&DraftSignal {
+                generation: 5,
+                revision: 2,
+                session: Some(99),
+                epoch: 123,
+            })
+            .unwrap(),
+        )
+        .unwrap();
+        std::fs::write(db.jsonl.root().join("drafts.json"), "{corrupt").unwrap();
+        let opened = drafts.open(&project, Composer::default(), None).unwrap();
+        assert_eq!(opened.generation, 0);
+        assert_eq!(opened.promoted_session, None);
+        assert!(
+            !gen.exists(),
+            "stale .gen must be purged on corrupt registry"
+        );
+        let sig = drafts.read_signal(&project).unwrap();
+        assert_eq!((sig.generation, sig.revision, sig.session), (0, 0, None));
+    }
+
+    #[test]
+    fn partial_corruption_preserves_valid_projects_and_backs_up() {
+        let db = super::super::Db::memory().unwrap();
+        let drafts = Drafts::new(db.jsonl.root());
+        let p_good = db.jsonl.root().join("project-good");
+        std::fs::create_dir_all(&p_good).unwrap();
+        let canon_good = crate::platform::canonical(&p_good).unwrap();
+        let key_good = crate::project::project_key(&canon_good);
+        let mixed = serde_json::json!({
+            "clock": 4,
+            "epoch": 7,
+            "projects": {
+                key_good: {
+                    "project": canon_good.to_string_lossy(),
+                    "generation": 2,
+                    "revision": 1,
+                    "shared": { "text": "keep me" },
+                    "entries": []
+                },
+                "broken-key": "not-an-object"
+            }
+        });
+        std::fs::create_dir_all(db.jsonl.root()).unwrap();
+        std::fs::write(
+            db.jsonl.root().join("drafts.json"),
+            serde_json::to_vec(&mixed).unwrap(),
+        )
+        .unwrap();
+        let opened = drafts.open(&p_good, Composer::default(), None).unwrap();
+        assert_eq!(opened.composer.text, "keep me");
+        assert_eq!(opened.generation, 2);
+        assert!(db.jsonl.root().join("backups").is_dir());
+    }
+
+    #[test]
+    fn deleted_drafts_json_reconciles_stale_signal() {
+        let db = super::super::Db::memory().unwrap();
+        let drafts = Drafts::new(db.jsonl.root());
+        let project = db.jsonl.root().join("project-deleted-registry");
+        std::fs::create_dir_all(&project).unwrap();
+        let opened = drafts.open(&project, Composer::default(), None).unwrap();
+        let saved = drafts
+            .save(
+                &opened,
+                0,
+                Composer {
+                    text: "hello".into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let _ = db.promote(&saved, Vec::new()).unwrap();
+        assert_eq!(drafts.read_signal(&project).unwrap().generation, 1);
+        std::fs::remove_file(db.jsonl.root().join("drafts.json")).unwrap();
+        let sig = drafts.read_signal(&project).unwrap();
+        assert_eq!((sig.generation, sig.revision, sig.session), (0, 0, None));
     }
 }

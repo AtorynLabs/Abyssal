@@ -670,8 +670,12 @@ pub struct App {
     pub(super) restore_composer_on_view: bool,
     /// Set by `tick()` or `Event::BackgroundTasks` while `/shells` is open.
     pub shells_refresh_due: bool,
+    /// Last time `/shells` polled the host while live shells were running.
+    shells_last_refresh: Option<Instant>,
     /// Set by `tick()` while `/draft` is open to refresh cross-process drafts.
     pub drafts_refresh_due: bool,
+    /// Last time `/draft` polled cross-process drafts.
+    drafts_last_refresh: Option<Instant>,
     /// A view of the session has been asked for and has not come: whatever the
     /// stream says until it does is inside it, so none of it is applied.
     pub awaiting_view: bool,
@@ -756,6 +760,17 @@ pub struct App {
     /// Set after the first Esc while AI is running; a second Esc stops it.
     pub stop_armed: bool,
     pub stop_armed_at: Option<Instant>,
+    /// True after `/compact` is requested until `Event::Compacting` or ack arrives.
+    pub pending_compact: bool,
+    /// Tier-1 Esc confirmation: cancels compact without stopping tools or AI turn.
+    pub compact_stop_armed: bool,
+    pub compact_stop_armed_at: Option<Instant>,
+    /// Timestamp when Esc last dismissed an overlay/panel/modal (cooldown prevents bleed).
+    pub esc_dismissed_at: Option<Instant>,
+    /// Whether the event currently being dispatched came from OS key auto-repeat.
+    pub key_is_repeat: bool,
+    /// Enforce inter-tap bounce and post-overlay cooldown guards (true in live terminals).
+    pub confirm_debounce: bool,
     /// Set by `ctrl+l`: the next paint must redraw every row, not only the ones
     /// whose frame text moved. The one way back from a screen the differential
     /// painter can no longer trust — see [`draw::Screen::render`].
@@ -917,6 +932,7 @@ impl App {
         app.mouse = defaults.mouse();
         app.warn_spend = defaults.warn_spend_usd();
         app.composer_width = 80;
+        app.confirm_debounce = false;
         app
     }
 
@@ -1297,7 +1313,13 @@ pub fn run_with_term(
             }
             Msg::Key(key) => {
                 app.typed();
-                app.on_key(key, &mut d);
+                let (is_repeat, inner) = match key {
+                    Key::Repeat(inner) => (true, *inner),
+                    other => (false, other),
+                };
+                app.key_is_repeat = is_repeat;
+                app.on_key(inner, &mut d);
+                app.key_is_repeat = false;
                 true
             }
             Msg::Event(event) => {
@@ -1384,9 +1406,37 @@ pub fn run_with_term(
                     repaint |= owed;
                 }
                 Msg::Key(key) => {
+                    let before = (
+                        app.stop_armed,
+                        app.compact_stop_armed,
+                        app.quit_armed,
+                        app.esc_dismissed_at,
+                        app.undo_armed.is_some(),
+                        app.rewind_armed.is_some(),
+                    );
                     app.typed();
-                    app.on_key(key, &mut d);
+                    let (is_repeat, inner) = match key {
+                        Key::Repeat(inner) => (true, *inner),
+                        other => (false, other),
+                    };
+                    app.key_is_repeat = is_repeat;
+                    app.on_key(inner, &mut d);
+                    app.key_is_repeat = false;
                     repaint = true;
+                    let after = (
+                        app.stop_armed,
+                        app.compact_stop_armed,
+                        app.quit_armed,
+                        app.esc_dismissed_at,
+                        app.undo_armed.is_some(),
+                        app.rewind_armed.is_some(),
+                    );
+                    if after != before {
+                        // Stop draining the burst immediately after arming a
+                        // confirmation or dismissing an overlay so a held key
+                        // cannot bleed straight into the next action.
+                        break;
+                    }
                 }
                 Msg::Event(event) => {
                     if d.observe(&event) {
@@ -2035,11 +2085,16 @@ fn start_reconnect(app: &mut App, d: &mut Driver, tx: &Sender<Msg>, session: i64
     std::thread::Builder::new()
         .name(format!("rune-reconnect-{session}"))
         .spawn(move || {
-            if let Some((client, events)) = crate::driver::find_host_through_upgrade(
-                session,
-                store.as_deref(),
-                crate::driver::RESUME_DEADLINE,
-            ) {
+            let found = if upgrading {
+                crate::driver::find_host_through_upgrade(
+                    session,
+                    store.as_deref(),
+                    crate::driver::RESUME_DEADLINE,
+                )
+            } else {
+                crate::driver::find_host_fast(session, store.as_deref())
+            };
+            if let Some((client, events)) = found {
                 let _ = tx.send(Msg::Reconnected(session, client, events));
                 return;
             }
@@ -2383,7 +2438,9 @@ impl App {
             reopen_sub_agents_after_view: false,
             restore_composer_on_view: false,
             shells_refresh_due: false,
+            shells_last_refresh: None,
             drafts_refresh_due: false,
+            drafts_last_refresh: None,
             awaiting_view: false,
             shown_pending: std::collections::HashSet::new(),
             stored_turn: 0,
@@ -2432,6 +2489,12 @@ impl App {
             quit_armed_at: None,
             stop_armed: false,
             stop_armed_at: None,
+            pending_compact: false,
+            compact_stop_armed: false,
+            compact_stop_armed_at: None,
+            esc_dismissed_at: None,
+            key_is_repeat: false,
+            confirm_debounce: true,
             resync: false,
             handover_due: false,
             protocol_skew: false,
@@ -3281,6 +3344,9 @@ impl App {
         self.notified.clear();
         self.compacting = None;
         self.compacting_id = None;
+        self.pending_compact = false;
+        self.compact_stop_armed = false;
+        self.compact_stop_armed_at = None;
         self.busy = false;
         self.turn_started = None;
         self.label.clear();
@@ -3927,24 +3993,37 @@ impl App {
         if self.logs.last() == Some(&entry) {
             return;
         }
-        if entry.level >= runeengine::proto::LogLevel::Warn && self.panel != Panel::Logs {
-            let preview: String = if entry.message.chars().count() > 50 {
-                format!("{}…", entry.message.chars().take(49).collect::<String>())
+        if entry.level >= runeengine::proto::LogLevel::Warn
+            && self.panel != Panel::Logs
+            && !matches!(
+                entry.source.as_str(),
+                "retry" | "compact_retry" | "title_retry" | "classifier_retry"
+            )
+        {
+            let is_sub_agent = entry.source.starts_with("sub_agent");
+            if is_sub_agent && self.retry_status.is_some() {
+                // Never clobber/preempt an active Orchestrator retry status in the footer.
             } else {
-                entry.message.clone()
-            };
-            let note = match entry.level {
-                runeengine::proto::LogLevel::Error => {
-                    format!(
-                        "Error ({}): {} · view in /logs error",
-                        entry.source, preview
-                    )
-                }
-                _ => {
-                    format!("Warning ({}): {} · view in /logs", entry.source, preview)
-                }
-            };
-            self.note(note);
+                let preview = if is_sub_agent {
+                    let tag = entry.source.strip_prefix("sub_agent:").unwrap_or("sa");
+                    format!("[{tag}] {}", ansi::truncate(&entry.message, 46))
+                } else {
+                    ansi::truncate(&entry.message, 50)
+                };
+                let note = match entry.level {
+                    runeengine::proto::LogLevel::Error => {
+                        format!(
+                            "Error ({}): {} · view in /logs error",
+                            entry.source, preview
+                        )
+                    }
+                    _ if is_sub_agent => preview,
+                    _ => {
+                        format!("Warning ({}): {} · view in /logs", entry.source, preview)
+                    }
+                };
+                self.note(note);
+            }
         }
         self.logs.push(entry);
         let overflow = self.logs.len().saturating_sub(LOG_LINES);
@@ -3998,16 +4077,20 @@ impl App {
         self.shell_open.clear();
         self.panel_row = 0;
         self.shells_refresh_due = false;
+        self.shells_last_refresh = Some(Instant::now());
+        let open = Some(self.shell_open.iter().cloned().collect());
         if let Some(sa_id) = self.viewing_sub_agent.clone() {
             self.request(d, Awaiting::Shells, |id| Command::SessionSubAgentShells {
                 id,
                 session,
                 sub_agent_id: sa_id,
+                open,
             });
         } else {
             self.request(d, Awaiting::Shells, |id| Command::SessionShells {
                 id,
                 session,
+                open,
             });
         }
     }
@@ -4042,16 +4125,20 @@ impl App {
         {
             return;
         }
+        self.shells_last_refresh = Some(Instant::now());
+        let open = Some(self.shell_open.iter().cloned().collect());
         if let Some(sa_id) = self.viewing_sub_agent.clone() {
             self.request(d, Awaiting::Shells, |id| Command::SessionSubAgentShells {
                 id,
                 session,
                 sub_agent_id: sa_id,
+                open,
             });
         } else {
             self.request(d, Awaiting::Shells, |id| Command::SessionShells {
                 id,
                 session,
+                open,
             });
         }
     }
@@ -4225,6 +4312,9 @@ impl App {
         self.busy = false;
         self.compacting = None;
         self.compacting_id = None;
+        self.pending_compact = false;
+        self.compact_stop_armed = false;
+        self.compact_stop_armed_at = None;
         self.label.clear();
         self.queued_prompt = None;
         self.queued_notifications.clear();
@@ -4337,7 +4427,7 @@ impl App {
     }
 
     pub fn working(&self) -> bool {
-        self.busy || self.compacting.is_some()
+        self.busy || self.compacting.is_some() || self.pending_compact
     }
 
     /// Adjusts `palette_scroll` maintaining a 1-item scroll margin:
@@ -4764,11 +4854,16 @@ impl App {
         if self.sidebar && !active_slow_scroll && (before / 60 != self.frame / 60) {
             changed = true;
         }
-        if self.panel == Panel::Shells {
-            if self.running_shells > 0 && (before / 10 != self.frame / 10) {
+        if self.panel == Panel::Shells && self.running_shells > 0 {
+            if before / 10 != self.frame / 10 {
                 changed = true;
             }
-            if self.frame.is_multiple_of(3) {
+            // Poll live shell output at ~750ms instead of 48ms (20.8 Hz), and
+            // never poll at all when zero shells are running.
+            if self
+                .shells_last_refresh
+                .is_none_or(|t| now.duration_since(t) >= Duration::from_millis(750))
+            {
                 self.shells_refresh_due = true;
             }
         }
@@ -4781,7 +4876,12 @@ impl App {
         {
             changed = true;
         }
-        if self.panel == Panel::Drafts && self.frame.is_multiple_of(5) {
+        if self.panel == Panel::Drafts
+            && self
+                .drafts_last_refresh
+                .is_none_or(|t| now.duration_since(t) >= Duration::from_millis(750))
+        {
+            self.drafts_last_refresh = Some(now);
             self.drafts_refresh_due = true;
         }
         if self.panel == Panel::None
@@ -5292,6 +5392,32 @@ impl App {
             }
         }
         match event {
+            Event::WorkspaceSwitching {
+                session,
+                active,
+                label,
+                to,
+                ..
+            } => {
+                if Some(session) != self.session {
+                    return;
+                }
+                if active {
+                    let title = if label.is_empty() {
+                        "Switching workspace".to_string()
+                    } else {
+                        label
+                    };
+                    self.begin_transition(title, Duration::from_millis(350));
+                } else if let Some(dest) = to.filter(|s| !s.is_empty()) {
+                    self.project = dest;
+                    self.pending_rewind_reload = true;
+                    self.transcript_dirty = true;
+                } else {
+                    self.transition = None;
+                    self.transcript_dirty = true;
+                }
+            }
             Event::Composer {
                 request, composer, ..
             } => {
@@ -5653,6 +5779,12 @@ impl App {
                     };
                     tool.summary = summary;
                     tool.content = content;
+                    // Once settled, finished rendering reads `tool.content`;
+                    // drop the up-to-500 KB streaming buffer right away.
+                    if !tool.content.is_empty() {
+                        tool.output.clear();
+                        tool.output.shrink_to_fit();
+                    }
                     if let Some(shell) = detail
                         .as_ref()
                         .and_then(|detail| serde_json::from_value(detail["shell"].clone()).ok())
@@ -5825,6 +5957,7 @@ impl App {
                 ..
             } => {
                 if active {
+                    self.pending_compact = false;
                     self.compacting = Some(Self::instant_at(at));
                     self.compacting_id = (!id.is_empty()).then_some(id.clone());
                     if batch > 0 {
@@ -5845,8 +5978,11 @@ impl App {
                     || self.compacting_id.is_none()
                     || self.compacting_id.as_deref() == Some(id.as_str())
                 {
+                    self.pending_compact = false;
                     self.compacting = None;
                     self.compacting_id = None;
+                    self.compact_stop_armed = false;
+                    self.compact_stop_armed_at = None;
                     self.retry_status = None;
                 }
             }
@@ -6633,10 +6769,15 @@ impl App {
                     return;
                 }
                 let first_load = self.shells_detail.is_empty();
-                self.shells_detail = data["shells"].as_array().cloned().unwrap_or_default();
-                if let Some(running) = data["running"].as_u64() {
-                    self.running_shells = running as usize;
-                }
+                let next_detail = data["shells"].as_array().cloned().unwrap_or_default();
+                let next_running = data["running"]
+                    .as_u64()
+                    .map(|r| r as usize)
+                    .unwrap_or(self.running_shells);
+                let mut changed =
+                    next_detail != self.shells_detail || next_running != self.running_shells;
+                self.shells_detail = next_detail;
+                self.running_shells = next_running;
                 if first_load && self.shell_open.is_empty() {
                     if let Some(first_live) = self
                         .shells_detail
@@ -6645,10 +6786,14 @@ impl App {
                     {
                         if let Some(id) = first_live["task_id"].as_str() {
                             self.shell_open.insert(id.to_string());
+                            self.shells_refresh_due = true;
+                            changed = true;
                         }
                     }
                 }
-                self.transcript_dirty = true;
+                if changed || first_load {
+                    self.transcript_dirty = true;
+                }
             }
             Awaiting::SubAgents => {
                 self.finish_panel_loading();
@@ -6664,23 +6809,30 @@ impl App {
                 let status = data.get("status").and_then(|v| v.as_str()).unwrap_or("");
                 match status {
                     "compacted" => {
+                        self.pending_compact = false;
                         self.note("Session history compacted");
                         self.transcript_dirty = true;
                     }
                     // The engine started it alongside the running step (Poin 13).
                     "parallel" => {
+                        self.pending_compact = true;
                         self.note("Compaction is running in parallel with the current step");
                     }
                     "queued" => {
+                        self.pending_compact = true;
                         self.note("Compaction queued — it completes at the current step boundary");
                     }
                     "started" => {
+                        self.pending_compact = true;
                         self.note("Compacting session history…");
                     }
                     "nothing_to_compact" => {
+                        self.pending_compact = false;
                         self.note("History is already compacted or minimal");
                     }
-                    _ => {}
+                    _ => {
+                        self.pending_compact = false;
+                    }
                 }
             }
             Awaiting::ModelConfig {

@@ -218,10 +218,16 @@ impl Bus {
             .unwrap_or_default()
     }
 
-    /// Drop cached live state for `session` (e.g. after switching branches) so
-    /// the next `session.view` reads fresh disk state without stale overlays.
+    /// Drop cached live state for `session` (e.g. after switching branches,
+    /// deleting, or reaping) so neither main nor sub-agent accounts leak.
     pub fn reset_session(&self, session: i64) {
         crate::panic::lock(&self.inner.accounts).remove(&session);
+        crate::panic::lock(&self.inner.sub_accounts).retain(|(s, _), _| *s != session);
+    }
+
+    /// Drop cached live state for a single finished sub-agent.
+    pub fn reset_sub_agent(&self, session: i64, sub_agent_id: &str) {
+        crate::panic::lock(&self.inner.sub_accounts).remove(&(session, sub_agent_id.to_string()));
     }
 
     /// The account of `session`'s run as it stands now.

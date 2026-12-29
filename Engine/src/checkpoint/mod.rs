@@ -109,6 +109,9 @@ struct Tally {
     before: Option<String>,
     after: Option<String>,
     budget: u64,
+    mtime: Option<std::time::SystemTime>,
+    size: Option<u64>,
+    identity: Option<crate::platform::FileIdentity>,
     change: Change,
     added: u64,
     removed: u64,
@@ -371,11 +374,6 @@ impl Checkpoints {
         Ok(restored)
     }
 
-    pub fn clear_tallies(&self, session: i64) {
-        let mut tallies = panic::lock(&self.tallies);
-        tallies.retain(|(s, _), _| *s != session);
-    }
-
     /// What [`Checkpoints::redo_file`] would change: the file as it is now
     /// against the file as the last undo found it.
     pub fn redo_diff(&self, session: i64, path: &str, jail: &Jail) -> Result<FileDiff> {
@@ -504,11 +502,26 @@ impl Checkpoints {
     /// [`Change::Unchanged`] with nothing to count — what a restore did is a
     /// fact about the past, not about the tree.
     pub fn session_changes(&self, session: i64, jail: &Jail) -> Result<Vec<FileChange>> {
+        self.session_changes_with(session, jail, false)
+    }
+
+    pub fn session_changes_fresh(&self, session: i64, jail: &Jail) -> Result<Vec<FileChange>> {
+        self.session_changes_with(session, jail, true)
+    }
+
+    fn session_changes_with(
+        &self,
+        session: i64,
+        jail: &Jail,
+        bypass_stat_cache: bool,
+    ) -> Result<Vec<FileChange>> {
         let files = {
             let db = panic::lock(&self.db);
             db.session_files(session)?
         };
 
+        let config = self.config.snapshot();
+        let budget = config.number("checkpoint.diff.max_cells");
         let mut out = Vec::with_capacity(files.len());
         for file in files {
             let abs = match jail.resolve(&file.path) {
@@ -532,6 +545,36 @@ impl Checkpoints {
                 Ok(abs) => abs,
             };
 
+            let (mtime, size, identity) = match std::fs::symlink_metadata(&abs) {
+                Ok(meta) => (
+                    meta.modified().ok(),
+                    Some(meta.len()),
+                    crate::platform::FileIdentity::of_path(&abs).ok(),
+                ),
+                Err(_) => (None, None, None),
+            };
+            let key = (session, file.path.clone());
+            if !bypass_stat_cache {
+                let tallies = panic::lock(&self.tallies);
+                if let Some(tally) = tallies.get(&key).filter(|t| {
+                    t.before == file.first_blob
+                        && t.budget == budget
+                        && t.mtime == mtime
+                        && t.size == size
+                        && t.identity == identity
+                        && (mtime.is_some() || size.is_none())
+                }) {
+                    out.push(FileChange {
+                        path: file.path,
+                        change: tally.change,
+                        added: tally.added,
+                        removed: tally.removed,
+                        last_at: file.last_at,
+                    });
+                    continue;
+                }
+            }
+
             let before = match &file.first_blob {
                 Some(hash) => match self.objects.get(hash) {
                     Ok(bytes) => Some(bytes),
@@ -553,9 +596,6 @@ impl Checkpoints {
             };
             let after = self.current(&abs)?;
             let after_hash = after.as_deref().map(objects::hash_of);
-            let config = self.config.snapshot();
-            let budget = config.number("checkpoint.diff.max_cells");
-            let key = (session, file.path.clone());
             let mut tallies = panic::lock(&self.tallies);
             let reused = tallies.get(&key).filter(|tally| {
                 tally.before == file.first_blob
@@ -567,19 +607,22 @@ impl Checkpoints {
             } else {
                 let d = compare(before.as_deref(), after.as_deref(), &config);
                 let (added, removed) = counts(&d);
-                tallies.insert(
-                    key,
-                    Tally {
-                        before: file.first_blob,
-                        after: after_hash,
-                        budget,
-                        change: d.change,
-                        added,
-                        removed,
-                    },
-                );
                 (d.change, added, removed)
             };
+            tallies.insert(
+                key,
+                Tally {
+                    before: file.first_blob,
+                    after: after_hash,
+                    budget,
+                    mtime,
+                    size,
+                    identity,
+                    change,
+                    added,
+                    removed,
+                },
+            );
             out.push(FileChange {
                 path: file.path,
                 change,
@@ -589,6 +632,15 @@ impl Checkpoints {
             });
         }
         Ok(out)
+    }
+
+    /// Drop cached diff tallies (e.g. under memory pressure or session delete/reap).
+    pub fn clear_tallies(&self, session: Option<i64>) {
+        let mut tallies = panic::lock(&self.tallies);
+        match session {
+            Some(id) => tallies.retain(|(s, _), _| *s != id),
+            None => tallies.clear(),
+        }
     }
 
     /// Keep the `keep` newest checkpoints of a session, then delete every blob

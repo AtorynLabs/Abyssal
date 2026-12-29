@@ -31,6 +31,11 @@ use serde::{Deserialize, Serialize};
 /// The variable the record travels in.
 pub const VAR: &str = "RUNE_HANDOVER";
 
+/// Private 0600 file fallback used when the encoded handover exceeds
+/// `MAX_ENV_BYTES` (prevents `E2BIG` past Linux's 128 KiB `MAX_ARG_STRLEN`).
+pub const FILE_VAR: &str = "RUNE_HANDOVER_FILE";
+const MAX_ENV_BYTES: usize = 16 * 1024;
+
 /// The format this build writes.
 pub const FORMAT: u32 = 2;
 
@@ -145,11 +150,39 @@ impl Handover {
 
     /// Hand `self` to the program `command` will run: the record set, and every
     /// variable an older format used removed, so nothing stale rides along.
+    /// Payloads larger than `MAX_ENV_BYTES` travel in a private 0600 file under
+    /// `<RUNE_HOME>/run/` to avoid `E2BIG` on `execve`.
     pub fn apply(&self, command: &mut std::process::Command) {
         for name in OLD {
             command.env_remove(name);
         }
-        command.env(VAR, self.encode());
+        command.env_remove(FILE_VAR);
+        let encoded = self.encode();
+        if encoded.len() > MAX_ENV_BYTES {
+            if let Ok(home) = runeengine::store::Db::home_dir() {
+                let run_dir = home.join("run");
+                let _ = std::fs::create_dir_all(&run_dir);
+                let name = format!(
+                    "handover-{}-{}.json",
+                    std::process::id(),
+                    runeengine::tools::unique_persist_id(&run_dir, ".handover")
+                );
+                let path = run_dir.join(name);
+                if runeengine::platform::open_private(&path, runeengine::platform::Private::New)
+                    .and_then(|mut f| {
+                        use std::io::Write;
+                        f.write_all(encoded.as_bytes())?;
+                        f.sync_all()
+                    })
+                    .is_ok()
+                {
+                    command.env_remove(VAR);
+                    command.env(FILE_VAR, path);
+                    return;
+                }
+            }
+        }
+        command.env(VAR, encoded);
     }
 }
 
@@ -178,9 +211,40 @@ const OLD_CHAIN: [&str; 3] = [
 /// nothing this process starts inherits it. Every terminal handed on closes
 /// on exec again before this returns, so no program this process starts
 /// before they are taken over can inherit one.
+fn read_env_or_file(
+    get: impl Fn(&str) -> Option<String>,
+    remove_file: bool,
+) -> Result<Option<Handover>, Refused> {
+    if let Some(path_str) = get(FILE_VAR) {
+        let path = std::path::PathBuf::from(&path_str);
+        let content = std::fs::read_to_string(&path).map_err(|e| {
+            Refused(format!(
+                "could not read handover file {}: {e}",
+                path.display()
+            ))
+        });
+        if remove_file {
+            let _ = std::fs::remove_file(&path);
+        }
+        let encoded = content?;
+        return read(|name| {
+            if name == VAR {
+                Some(encoded.clone())
+            } else {
+                None
+            }
+        });
+    }
+    read(get)
+}
+
 pub fn take() -> Result<Option<Handover>, Refused> {
-    let read = read(|name| std::env::var(name).ok());
-    for name in std::iter::once(VAR).chain(OLD).chain(OLD_CHAIN) {
+    let read = read_env_or_file(|name| std::env::var(name).ok(), true);
+    for name in std::iter::once(VAR)
+        .chain(std::iter::once(FILE_VAR))
+        .chain(OLD)
+        .chain(OLD_CHAIN)
+    {
         std::env::remove_var(name);
     }
     if let Ok(Some(handed)) = &read {
@@ -205,7 +269,7 @@ pub fn take() -> Result<Option<Handover>, Refused> {
 /// taking the record — asked when the home could not be brought up to this
 /// build, before anything else was taken.
 pub fn way_home() -> Option<runeengine::platform::Handed> {
-    match read(|name| std::env::var(name).ok()) {
+    match read_env_or_file(|name| std::env::var(name).ok(), false) {
         Ok(Some(handed)) => handed.program,
         _ => None,
     }

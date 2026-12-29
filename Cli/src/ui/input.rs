@@ -77,6 +77,9 @@ pub enum Key {
     Mouse(Mouse),
     /// The terminal answering what the painter asked it — never a keystroke.
     Terminal(Report),
+    /// An OS auto-repeat press carrying its underlying key so 2-tap
+    /// confirmations ignore held keys without duplicating every match arm.
+    Repeat(Box<Key>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -836,6 +839,14 @@ fn decode_csi(bytes: &[u8]) -> Decoded {
     if final_byte == b'n' && params == "0" {
         return Decoded::Key(Key::Terminal(Report::Ready), used);
     }
+    // Late/unsolicited CPR (ESC [ row ; col R) from the startup width probe
+    // must be dropped silently so it never leaks into the composer.
+    if final_byte == b'R'
+        && params.contains(';')
+        && params.bytes().all(|b| b.is_ascii_digit() || b == b';')
+    {
+        return Decoded::Skip(used);
+    }
     if final_byte == b'y' {
         if let Some(state) = params
             .strip_prefix("?2026;")
@@ -860,12 +871,23 @@ fn decode_csi(bytes: &[u8]) -> Decoded {
             .and_then(|m| m.parse::<u8>().ok())
             .unwrap_or(1)
             .saturating_sub(1);
-        if bits.next() == Some("3") {
+        let event_type = bits.next();
+        if event_type == Some("3") {
             return Decoded::Skip(used);
         }
+        let is_repeat = event_type == Some("2");
         return code
             .and_then(|c| encoded_key(c, flags))
-            .map_or(Decoded::Skip(used), |key| Decoded::Key(key, used));
+            .map_or(Decoded::Skip(used), |key| {
+                Decoded::Key(
+                    if is_repeat {
+                        Key::Repeat(Box::new(key))
+                    } else {
+                        key
+                    },
+                    used,
+                )
+            });
     }
     if final_byte == b'~' && params.starts_with("27;") {
         let parts: Vec<_> = params.split(';').collect();
@@ -933,6 +955,9 @@ fn motion_key(direction: Direction, flags: u8) -> Option<Key> {
 }
 
 fn encoded_key(code: u32, flags: u8) -> Option<Key> {
+    if code == 27 && flags == 0 {
+        return Some(Key::Esc);
+    }
     if code == 13 {
         return Some(if flags == 0 { Key::Enter } else { Key::NewLine });
     }

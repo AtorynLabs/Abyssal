@@ -508,17 +508,39 @@ fn is_table_row(line: &str) -> bool {
 /// a grid, and a grid needs a closed frame, a header that looks like a header,
 /// and borders in an ink chosen to be visible ([`ansi::RULE`], which the theme
 /// solves for a real contrast ratio) rather than the faintest one available.
+/// Split a markdown table row on unescaped `|` outside backtick code spans.
+fn split_table_row(row: &str) -> Vec<String> {
+    let trimmed = row.trim();
+    let inner = trimmed.strip_prefix('|').unwrap_or(trimmed);
+    let inner = inner.strip_suffix('|').unwrap_or(inner);
+    let mut cells = Vec::new();
+    let mut cur = String::new();
+    let mut chars = inner.chars().peekable();
+    let mut in_code = false;
+    while let Some(c) = chars.next() {
+        if c == '\\' && chars.peek() == Some(&'|') {
+            chars.next();
+            cur.push('|');
+            continue;
+        }
+        if c == '`' {
+            in_code = !in_code;
+            cur.push(c);
+            continue;
+        }
+        if c == '|' && !in_code {
+            cells.push(cur.trim().to_string());
+            cur.clear();
+            continue;
+        }
+        cur.push(c);
+    }
+    cells.push(cur.trim().to_string());
+    cells
+}
+
 fn table(rows: &[String], width: usize, prose: ansi::Ink) -> super::draw::Sink {
-    let cells: Vec<Vec<String>> = rows
-        .iter()
-        .map(|r| {
-            r.trim()
-                .trim_matches('|')
-                .split('|')
-                .map(|c| c.trim().to_string())
-                .collect()
-        })
-        .collect();
+    let cells: Vec<Vec<String>> = rows.iter().map(|r| split_table_row(r)).collect();
     // The `|---|---|` separator is layout, not data.
     let is_divider = |row: &Vec<String>| {
         row.iter()
@@ -531,10 +553,30 @@ fn table(rows: &[String], width: usize, prose: ansi::Ink) -> super::draw::Sink {
 
     let columns = body.iter().map(|r| r.len()).max().unwrap_or(0);
     let mut widths = vec![0usize; columns];
-    for row in &body {
+    for (n, row) in body.iter().enumerate() {
+        let style = if n == 0 {
+            Style {
+                colour: ACCENT,
+                bold: true,
+                italic: false,
+                href: None,
+                sgr: String::new(),
+            }
+        } else {
+            Style::plain(prose)
+        };
         for (i, cell) in row.iter().enumerate() {
-            widths[i] = widths[i].max(ansi::width(cell));
+            // Measure rendered inline text (stripping markdown syntax like
+            // **bold**, `code`, and link URLs) rather than raw source bytes.
+            let rendered_w: usize = inline(cell, style.clone())
+                .iter()
+                .map(|span| ansi::width(&span.text))
+                .sum();
+            widths[i] = widths[i].max(rendered_w);
         }
+    }
+    for w in &mut widths {
+        *w = (*w).max(1);
     }
     // The two-column indent, both outer edges, and three cells of furniture per
     // column all count. Reduce the widest column first: subtracting the same
@@ -544,7 +586,7 @@ fn table(rows: &[String], width: usize, prose: ansi::Ink) -> super::draw::Sink {
         let Some((at, widest)) = widths.iter().enumerate().max_by_key(|(_, w)| **w) else {
             break;
         };
-        if *widest <= 3 {
+        if *widest <= 4 {
             break;
         }
         widths[at] -= 1;
@@ -1052,6 +1094,7 @@ fn lay_out(spans: &[Span], width: usize, first: &str, rest: &str) -> Vec<String>
                 let trimmed = last.text.trim_end().to_string();
                 last.text = trimmed;
             }
+            spans.retain(|s| !s.text.is_empty());
             let prefix = if i == 0 { first } else { rest };
             format!("{prefix}{}", join(&spans))
         })
@@ -1661,5 +1704,30 @@ mod tests {
         assert!(!fence_joined.contains("\x1b[2J"));
         assert!(fence_joined.contains("\x1b[31mred_in_code"));
         assert_eq!(ansi::plain(&fence.lines[1]).trim(), "│  red_in_code plain");
+    }
+
+    #[test]
+    fn table_measures_rendered_text_and_respects_escaped_or_code_pipes() {
+        let md = "| Name | Rule | Link |\n| --- | --- | --- |\n| **Bold** | `a|b` and x\\|y | [Docs](https://example.com/very/long/path) |";
+        let rows: Vec<String> = md.lines().map(str::to_string).collect();
+        let sink = table(&rows, 100, ansi::TEXT);
+        let widths: Vec<usize> = sink.lines.iter().map(|l| ansi::width(l)).collect();
+        assert!(widths.len() >= 4);
+        let first = widths[0];
+        for (i, w) in widths.iter().enumerate() {
+            assert_eq!(*w, first, "table row {i} misaligned: {:?}", sink.lines);
+        }
+        let body = sink
+            .lines
+            .iter()
+            .map(|l| ansi::plain(l))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(body.contains("a|b"), "backtick pipe was split: {body}");
+        assert!(body.contains("x|y"), "escaped pipe was split: {body}");
+        assert!(
+            !body.contains("https://example.com/very/long/path"),
+            "raw link URL widened the table: {body}"
+        );
     }
 }

@@ -140,6 +140,9 @@ impl Db {
             stored.entries.clear();
             stored.promoted_session = Some(promotion.meta.id);
             stored.updated_at = super::sessions::monotonic_stamp();
+            if registry.epoch == 0 {
+                registry.epoch = super::now_ms().max(1) as u64;
+            }
             Drafts::write_signal(
                 self.jsonl.root(),
                 &key,
@@ -147,6 +150,7 @@ impl Db {
                     generation: stored.generation,
                     revision: stored.revision,
                     session: stored.promoted_session,
+                    epoch: registry.epoch,
                 },
             );
         }
@@ -323,14 +327,12 @@ mod tests {
             .unwrap();
         let committed = db.promote(&peer, Vec::new()).unwrap();
         assert_eq!(committed.message.content, "b");
+        let sig1 = drafts.read_signal(&project).unwrap();
         assert_eq!(
-            drafts.read_signal(&project).unwrap(),
-            crate::store::drafts::DraftSignal {
-                generation: 1,
-                revision: 0,
-                session: Some(committed.meta.id),
-            }
+            (sig1.generation, sig1.revision, sig1.session),
+            (1, 0, Some(committed.meta.id))
         );
+        assert!(sig1.epoch > 0);
         let consumed = drafts
             .save(&first, first.composer.revision, first.composer.clone())
             .unwrap();
@@ -349,14 +351,12 @@ mod tests {
                 },
             )
             .unwrap();
+        let sig2 = drafts.read_signal(&project).unwrap();
         assert_eq!(
-            drafts.read_signal(&project).unwrap(),
-            crate::store::drafts::DraftSignal {
-                generation: 1,
-                revision: 1,
-                session: Some(committed.meta.id),
-            }
+            (sig2.generation, sig2.revision, sig2.session),
+            (1, 1, Some(committed.meta.id))
         );
+        assert!(sig2.epoch > 0);
         assert_eq!(
             db.promote(&peer, Vec::new()).unwrap().meta.id,
             committed.meta.id
@@ -374,14 +374,12 @@ mod tests {
         reused.composer.text = "next generation".into();
         let later = db.promote(&reused, Vec::new()).unwrap();
         assert_ne!(later.meta.id, committed.meta.id);
+        let sig3 = drafts.read_signal(&project).unwrap();
         assert_eq!(
-            drafts.read_signal(&project).unwrap(),
-            crate::store::drafts::DraftSignal {
-                generation: 2,
-                revision: 0,
-                session: Some(later.meta.id),
-            }
+            (sig3.generation, sig3.revision, sig3.session),
+            (2, 0, Some(later.meta.id))
         );
+        assert!(sig3.epoch > 0);
         assert_eq!(
             db.conn()
                 .query_row("SELECT COUNT(*) FROM sessions", [], |row| row

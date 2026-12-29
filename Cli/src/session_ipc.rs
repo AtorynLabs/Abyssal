@@ -14,7 +14,7 @@ pub(crate) static ADMISSION_GATE: Mutex<()> = Mutex::new(());
 /// Bytes a window may fall behind by before it is dropped. A stalled window is
 /// found by its writer's own write timeout; this cap only bounds the memory it
 /// can pin meanwhile. Every other window keeps streaming either way.
-const CLIENT_BACKLOG_BYTES: usize = 64 * 1024 * 1024;
+const CLIENT_BACKLOG_BYTES: usize = 8 * 1024 * 1024;
 
 /// The exit status of a session host that found its session already owned —
 /// most often by the session's own host, handing itself on to a newer build.
@@ -151,6 +151,19 @@ pub(crate) fn session_socket_path(session: i64) -> Result<PathBuf, String> {
     let home = runeengine::store::Db::home_dir().map_err(|e| e.to_string())?;
     std::fs::create_dir_all(home.join("run")).map_err(|e| e.to_string())?;
     Ok(runeengine::store::jsonl::JsonlStore::new(home).session_socket_path(session))
+}
+
+/// True when `session`'s `Host.lock` is definitely unheld right now (the host
+/// exited or crashed rather than replacing itself during a live upgrade).
+pub(crate) fn host_lock_free(session: i64) -> bool {
+    let Ok(path) = session_socket_path(session) else {
+        return false;
+    };
+    let lock_path = path.with_extension("Host.lock");
+    if !lock_path.exists() {
+        return true;
+    }
+    runeengine::lock::exclusive(&lock_path, runeengine::lock::Wait::No).is_ok()
 }
 
 pub(crate) struct SessionClient {
@@ -350,6 +363,8 @@ struct LiveTurnState {
     active_turn: Option<i64>,
 }
 
+type SiblingHosts = Arc<Mutex<Vec<(i64, Sender<Event>)>>>;
+
 pub(crate) struct SessionHost {
     session: i64,
     /// What a window presents to be heard here (`runeengine::access`).
@@ -381,6 +396,7 @@ pub(crate) struct SessionHost {
     alive: Arc<AtomicBool>,
     connections: Arc<std::sync::atomic::AtomicUsize>,
     children: Arc<Mutex<Vec<SessionHost>>>,
+    siblings: SiblingHosts,
     pending_open: Arc<Mutex<std::collections::HashSet<u64>>>,
     live_turn: Arc<Mutex<LiveTurnState>>,
 }
@@ -447,13 +463,15 @@ impl SessionHost {
     /// host holds. Called on every pass of the host's loop: one `stat`.
     pub(crate) fn maintain(&self) {
         let path = runeengine::panic::lock(&self.socket_path).clone();
-        if FileIdentity::of_entry(&path)
+        if !FileIdentity::of_entry(&path)
             .is_ok_and(|entry| entry == *runeengine::panic::lock(&self.socket_identity))
         {
-            return;
+            self.rebind.store(true, Ordering::Release);
+            let _ = runeengine::panic::lock(&self.waker).wake();
         }
-        self.rebind.store(true, Ordering::Release);
-        let _ = runeengine::panic::lock(&self.waker).wake();
+        for child in runeengine::panic::lock(&self.children).iter() {
+            child.maintain();
+        }
     }
 
     /// Wait until every forwarder in the tree has delivered its
@@ -489,11 +507,33 @@ impl SessionHost {
     }
 
     pub(crate) fn release_children(&self, sessions: &[i64]) {
-        let mut children = runeengine::panic::lock(&self.children);
-        children.retain(|child| {
-            child.release_children(sessions);
-            !sessions.contains(&child.session) || child.has_clients()
-        });
+        let mut removed = Vec::new();
+        {
+            let mut children = runeengine::panic::lock(&self.children);
+            let mut i = 0;
+            while i < children.len() {
+                children[i].release_children(sessions);
+                if sessions.contains(&children[i].session) && !children[i].has_clients() {
+                    removed.push(children.swap_remove(i));
+                } else {
+                    i += 1;
+                }
+            }
+        }
+        if !removed.is_empty() {
+            let dead_ids: std::collections::HashSet<i64> =
+                removed.iter().map(|c| c.session).collect();
+            // Drop each removed child's event sender first so its forward_thread
+            // exits immediately when joined below.
+            runeengine::panic::lock(&self.siblings).retain(|(sid, _)| !dead_ids.contains(sid));
+            for child in removed {
+                let fwd = runeengine::panic::lock(&child.forward_thread).take();
+                drop(child);
+                if let Some(thread) = fwd {
+                    let _ = thread.join();
+                }
+            }
+        }
     }
 
     pub(crate) fn owns_clients(&self, session: i64) -> bool {
@@ -508,11 +548,31 @@ impl SessionHost {
         }
     }
 
-    pub(crate) fn start(
+    #[cfg(test)]
+    pub(crate) fn start_with_ui(
         session: i64,
         msg_tx: Sender<crate::ui::Msg>,
         incoming: Receiver<Event>,
     ) -> Result<(SessionHost, Receiver<Event>), NotStarted> {
+        let (ui_tx, ui_rx) = channel();
+        let host = Self::start_inner(session, msg_tx, incoming, Some(ui_tx))?;
+        Ok((host, ui_rx))
+    }
+
+    pub(crate) fn start(
+        session: i64,
+        msg_tx: Sender<crate::ui::Msg>,
+        incoming: Receiver<Event>,
+    ) -> Result<SessionHost, NotStarted> {
+        Self::start_inner(session, msg_tx, incoming, None)
+    }
+
+    fn start_inner(
+        session: i64,
+        msg_tx: Sender<crate::ui::Msg>,
+        incoming: Receiver<Event>,
+        ui_tx: Option<Sender<Event>>,
+    ) -> Result<SessionHost, NotStarted> {
         let path = session_socket_path(session)?;
         // The lock the build before this one held, handed on across its exec,
         // or a new one: the session is never without an owner in between.
@@ -580,12 +640,10 @@ impl SessionHost {
         let connections = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let live_turn = Arc::new(Mutex::new(LiveTurnState::default()));
         let children = Arc::new(Mutex::new(Vec::new()));
-        let siblings: Arc<Mutex<Vec<Sender<Event>>>> = Arc::new(Mutex::new(Vec::new()));
+        let siblings: SiblingHosts = Arc::new(Mutex::new(Vec::new()));
         let pending_open = Arc::new(Mutex::new(std::collections::HashSet::new()));
         // Which window asked for which request: its ack goes to that window only.
         let owners: Arc<Mutex<std::collections::HashMap<u64, u64>>> = Arc::default();
-
-        let (ui_tx, ui_rx) = channel();
 
         let forward_thread = {
             let links = Arc::clone(&links);
@@ -596,6 +654,7 @@ impl SessionHost {
             let pending_open = Arc::clone(&pending_open);
             let owners = Arc::clone(&owners);
             let msg_tx = msg_tx.clone();
+            let ui_tx = ui_tx;
             std::thread::Builder::new()
                 .name(format!("rune-host-events-{session}"))
                 .spawn(move || {
@@ -620,10 +679,10 @@ impl SessionHost {
                                     let path = session_socket_path(child_id);
                                     if !path.as_ref().map(|p| p.exists()).unwrap_or(false) {
                                         let (child_tx, child_rx) = channel();
-                                        if let Ok((child, _)) =
+                                        if let Ok(child) =
                                             SessionHost::start(child_id, msg_tx.clone(), child_rx)
                                         {
-                                            new_child = Some((child_tx, child));
+                                            new_child = Some((child_id, child_tx, child));
                                         }
                                     }
                                 }
@@ -636,9 +695,9 @@ impl SessionHost {
                         if let Some(owner) = event.session() {
                             if owner != session {
                                 let mut siblings = runeengine::panic::lock(&siblings);
-                                siblings.retain(|tx| tx.send(event.clone()).is_ok());
-                                if let Some((child_tx, child)) = new_child {
-                                    siblings.push(child_tx);
+                                siblings.retain(|(_, tx)| tx.send(event.clone()).is_ok());
+                                if let Some((child_id, child_tx, child)) = new_child {
+                                    siblings.push((child_id, child_tx));
                                     runeengine::panic::lock(&children).push(child);
                                 }
                                 continue;
@@ -651,17 +710,21 @@ impl SessionHost {
                         // created a child is not that child's to show.
                         let requester = match &event {
                             Event::Ack { id, .. } => {
-                                let owner = runeengine::panic::lock(&owners).remove(id);
+                                let owner = if *id == 0 {
+                                    None
+                                } else {
+                                    runeengine::panic::lock(&owners).remove(id)
+                                };
                                 if owner.is_none() {
                                     let mut siblings = runeengine::panic::lock(&siblings);
-                                    siblings.retain(|tx| tx.send(event.clone()).is_ok());
+                                    siblings.retain(|(_, tx)| tx.send(event.clone()).is_ok());
                                 }
                                 owner
                             }
                             _ => None,
                         };
-                        if let Some((child_tx, child)) = new_child {
-                            runeengine::panic::lock(&siblings).push(child_tx);
+                        if let Some((child_id, child_tx, child)) = new_child {
+                            runeengine::panic::lock(&siblings).push((child_id, child_tx));
                             runeengine::panic::lock(&children).push(child);
                         }
                         let upgrading = matches!(event, Event::HostUpgrading { .. });
@@ -671,7 +734,9 @@ impl SessionHost {
                             Event::Done { .. } => st.active_turn = None,
                             _ => {}
                         }
-                        let _ = ui_tx.send(event.clone());
+                        if let Some(ui_tx) = &ui_tx {
+                            let _ = ui_tx.send(event.clone());
+                        }
                         if let Some(line) = line_of(&event) {
                             let mut held = runeengine::panic::lock(&links);
                             match requester {
@@ -734,14 +799,35 @@ impl SessionHost {
                                 if !rebind.swap(false, Ordering::AcqRel) {
                                     continue;
                                 }
-                                let Ok((fresh, identity)) = rebind_socket(&accept_path, &key)
-                                else {
+                                let mut rebound = None;
+                                for attempt in 0..5 {
+                                    if !active.load(Ordering::Acquire) {
+                                        break;
+                                    }
+                                    match rebind_socket(&accept_path, &key)
+                                        .and_then(|(fresh, identity)| {
+                                            let woken = fresh.try_clone()?;
+                                            Ok((fresh, identity, woken))
+                                        }) {
+                                        Ok(ok) => {
+                                            rebound = Some(ok);
+                                            break;
+                                        }
+                                        Err(why) => {
+                                            eprintln!(
+                                                "rune: session #{session} rebind attempt {} failed: {why}",
+                                                attempt + 1
+                                            );
+                                            std::thread::sleep(std::time::Duration::from_millis(
+                                                100 * (attempt + 1),
+                                            ));
+                                        }
+                                    }
+                                }
+                                let Some((fresh, identity, woken)) = rebound else {
                                     break;
                                 };
                                 *runeengine::panic::lock(&socket_identity) = identity;
-                                let Ok(woken) = fresh.try_clone() else {
-                                    break;
-                                };
                                 *runeengine::panic::lock(&waker) = woken;
                                 listener = fresh;
                                 continue;
@@ -773,26 +859,24 @@ impl SessionHost {
                 .map_err(|e| e.to_string())?
         };
 
-        Ok((
-            SessionHost {
-                session,
-                key,
-                socket_path: Mutex::new(path),
-                socket_identity,
-                ownership: Some(ownership),
-                waker,
-                rebind,
-                accept_thread: Some(accept_thread),
-                forward_thread: Mutex::new(Some(forward_thread)),
-                active,
-                alive,
-                connections,
-                children,
-                pending_open,
-                live_turn,
-            },
-            ui_rx,
-        ))
+        Ok(SessionHost {
+            session,
+            key,
+            socket_path: Mutex::new(path),
+            socket_identity,
+            ownership: Some(ownership),
+            waker,
+            rebind,
+            accept_thread: Some(accept_thread),
+            forward_thread: Mutex::new(Some(forward_thread)),
+            active,
+            alive,
+            connections,
+            children,
+            siblings,
+            pending_open,
+            live_turn,
+        })
     }
 }
 
@@ -801,6 +885,7 @@ struct Reader {
     session: i64,
     link: u64,
     own: Queue,
+    links: Arc<Mutex<Vec<Link>>>,
     msg_tx: Sender<crate::ui::Msg>,
     pending_open: Arc<Mutex<std::collections::HashSet<u64>>>,
     active: Arc<AtomicBool>,
@@ -854,7 +939,9 @@ fn admit(a: Admission) {
             Presented::Hello(_) => return answer(access::refused_line()),
             Presented::Other => {
                 if a.unadmitted.fetch_add(1, Ordering::AcqRel) < MAX_UNADMITTED {
-                    let _ = a.client.set_read_timeout(None);
+                    let _ = a
+                        .client
+                        .set_read_timeout(Some(std::time::Duration::from_secs(5)));
                     answer_older_window(&a.client, first, reader);
                 }
                 a.unadmitted.fetch_sub(1, Ordering::AcqRel);
@@ -882,6 +969,7 @@ fn admit(a: Admission) {
                 session: a.session,
                 link: a.link,
                 own,
+                links: Arc::clone(&a.links),
                 msg_tx: a.msg_tx,
                 pending_open: a.pending_open,
                 active: a.active,
@@ -951,12 +1039,21 @@ fn answer_older_window(client: &LocalStream, first: String, reader: BufReader<Lo
 fn serve(r: Reader, reader: BufReader<LocalStream>) {
     {
         struct ConnGuard {
+            link: u64,
+            links: Arc<Mutex<Vec<Link>>>,
+            owners: Arc<Mutex<std::collections::HashMap<u64, u64>>>,
             count: Arc<std::sync::atomic::AtomicUsize>,
             sender: Sender<crate::ui::Msg>,
             session: i64,
         }
         impl Drop for ConnGuard {
             fn drop(&mut self) {
+                runeengine::panic::lock(&self.owners).retain(|_, owner| *owner != self.link);
+                let mut links = runeengine::panic::lock(&self.links);
+                if let Some(at) = links.iter().position(|l| l.id == self.link) {
+                    links.remove(at).finish();
+                }
+                drop(links);
                 if self.count.fetch_sub(1, Ordering::AcqRel) == 1 {
                     let _ = self
                         .sender
@@ -965,6 +1062,9 @@ fn serve(r: Reader, reader: BufReader<LocalStream>) {
             }
         }
         let _guard = ConnGuard {
+            link: r.link,
+            links: Arc::clone(&r.links),
+            owners: Arc::clone(&r.owners),
             count: Arc::clone(&r.connections),
             sender: r.msg_tx.clone(),
             session: r.session,
@@ -1034,7 +1134,9 @@ fn serve(r: Reader, reader: BufReader<LocalStream>) {
             if matches!(cmd, Command::SessionOpen { fresh: true, .. }) {
                 runeengine::panic::lock(&r.pending_open).insert(request);
             }
-            runeengine::panic::lock(&r.owners).insert(request, r.link);
+            if request != 0 {
+                runeengine::panic::lock(&r.owners).insert(request, r.link);
+            }
             if r.msg_tx.send(crate::ui::Msg::RemoteCommand(cmd)).is_err() {
                 break;
             }
@@ -1046,6 +1148,7 @@ impl Drop for SessionHost {
     fn drop(&mut self) {
         self.active.store(false, Ordering::Release);
         self.alive.store(false, Ordering::Release);
+        runeengine::panic::lock(&self.siblings).clear();
         runeengine::panic::lock(&self.children).clear();
         // Wake blocking accept, then join before releasing exclusive ownership.
         let path = runeengine::panic::lock(&self.socket_path).clone();
@@ -1078,7 +1181,7 @@ mod tests {
         let session = 987_669;
         let (msg_tx, _msg_rx) = channel();
         let (_event_tx, event_rx) = channel();
-        let (host, _ui_rx) = SessionHost::start(session, msg_tx, event_rx).unwrap();
+        let host = SessionHost::start(session, msg_tx, event_rx).unwrap();
         let path = session_socket_path(session).unwrap();
         assert!(LocalStream::connect(&path).is_ok());
         host.retire();
@@ -1095,7 +1198,7 @@ mod tests {
         // The successor binds the session's path as if nothing had been there.
         let (msg_tx, _msg_rx) = channel();
         let (_event_tx, event_rx) = channel();
-        let (next, _ui_rx) = SessionHost::start(session, msg_tx, event_rx).unwrap();
+        let next = SessionHost::start(session, msg_tx, event_rx).unwrap();
         assert!(LocalStream::connect(&path).is_ok());
         drop(next);
     }
@@ -1109,7 +1212,7 @@ mod tests {
         let session = 987_671;
         let (msg_tx, _msg_rx) = channel();
         let (_event_tx, event_rx) = channel();
-        let (host, _ui_rx) = SessionHost::start(session, msg_tx, event_rx).unwrap();
+        let host = SessionHost::start(session, msg_tx, event_rx).unwrap();
         let path = session_socket_path(session).unwrap();
         std::fs::remove_file(&path).unwrap();
         let (done_tx, done_rx) = channel();
@@ -1130,7 +1233,7 @@ mod tests {
         let session = 987_661;
         let (msg_tx, msg_rx) = channel();
         let (_event_tx, event_rx) = channel();
-        let (host, _ui_rx) = SessionHost::start(session, msg_tx, event_rx).unwrap();
+        let host = SessionHost::start(session, msg_tx, event_rx).unwrap();
         {
             let _admission = runeengine::panic::lock(&ADMISSION_GATE);
             assert!(!host.has_clients());
@@ -1141,6 +1244,7 @@ mod tests {
                 id: 1,
                 session,
                 call: None,
+                compact_only: false,
             });
             assert!(events.recv_timeout(Duration::from_secs(2)).is_err());
         }
@@ -1162,7 +1266,7 @@ mod tests {
         let _ = std::fs::remove_file(&key_path);
         let (msg_tx, _msg_rx) = channel();
         let (_event_tx, event_rx) = channel();
-        let (host, _ui_rx) = SessionHost::start(session, msg_tx, event_rx).unwrap();
+        let host = SessionHost::start(session, msg_tx, event_rx).unwrap();
         assert!(LocalStream::connect(&path).is_ok(), "the host listens");
 
         // Both files go out from under the running host, as they did in the
@@ -1217,7 +1321,7 @@ mod tests {
         let session = 987_670;
         let (msg_tx, msg_rx) = channel();
         let (_event_tx, event_rx) = channel();
-        let (host, _ui_rx) = SessionHost::start(session, msg_tx, event_rx).unwrap();
+        let host = SessionHost::start(session, msg_tx, event_rx).unwrap();
         let (client, events) = SessionClient::connect(session).unwrap();
         // A first command proves the window was admitted.
         client
@@ -1225,6 +1329,7 @@ mod tests {
                 id: 1,
                 session,
                 call: None,
+                compact_only: false,
             })
             .unwrap();
         assert!(matches!(
@@ -1240,6 +1345,7 @@ mod tests {
                 id: 2,
                 session,
                 call: None,
+                compact_only: false,
             })
             .unwrap();
         let Event::Ack { id, ok, data, .. } = events.recv_timeout(Duration::from_secs(2)).unwrap()
@@ -1261,13 +1367,14 @@ mod tests {
         let session = 987_671;
         let (msg_tx, msg_rx) = channel();
         let (event_tx, event_rx) = channel();
-        let (host, _ui_rx) = SessionHost::start(session, msg_tx, event_rx).unwrap();
+        let host = SessionHost::start(session, msg_tx, event_rx).unwrap();
         let (client, events) = SessionClient::connect(session).unwrap();
         client
             .send(&Command::Cancel {
                 id: 7,
                 session,
                 call: None,
+                compact_only: false,
             })
             .unwrap();
         msg_rx.recv_timeout(Duration::from_secs(2)).unwrap();
@@ -1345,7 +1452,7 @@ mod tests {
         let session = 987_660;
         let (msg_tx, msg_rx) = channel();
         let (_event_tx, event_rx) = channel();
-        let (host, _ui_rx) = SessionHost::start(session, msg_tx, event_rx).unwrap();
+        let host = SessionHost::start(session, msg_tx, event_rx).unwrap();
         let (first, _first_events) = SessionClient::connect(session).unwrap();
         let (second, _second_events) = SessionClient::connect(session).unwrap();
         // A command barrier proves both connections have been accepted.
@@ -1354,6 +1461,7 @@ mod tests {
                 id: 1,
                 session,
                 call: None,
+                compact_only: false,
             })
             .unwrap();
         assert!(matches!(
@@ -1384,7 +1492,7 @@ mod tests {
         let session = 987_700;
         let (msg_tx, msg_rx) = channel();
         let (event_tx, event_rx) = channel();
-        let (host, _ui_rx) = SessionHost::start(session, msg_tx, event_rx).unwrap();
+        let host = SessionHost::start(session, msg_tx, event_rx).unwrap();
         let path = session_socket_path(session).unwrap();
         let lines = |stream: &LocalStream| {
             stream
@@ -1482,7 +1590,7 @@ mod tests {
         let session = 987_701;
         let (msg_tx, msg_rx) = channel();
         let (event_tx, event_rx) = channel();
-        let (host, _ui_rx) = SessionHost::start(session, msg_tx, event_rx).unwrap();
+        let host = SessionHost::start(session, msg_tx, event_rx).unwrap();
         let path = session_socket_path(session).unwrap();
         let mut old = LocalStream::connect(&path).unwrap();
         writeln!(
@@ -1577,7 +1685,7 @@ mod tests {
         let started = SessionHost::start(session, msg_tx, event_rx);
         release.join().unwrap();
         let host = match started {
-            Ok((host, _ui_rx)) => host,
+            Ok(host) => host,
             Err(error) => panic!("a transient holder was taken for another host: {error}"),
         };
         assert!(
@@ -1601,7 +1709,7 @@ mod tests {
         };
 
         // Out of a retiring host: dropping the host releases nothing.
-        let (mut first, _ui) = start().unwrap();
+        let mut first = start().unwrap();
         let handed = first.hand_over_ownership();
         assert_eq!(handed.len(), 1);
         drop(first);
@@ -1624,7 +1732,7 @@ mod tests {
             session,
             fd: hand_on(held.into_file()).unwrap(),
         }]);
-        let (next, _ui) = start().unwrap();
+        let next = start().unwrap();
         assert!(matches!(start(), Err(NotStarted::Owned)));
         drop(next);
         assert!(exclusive(&lock, Wait::No).is_ok(), "released when it ends");
@@ -1650,7 +1758,7 @@ mod tests {
         let (msg_tx, msg_rx) = channel();
         let (event_tx, event_rx) = channel();
 
-        let (host, ui_rx) = SessionHost::start(session, msg_tx, event_rx).unwrap();
+        let (host, ui_rx) = SessionHost::start_with_ui(session, msg_tx, event_rx).unwrap();
         let (client, client_rx) = SessionClient::connect(session).unwrap();
 
         client
@@ -1658,6 +1766,7 @@ mod tests {
                 id: 42,
                 session,
                 call: None,
+                compact_only: false,
             })
             .unwrap();
 
@@ -1697,7 +1806,7 @@ mod tests {
         let child_id = 987_652;
         let (msg_tx, _msg_rx) = channel();
         let (event_tx, event_rx) = channel();
-        let (parent, _ui_rx) = SessionHost::start(parent_id, msg_tx, event_rx).unwrap();
+        let parent = SessionHost::start(parent_id, msg_tx, event_rx).unwrap();
         parent.register_open(42);
         event_tx
             .send(Event::Ack {
@@ -1750,13 +1859,14 @@ mod tests {
         let session = 987_653;
         let (msg_tx, msg_rx) = channel();
         let (_event_tx, event_rx) = channel();
-        let (host, _ui_rx) = SessionHost::start(session, msg_tx, event_rx).unwrap();
+        let host = SessionHost::start(session, msg_tx, event_rx).unwrap();
         let (client, _rx) = SessionClient::connect(session).unwrap();
         client
             .send(&Command::Cancel {
                 id: 1,
                 session: session + 1,
                 call: None,
+                compact_only: false,
             })
             .unwrap();
         client
@@ -1772,6 +1882,7 @@ mod tests {
                 id: 3,
                 session,
                 call: None,
+                compact_only: false,
             })
             .unwrap();
         assert!(matches!(
@@ -1792,7 +1903,7 @@ mod tests {
         let (msg_tx, _msg_rx) = channel();
         let (event_tx, event_rx) = channel();
 
-        let (host, _ui_rx) = SessionHost::start(session, msg_tx, event_rx).unwrap();
+        let host = SessionHost::start(session, msg_tx, event_rx).unwrap();
         event_tx
             .send(Event::Text {
                 session,
@@ -1825,7 +1936,7 @@ mod tests {
         let next = 998_992;
         let (msg_tx, msg_rx) = channel();
         let (event_tx, event_rx) = channel();
-        let (host, old_ui) = SessionHost::start(old, msg_tx, event_rx).unwrap();
+        let (host, old_ui) = SessionHost::start_with_ui(old, msg_tx, event_rx).unwrap();
         let (moving, moving_rx) = SessionClient::connect(old).unwrap();
         let (watcher, watcher_rx) = SessionClient::connect(old).unwrap();
         watcher
@@ -1971,7 +2082,7 @@ mod tests {
         let (msg_tx, msg_rx) = channel();
         let (event_tx, event_rx) = channel();
 
-        let (root_host, _root_ui) = SessionHost::start(root_id, msg_tx, event_rx).unwrap();
+        let root_host = SessionHost::start(root_id, msg_tx, event_rx).unwrap();
         let (root_client, root_rx) = SessionClient::connect(root_id).unwrap();
 
         // 1. Root client opens child 1
@@ -2136,5 +2247,131 @@ mod tests {
         drop(child_1_client);
         drop(root_client);
         drop(root_host);
+    }
+
+    fn run_in_isolated_process(exact_test_name: &str) -> bool {
+        if std::env::var_os("RUNE_STRESS_ISOLATED").is_some() {
+            return false;
+        }
+        let exe = std::env::current_exe().expect("test binary path");
+        let status = std::process::Command::new(exe)
+            .args(["--exact", exact_test_name, "--nocapture"])
+            .env("RUNE_STRESS_ISOLATED", "1")
+            .status()
+            .expect("spawn isolated stress test");
+        assert!(
+            status.success(),
+            "isolated stress test {exact_test_name} failed: {status}"
+        );
+        true
+    }
+
+    #[test]
+    fn stress_shells_polling_and_host_fanout_stays_under_128_mib() {
+        if run_in_isolated_process(
+            "session_ipc::tests::stress_shells_polling_and_host_fanout_stays_under_128_mib",
+        ) {
+            return;
+        }
+        const RSS_LIMIT: u64 = 128 * 1024 * 1024;
+        const SLOPE_LIMIT: i64 = 5 * 1024 * 1024;
+        let session = 987_780;
+        let (msg_tx, msg_rx) = channel();
+        let (event_tx, event_rx) = channel();
+        let host = SessionHost::start(session, msg_tx, event_rx).unwrap();
+        let (client, client_rx) = SessionClient::connect(session).unwrap();
+        let reader = std::thread::spawn(move || {
+            let mut got = 0usize;
+            while client_rx.recv_timeout(Duration::from_millis(500)).is_ok() {
+                got += 1;
+            }
+            got
+        });
+        let mut baseline = None;
+        for batch in 0..20 {
+            for i in 0..200 {
+                event_tx
+                    .send(Event::Title {
+                        session,
+                        title: format!("b{batch}-t{i}"),
+                    })
+                    .unwrap();
+            }
+            let _ = client.send(&Command::SessionShells {
+                id: (batch + 1) as u64,
+                session,
+                open: Some(vec![]),
+            });
+            while msg_rx.try_recv().is_ok() {}
+            if batch == 4 {
+                baseline = runeengine::platform::process_rss_bytes();
+            }
+        }
+        drop(event_tx);
+        drop(client);
+        let received = reader.join().unwrap();
+        drop(host);
+        assert!(received > 0);
+        if let Some(rss) = runeengine::platform::process_rss_bytes() {
+            let slope = baseline.map_or(0, |b| rss as i64 - b as i64);
+            eprintln!(
+                "stress_shells_polling_and_host_fanout RSS: {:.2} MiB, slope: {:.2} MiB, received: {received}",
+                rss as f64 / (1024.0 * 1024.0),
+                slope as f64 / (1024.0 * 1024.0)
+            );
+            assert!(rss <= RSS_LIMIT, "RSS {rss} exceeded 128 MiB cap");
+            assert!(slope <= SLOPE_LIMIT, "leak slope {slope} exceeded 5 MiB");
+        }
+    }
+
+    #[test]
+    fn stress_multi_client_connect_disconnect_and_backlog_cleanup() {
+        if run_in_isolated_process(
+            "session_ipc::tests::stress_multi_client_connect_disconnect_and_backlog_cleanup",
+        ) {
+            return;
+        }
+        const RSS_LIMIT: u64 = 128 * 1024 * 1024;
+        const SLOPE_LIMIT: i64 = 5 * 1024 * 1024;
+        let session = 987_781;
+        let (msg_tx, msg_rx) = channel();
+        let (_event_tx, event_rx) = channel();
+        let host = SessionHost::start(session, msg_tx, event_rx).unwrap();
+        let mut baseline = None;
+        for i in 0..40 {
+            let (client, _rx) = SessionClient::connect(session).unwrap();
+            client
+                .send(&Command::Cancel {
+                    id: (i + 1) as u64,
+                    session,
+                    call: None,
+                    compact_only: false,
+                })
+                .unwrap();
+            let _ = msg_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+            drop(client);
+            if i == 9 {
+                baseline = runeengine::platform::process_rss_bytes();
+            }
+        }
+        let until = std::time::Instant::now() + Duration::from_secs(2);
+        while host.has_clients() && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            !host.has_clients(),
+            "all disconnected clients must be cleaned up"
+        );
+        drop(host);
+        if let Some(rss) = runeengine::platform::process_rss_bytes() {
+            let slope = baseline.map_or(0, |b| rss as i64 - b as i64);
+            eprintln!(
+                "stress_multi_client_connect_disconnect RSS: {:.2} MiB, slope: {:.2} MiB",
+                rss as f64 / (1024.0 * 1024.0),
+                slope as f64 / (1024.0 * 1024.0)
+            );
+            assert!(rss <= RSS_LIMIT, "RSS {rss} exceeded 128 MiB cap");
+            assert!(slope <= SLOPE_LIMIT, "leak slope {slope} exceeded 5 MiB");
+        }
     }
 }

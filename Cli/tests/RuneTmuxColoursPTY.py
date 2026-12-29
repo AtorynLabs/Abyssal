@@ -5,7 +5,7 @@
 tmux translates every colour for each terminal attached to it, by what that
 terminal says it is. One attached as `xterm` (eight colours; `docker exec -it`
 without `-e TERM`) turned Rune's amber 256-colour inks into plain red — the
-SeaDrive console, 2026-10-21 — while Rune, reading tmux's own `TERM`
+web console, 2026-10-21 — while Rune, reading tmux's own `TERM`
 (`tmux-256color`), went on sending 256 colours. Rune now asks tmux what is
 attached: watched as `xterm` it picks the nearest of sixteen itself (amber
 stays a yellow, `93`); watched as `xterm-256color` it keeps its 256 colours.

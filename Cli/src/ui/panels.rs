@@ -523,14 +523,12 @@ fn sub_agents_document(app: &App, width: usize) -> super::panel_view::Document {
 
             let mut logs_sink = super::draw::Sink::default();
             heading_into(&mut logs_sink, "  ", "WORKER LOGS", width.saturating_sub(4));
-            match std::fs::read_to_string(&sa.log_path) {
+            match read_log_tail(&sa.log_path, 80, 64 * 1024) {
                 Ok(raw_logs) if raw_logs.trim().is_empty() => {
                     logs_sink.push(format!("  {MUTED}(no log lines written yet){RESET}"));
                 }
                 Ok(raw_logs) => {
-                    let lines: Vec<&str> = raw_logs.lines().collect();
-                    let start = lines.len().saturating_sub(80);
-                    for line in &lines[start..] {
+                    for line in raw_logs.lines() {
                         logs_sink.extend(paragraph(line, MUTED, 2, width));
                     }
                 }
@@ -1575,13 +1573,15 @@ fn shells_document(app: &App, width: usize) -> super::panel_view::Document {
         if app.shell_open.contains(entry.task_id.as_str()) {
             let max_avail = width.saturating_sub(6).max(24);
             let closed_width = max_avail.min(76);
-            let cmd_clean = entry.command.replace(['\r', '\n'], " ↵ ");
-            let cmd_plain = ansi::plain(&cmd_clean);
             let prompt_prefix = format!("{} ", entry.prompt);
             let prompt_w = ansi::width(&prompt_prefix);
+            let syntax =
+                runeengine::shell::ShellInfo::new(std::path::Path::new(&entry.shell)).syntax();
 
             let mut max_content_w = ansi::width(&entry.shell) + 6;
-            max_content_w = max_content_w.max(prompt_w + ansi::width(&cmd_plain));
+            for line in entry.command.lines() {
+                max_content_w = max_content_w.max(prompt_w + ansi::width(&ansi::plain(line)));
+            }
             if let Some(note) = &entry.capture_note {
                 for line in note.lines() {
                     max_content_w = max_content_w.max(ansi::width(&ansi::plain(line)));
@@ -1598,16 +1598,24 @@ fn shells_document(app: &App, width: usize) -> super::panel_view::Document {
 
             let box_w = (max_content_w + 4).clamp(closed_width, max_avail);
             let box_inner = box_w.saturating_sub(4);
+            let command_width = box_inner.saturating_sub(prompt_w).max(1);
             let header = ansi::truncate(&entry.shell, box_w.saturating_sub(6));
             body.chrome(format!("    {}", super::draw::box_top(&header, box_w)), hit);
-            let cmd_lines: Vec<String> =
-                ansi::wrap(&format!("{prompt_prefix}{cmd_plain}"), box_inner.max(8));
-            for (idx, line) in cmd_lines.into_iter().enumerate() {
-                body.boxed("    ", &format!("{ACCENT}{line}{RESET}"), box_inner, hit);
-                if idx == 0 {
-                    if let Some(span) = body.copy.last_mut().and_then(|spans| spans.first_mut()) {
-                        span.columns.start = (span.columns.start + prompt_w).min(span.columns.end);
-                    }
+            let cmd_rows = super::highlight::source_rows(syntax, &entry.command, command_width);
+            for (idx, row) in cmd_rows.into_iter().enumerate() {
+                let prefix = if idx == 0 {
+                    format!("{ACCENT}{}{RESET} ", entry.prompt)
+                } else {
+                    " ".repeat(prompt_w)
+                };
+                body.boxed(
+                    "    ",
+                    &format!("{prefix}{TEXT}{row}{RESET}"),
+                    box_inner,
+                    hit,
+                );
+                if let Some(span) = body.copy.last_mut().and_then(|spans| spans.first_mut()) {
+                    span.columns.start = (span.columns.start + prompt_w).min(span.columns.end);
                 }
             }
             body.chrome(format!("    {}", super::draw::box_divider(box_w)), hit);
@@ -1722,6 +1730,7 @@ fn shells_wheel(app: &mut App, up: bool, multiplier: usize) {
     };
     let doc = document(app, width);
     let len = doc.sink.lines.len();
+    app.panel_view.sync_rows(len, viewport);
     let top = len
         .saturating_sub(viewport)
         .saturating_sub(app.panel_view.scroll);
@@ -1734,9 +1743,6 @@ fn shells_wheel(app: &mut App, up: bool, multiplier: usize) {
         let mut any_open_past_line = false;
         let mut any_open_above_top = false;
         for (i, entry) in entries.iter().enumerate() {
-            if !app.shell_open.contains(entry.task_id.as_str()) {
-                continue;
-            }
             let Some(span) = doc.span_rows(&format!("shell:{}", entry.task_id)) else {
                 continue;
             };
@@ -1744,7 +1750,16 @@ fn shells_wheel(app: &mut App, up: bool, multiplier: usize) {
             if i == at && !on_screen {
                 selected_offscreen = true;
             }
-            if on_screen && (span.end.saturating_sub(top) as f64) > line {
+            if !app.shell_open.contains(entry.task_id.as_str()) {
+                continue;
+            }
+            let overlap = span
+                .end
+                .min(top + viewport)
+                .saturating_sub(span.start.max(top));
+            if on_screen
+                && ((span.end.saturating_sub(top) as f64) > line || (overlap as f64) >= line)
+            {
                 any_open_past_line = true;
             }
             if span.start < top && span.end > top {
@@ -1752,7 +1767,7 @@ fn shells_wheel(app: &mut App, up: bool, multiplier: usize) {
             }
         }
         if up {
-            selected_offscreen || any_open_above_top
+            top > 0 && (selected_offscreen || any_open_above_top || any_open_past_line)
         } else {
             selected_offscreen || any_open_past_line
         }
@@ -1774,7 +1789,7 @@ fn shells_wheel(app: &mut App, up: bool, multiplier: usize) {
             let moved = len
                 .saturating_sub(viewport)
                 .saturating_sub(app.panel_view.scroll);
-            if !should_scroll_screen(moved) {
+            if !up && !should_scroll_screen(moved) {
                 choose_shell_smooth(app, up, multiplier, entries.len(), &doc, moved, viewport);
             }
         }
@@ -1810,7 +1825,7 @@ fn choose_shell_smooth(
             .get(to)
             .and_then(|e| doc.span_rows(&format!("shell:{}", e.task_id)))
             .is_some_and(|span| span.start >= top && span.start < top + viewport);
-        if !visible {
+        if !visible && !up {
             app.panel_view.reveal();
         }
     }
@@ -2022,6 +2037,29 @@ pub fn key(app: &mut App, key: &Key, d: &mut Driver) -> bool {
         }
     }
     false
+}
+
+/// Read at most the trailing `max_bytes` of a log file and return up to the
+/// last `max_lines` complete lines, avoiding unbounded whole-file reads per frame.
+fn read_log_tail(path: &str, max_lines: usize, max_bytes: u64) -> std::io::Result<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::File::open(path)?;
+    let len = file.metadata()?.len();
+    let offset = len.saturating_sub(max_bytes);
+    if offset > 0 {
+        file.seek(SeekFrom::Start(offset))?;
+    }
+    let mut buf = Vec::new();
+    file.read_to_end(&mut buf)?;
+    let text = String::from_utf8_lossy(&buf);
+    let mut lines: Vec<&str> = text.lines().collect();
+    if offset > 0 && !lines.is_empty() {
+        lines.remove(0);
+    }
+    if lines.len() > max_lines {
+        lines.drain(..lines.len() - max_lines);
+    }
+    Ok(lines.join("\n"))
 }
 
 #[cfg(test)]
@@ -3324,6 +3362,88 @@ mod tests {
         assert!(!key(&mut app, &Key::Char('c'), &mut d));
         assert!(key(&mut app, &Key::Alt('o'), &mut d));
         assert!(key(&mut app, &Key::Alt('k'), &mut d));
+        d.engine.shutdown();
+    }
+
+    #[test]
+    fn open_shell_multiline_renders_without_arrow_marker() {
+        let mut app = configured();
+        app.panel = Panel::Shells;
+        app.shells_detail = vec![serde_json::json!({
+            "task_id": "bg-multi",
+            "shell": "bash",
+            "prompt": "$",
+            "command": "echo line1\necho line2\necho line3",
+            "pid": 1234,
+            "status": "running",
+            "started_at": 1000,
+            "tail": "line1\nline2",
+        })];
+        app.shell_open.insert("bg-multi".into());
+        let doc = document(&app, 80);
+        let plain: String = doc
+            .sink
+            .lines
+            .iter()
+            .map(|l| ansi::plain(l))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            !plain.contains('↵'),
+            "expanded /shells command must not collapse newlines to ↵: {plain}"
+        );
+        assert!(plain.contains("echo line1"));
+        assert!(plain.contains("echo line2"));
+        assert!(plain.contains("echo line3"));
+    }
+
+    #[test]
+    fn shell_wheel_up_scrolls_screen_without_snapping_to_bottom() {
+        let mut d = super::super::test_driver("shells-wheel-up");
+        let mut app = configured();
+        app.panel = Panel::Shells;
+        app.terminal_rows = 20;
+        let big_tail = (0..80)
+            .map(|i| format!("output line {i}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        app.shells_detail = vec![serde_json::json!({
+            "task_id": "bg-tall",
+            "shell": "bash",
+            "prompt": "$",
+            "command": "tail -f app.log",
+            "pid": 4321,
+            "status": "running",
+            "started_at": 5000,
+            "tail": big_tail,
+        })];
+        app.shell_open.insert("bg-tall".into());
+        let doc = document(&app, 80);
+        let _ = app.panel_view.top(Panel::Shells, &doc, 80, 16);
+        // `/shells` opens at the top (`from_top = true`); scroll to bottom first.
+        app.panel_view.scroll_by(false, usize::MAX);
+        let _ = app.panel_view.top(Panel::Shells, &doc, 80, 16);
+        assert_eq!(app.panel_view.scroll, 0);
+        wheel(&mut app, true, 2, &mut d);
+        let _ = app.panel_view.top(Panel::Shells, &doc, 80, 16);
+        assert!(
+            app.panel_view.scroll > 0 && app.panel_view.scrolled_up(),
+            "wheel-up on tall open shell must scroll screen up and stay scrolled_up"
+        );
+        let after_up = app.panel_view.scroll;
+        // Live output growth must keep the reader anchored instead of snapping back to 0.
+        let updated = format!(
+            "{}\noutput line 80\noutput line 81",
+            app.shells_detail[0]["tail"].as_str().unwrap()
+        );
+        app.shells_detail[0]["tail"] = serde_json::Value::String(updated);
+        let doc2 = document(&app, 80);
+        let _ = app.panel_view.top(Panel::Shells, &doc2, 80, 16);
+        assert!(
+            app.panel_view.scroll >= after_up && app.panel_view.scrolled_up(),
+            "live output append must preserve scroll position (was {after_up}, now {})",
+            app.panel_view.scroll
+        );
         d.engine.shutdown();
     }
 }

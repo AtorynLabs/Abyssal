@@ -88,6 +88,40 @@ pub struct Waiting {
 /// Everything else — a rate limit, out of credit, a refused key, a dropped
 /// stream, a server error — spends one attempt of the key in use and moves to
 /// the next key once that key's own allowance is gone (owner, 2026-11-07).
+/// True when a provider error indicates exhausted account credit, billing, or
+/// hard quota (HTTP 402 or HTTP 429 with exhaustion language), so retries fail
+/// fast after at most one attempt per key instead of burning `max_attempts`.
+pub fn is_credit_exhausted(e: &Error) -> bool {
+    let Error::Rejected {
+        status,
+        message,
+        raw_body,
+    } = e
+    else {
+        return false;
+    };
+    if *status == 402 {
+        return true;
+    }
+    if *status != 429 {
+        return false;
+    }
+    let hay = format!("{message} {}", raw_body.as_deref().unwrap_or("")).to_ascii_lowercase();
+    [
+        "insufficient_quota",
+        "insufficient balance",
+        "out of credits",
+        "credit balance",
+        "billing",
+        "quota exceeded",
+        "exceeded your current quota",
+        "payment required",
+        "resource exhausted",
+    ]
+    .iter()
+    .any(|needle| hay.contains(needle))
+}
+
 fn final_failure(e: &Error) -> bool {
     matches!(
         e,
@@ -246,6 +280,7 @@ pub fn run<T>(
         }
         save_carry_progress(total, ordinal, &spent, Duration::ZERO, None);
     }
+    let mut exhausted_keys: std::collections::HashSet<String> = std::collections::HashSet::new();
     loop {
         let error = match attempt() {
             Ok(value) => {
@@ -266,17 +301,27 @@ pub fn run<T>(
         let failure = one_line(&error.to_string());
         let raw_failure = error.raw_log_payload();
         let (used, _, keys) = front(settings, secret);
-        let count = spent.entry(used.clone().unwrap_or_default()).or_insert(0);
-        *count += 1;
-        // A key that has spent its whole allowance hands over now: a fresh key
-        // has nothing to wait out, and waiting before it would only delay the
-        // answer. Waiting belongs between attempts on the same key.
-        let rotate = keys > 1 && *count >= per_key;
+        let used_key = used.clone().unwrap_or_default();
+        let credit_out = is_credit_exhausted(&error);
+        let rotate = if credit_out {
+            exhausted_keys.insert(used_key.clone());
+            if keys > 1 && exhausted_keys.len() < keys as usize {
+                true
+            } else {
+                clear_carry_progress();
+                return Err(error);
+            }
+        } else {
+            let count = spent.entry(used_key.clone()).or_insert(0);
+            *count += 1;
+            keys > 1 && *count >= per_key
+        };
+        let count_slot = spent.entry(used_key).or_insert(0);
         let wait = if rotate {
             if let (Some(name), Some(value)) = (secret, used.as_deref()) {
                 panic::lock(settings).secrets.rotate(name, value);
             }
-            *count = 0;
+            *count_slot = 0;
             ordinal = ordinal % keys.max(1) + 1;
             Duration::ZERO
         } else {
@@ -285,7 +330,7 @@ pub fn run<T>(
 
         // What the next attempt will be, on the key it will use.
         let (_, label, keys) = front(settings, secret);
-        let attempt_no = if rotate { 1 } else { *count + 1 };
+        let attempt_no = if rotate { 1 } else { *count_slot + 1 };
         let snapshot = Waiting {
             attempt: attempt_no,
             per_key,
@@ -993,5 +1038,29 @@ mod tests {
         );
         assert!(carry.is_none(), "final failure clears carry progress");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn credit_exhausted_402_and_429_detected_and_fails_fast() {
+        assert!(is_credit_exhausted(&Error::Rejected {
+            status: 402,
+            message: "Payment required".into(),
+            raw_body: None,
+        }));
+        assert!(is_credit_exhausted(&Error::Rejected {
+            status: 429,
+            message: "insufficient_quota".into(),
+            raw_body: None,
+        }));
+        assert!(is_credit_exhausted(&Error::Rejected {
+            status: 429,
+            message: "Too many requests".into(),
+            raw_body: Some("{\"error\":\"credit balance too low\"}".into()),
+        }));
+        assert!(!is_credit_exhausted(&Error::Rejected {
+            status: 429,
+            message: "Rate limit exceeded, retry after 1s".into(),
+            raw_body: None,
+        }));
     }
 }

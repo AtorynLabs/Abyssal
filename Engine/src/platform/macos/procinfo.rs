@@ -143,6 +143,134 @@ pub(super) fn bsd_info(pid: libc::pid_t) -> Option<libc::proc_bsdinfo> {
     (got == size).then_some(info)
 }
 
+/// The machine's unique boot session UUID (`kern.bootsessionuuid`), immune to
+/// NTP clock steps during the same boot.
+pub fn boot_id() -> Option<String> {
+    let name = std::ffi::CString::new("kern.bootsessionuuid").ok()?;
+    let mut size: libc::size_t = 0;
+    if unsafe {
+        libc::sysctlbyname(
+            name.as_ptr(),
+            std::ptr::null_mut(),
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    } != 0
+        || size == 0
+    {
+        return None;
+    }
+    let mut buf = vec![0u8; size];
+    if unsafe {
+        libc::sysctlbyname(
+            name.as_ptr(),
+            buf.as_mut_ptr().cast(),
+            &mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    } != 0
+    {
+        return None;
+    }
+    while buf.last() == Some(&0) {
+        buf.pop();
+    }
+    let id = String::from_utf8(buf).ok()?;
+    let trimmed = id.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_string())
+}
+
+/// Current resident set size (RSS) of this process in bytes.
+pub fn process_rss_bytes() -> Option<u64> {
+    let pid = libc::pid_t::try_from(std::process::id()).ok()?;
+    let mut info: libc::proc_taskinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<libc::proc_taskinfo>() as libc::c_int;
+    let got = unsafe {
+        libc::proc_pidinfo(
+            pid,
+            libc::PROC_PIDTASKINFO,
+            0,
+            (&mut info as *mut libc::proc_taskinfo).cast(),
+            size,
+        )
+    };
+    (got == size).then_some(info.pti_resident_size)
+}
+
+/// macOS allocator handles zone trimming automatically.
+pub fn trim_heap() {}
+
+/// Lightweight handle tracking a workspace directory via `O_EVTONLY | O_DIRECTORY | O_CLOEXEC`
+/// so a live rename is reported via `fcntl(F_GETPATH)`.
+pub struct WorkspaceHandle {
+    original: std::path::PathBuf,
+    identity: Option<crate::platform::FileIdentity>,
+    fd: Option<std::os::fd::OwnedFd>,
+}
+
+impl WorkspaceHandle {
+    pub fn open(path: &std::path::Path) -> Self {
+        use std::os::fd::FromRawFd;
+        let original = crate::platform::canonical(path).unwrap_or_else(|_| path.to_path_buf());
+        let identity = crate::platform::FileIdentity::of_path(&original).ok();
+        let fd = std::ffi::CString::new(original.as_os_str().as_encoded_bytes())
+            .ok()
+            .and_then(|cpath| {
+                let raw = unsafe {
+                    libc::open(
+                        cpath.as_ptr(),
+                        libc::O_EVTONLY | libc::O_DIRECTORY | libc::O_CLOEXEC,
+                    )
+                };
+                (raw >= 0).then(|| unsafe { std::os::fd::OwnedFd::from_raw_fd(raw) })
+            });
+        Self {
+            original,
+            identity,
+            fd,
+        }
+    }
+
+    pub fn original(&self) -> &std::path::Path {
+        &self.original
+    }
+
+    pub fn check(&self) -> crate::platform::WorkspaceState {
+        use std::ffi::CStr;
+        use std::os::fd::AsRawFd;
+        let Some(fd) = &self.fd else {
+            return if self.original.is_dir() {
+                crate::platform::WorkspaceState::Same
+            } else {
+                crate::platform::WorkspaceState::Missing
+            };
+        };
+        let mut buf = [0 as libc::c_char; libc::PATH_MAX as usize];
+        if unsafe { libc::fcntl(fd.as_raw_fd(), libc::F_GETPATH, buf.as_mut_ptr()) } < 0 {
+            return crate::platform::WorkspaceState::Missing;
+        }
+        let path_bytes = unsafe { CStr::from_ptr(buf.as_ptr()) }.to_bytes();
+        let current = std::path::PathBuf::from(
+            <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(path_bytes),
+        );
+        if !current.is_dir() {
+            return crate::platform::WorkspaceState::Missing;
+        }
+        if let Some(id) = self.identity {
+            if crate::platform::FileIdentity::of_path(&current).ok() != Some(id) {
+                return crate::platform::WorkspaceState::Missing;
+            }
+        }
+        if current == self.original {
+            crate::platform::WorkspaceState::Same
+        } else {
+            crate::platform::WorkspaceState::Moved(current)
+        }
+    }
+}
+
 /// When this machine started: nothing a process of an earlier boot left can
 /// still be in use. `None` when the system does not say.
 pub fn boot_time() -> Option<std::time::SystemTime> {

@@ -1774,6 +1774,7 @@ fn cancelling_stops_the_turn() {
                     id: 8,
                     session: h.session,
                     call: None,
+                    compact_only: false,
                 });
                 cancelled = true;
             }
@@ -1838,6 +1839,7 @@ fn steer_persists_as_user_turn_when_cancelled_and_is_remembered_in_next_chat() {
                     id: 11,
                     session: h.session,
                     call: None,
+                    compact_only: false,
                 });
                 cancelled = true;
             }
@@ -4132,6 +4134,7 @@ fn one_runaway_command_can_be_stopped_without_abandoning_the_turn() {
                     id: 140,
                     session: h.session,
                     call: Some("s1".into()),
+                    compact_only: false,
                 });
             }
             _ => {}
@@ -4212,6 +4215,7 @@ fn stopping_a_call_that_has_no_partial_result_reports_it_as_stopped() {
                 id: 145,
                 session: h.session,
                 call: Some("s1".into()),
+                compact_only: false,
             });
         }
         let done = matches!(event, Event::Done { .. });
@@ -4251,6 +4255,7 @@ fn cancelling_a_call_that_is_not_running_is_not_an_error() {
         id: 141,
         session: h.session,
         call: Some("never-existed".into()),
+        compact_only: false,
     });
     assert_eq!(wait_for_ack(&h.events, 141)["stopped"], json!("nothing"));
 
@@ -4258,6 +4263,7 @@ fn cancelling_a_call_that_is_not_running_is_not_an_error() {
         id: 142,
         session: h.session,
         call: None,
+        compact_only: false,
     });
     assert_eq!(wait_for_ack(&h.events, 142)["stopped"], json!("turn"));
 }
@@ -5419,6 +5425,7 @@ fn a_call_the_frontend_started_can_be_stopped_by_its_id() {
                     id: 81,
                     session: h.session,
                     call: Some(id),
+                    compact_only: false,
                 });
             }
             Event::Ack {
@@ -5487,6 +5494,7 @@ fn abandoning_a_turn_still_answers_the_call_it_left_behind() {
                     id: 8,
                     session: h.session,
                     call: None,
+                    compact_only: false,
                 });
                 cancelled = true;
             }
@@ -8246,6 +8254,7 @@ fn mcp_elicitation_uses_real_validated_user_input_and_cancel_stops_the_server() 
                     id: 935,
                     session: h.session,
                     call: Some(id),
+                    compact_only: false,
                 });
             }
             Event::ToolResult { ok, .. } => {
@@ -9937,6 +9946,7 @@ fn configure_model_while_turn_runs_never_deadlocks_and_cancel_stops_instantly() 
         id: 752,
         session: h.session,
         call: None,
+        compact_only: false,
     });
     let ack_cancel = wait_for_ack(&h.events, 752);
     assert_eq!(ack_cancel["stopped"], json!("turn"));
@@ -10604,7 +10614,7 @@ fn switching_back_during_http_retry_rebuilds_the_actual_request() {
 /// handed the model `…/Application/Studi` and `o/Cli` as two lines, 31 times.
 #[test]
 fn a_long_line_reaches_the_model_whole_however_narrow_the_terminal() {
-    let path = "/home/noire/Project/Clode/Application/Studio/Cli/src/ui/draw.rs";
+    let path = "/home/user/Project/App/Cli/src/ui/draw.rs";
     let mut h = harness(
         "terminal-logical-lines",
         json!({"responses": [
@@ -11629,6 +11639,7 @@ fn manual_compaction_reports_work_and_queued_prompts_resume_without_reopening() 
                 id: 984,
                 session: h.session,
                 call: None,
+                compact_only: false,
             });
         } else {
             release.send(()).unwrap();
@@ -14461,6 +14472,7 @@ fn a_failed_compaction_cancel_or_unavailable_stops_without_a_hidden_retry() {
                             id: 3,
                             session: h.session,
                             call: None,
+                            compact_only: false,
                         });
                     } else {
                         h.engine.handle(Command::QuestionsReply {
@@ -17619,6 +17631,7 @@ fn lifecycle_events_are_recorded_in_session_logs() {
                 id: 53,
                 session: h.session,
                 call: None,
+                compact_only: false,
             });
             break;
         }

@@ -3,7 +3,7 @@
 //!
 //! # One canonical shape, translated once per dialect
 //!
-//! This is the Clode server's arrangement, ported: every attachment becomes a
+//! This is the earlier server arrangement, ported: every attachment becomes a
 //! neutral part — a MIME type and some bytes — and each provider translates that
 //! into its own wire format at the last moment
 //! (`Server/services/Cipher/CipherComponent/xAIProvider.js::_partsToOpenAIContent`

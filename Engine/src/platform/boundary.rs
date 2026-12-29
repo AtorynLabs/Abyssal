@@ -139,3 +139,42 @@ fn the_scanner_tells_os_code_from_prose_and_data() {
         );
     }
 }
+
+/// Guard against leaking developer home paths or internal-only project names
+/// into tracked Rust source files and tests.
+#[test]
+fn source_contains_no_personal_or_internal_paths() {
+    let engine = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let root = engine.parent().expect("the engine sits in the workspace");
+    let forbidden = [
+        concat!("/home/", "noire"),
+        concat!("Atoryn", "Bugs"),
+        concat!("Sea", "Drive"),
+        concat!("Mon", "crom"),
+        concat!("Wes", "Term"),
+        concat!("clode", "core"),
+    ];
+    let mut files = Vec::new();
+    for dir in ["Engine/src", "Engine/tests", "Cli/src"] {
+        sources(&root.join(dir), Path::new(""), &mut files);
+    }
+    let mut hits = Vec::new();
+    for path in files {
+        let rel = path.strip_prefix(root).unwrap().to_string_lossy();
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        for (line_no, line) in text.lines().enumerate() {
+            for needle in forbidden {
+                if line.contains(needle) {
+                    hits.push(format!("{rel}:{}: leaked `{needle}`", line_no + 1));
+                }
+            }
+        }
+    }
+    assert!(
+        hits.is_empty(),
+        "personal/internal path leak found in source:\n{}",
+        hits.join("\n")
+    );
+}

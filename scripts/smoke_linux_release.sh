@@ -10,7 +10,7 @@
 # says what the file asks for; this says the systems give it. Needs Docker.
 #
 #   gnu   CentOS 7 (glibc 2.17, the floor), Debian 11 (2.31), Debian 12 (2.36,
-#         the SeaDrive console that could not start 0.7.7), Ubuntu 24.04,
+#         the web console that could not start 0.7.7), Ubuntu 24.04,
 #         and Alpine with its glibc compatibility layer left out: it must
 #         refuse there, not crash half way.
 #   musl  the same systems, every one of which must run it, Alpine and

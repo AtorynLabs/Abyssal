@@ -250,8 +250,8 @@ impl Tool for TerminalUse {
         let target_dir = ctx.jail.root().to_path_buf();
         if !target_dir.is_dir() {
             return Err(Error::invalid(format!(
-                "directory {} is not a directory",
-                ctx.jail.display(&target_dir)
+                "Workspace directory '{}' no longer exists (it may have been moved or renamed).",
+                target_dir.display()
             )));
         }
 

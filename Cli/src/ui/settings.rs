@@ -2369,6 +2369,18 @@ fn sampling_rows(app: &App) -> Vec<Row> {
                 .split('.')
                 .fold(&app.settings["configuration"], |v, k| &v[k]);
             let role = field.key.split('.').next().unwrap_or("");
+            if field.key == "compact.confirm" {
+                let curr = value.as_str().unwrap_or("overflow");
+                let disp = format!(
+                    "{} · overflow, always, never",
+                    fixed_pill(curr, &["overflow", "always", "never"])
+                );
+                out.push(
+                    Row::new(Kind::Edit(Field::Global(field.key.into())), field.key, disp)
+                        .help(field.help),
+                );
+                continue;
+            }
             if field.key.ends_with(".thinking") {
                 let (p_name, m_id, _, _) = aux_model_spec(app, role);
                 let info = app.lookup_model_info(&p_name, &m_id);
@@ -5261,6 +5273,19 @@ fn layout(
 /// longest value, "Already connected".
 const ADD_SERVICE_VALUE: usize = 17;
 
+/// Shared column widths for `Settings > Connections` header and data rows so
+/// both align identically at every terminal width `>= 48`.
+fn connections_columns(width: usize) -> (usize, usize) {
+    let name = if width >= 100 {
+        32
+    } else if width >= 70 {
+        26
+    } else {
+        22
+    };
+    (name, 28)
+}
+
 fn draw_row(row: &Row, selected: bool, width: usize, split_override: Option<usize>) -> Vec<String> {
     let label = safe(&row.label);
     // `value` is our own trusted markup on tabular rows (status dots carry
@@ -5291,11 +5316,18 @@ fn draw_row(row: &Row, selected: bool, width: usize, split_override: Option<usiz
         return lines;
     }
     if matches!(row.kind, Kind::Fact) && label == "Provider" && row.note == "Serves" {
+        if width < 48 {
+            return vec![
+                format!("  {MUTED}{label} · {value} · Serves{RESET}"),
+                String::new(),
+            ];
+        }
+        let (split_name, split_badge) = connections_columns(width);
         return vec![
             format!(
                 "  {MUTED}{}  {}  Serves{RESET}",
-                ansi::pad(&label, 22),
-                ansi::pad(&value, 28)
+                ansi::pad(&label, split_name),
+                ansi::pad(&value, split_badge)
             ),
             String::new(),
         ];
@@ -5336,22 +5368,16 @@ fn draw_row(row: &Row, selected: bool, width: usize, split_override: Option<usiz
         );
 
     let mut lines = if is_tabular && width >= 48 {
-        let base_split_name = if width >= 100 {
-            32
-        } else if width >= 70 {
-            26
-        } else {
-            22
-        };
+        let (base_split_name, base_split_badge) = connections_columns(width);
         let split_name = if selected {
             base_split_name.max(ansi::width(&label))
         } else {
             base_split_name
         };
         let split_badge = if selected {
-            28.max(ansi::width(&value))
+            base_split_badge.max(ansi::width(&value))
         } else {
-            28
+            base_split_badge
         };
         let name_col = if selected {
             ansi::pad(&label, split_name)
@@ -6712,6 +6738,28 @@ fn key_inner(app: &mut App, key: &Key, keyboard: bool, d: &mut Driver) -> bool {
         }
         Key::Left | Key::Right
             if rows(app).get(app.preferences.location.row).is_some_and(
+                |r| matches!(&r.kind, Kind::Edit(Field::Global(k)) if k == "compact.confirm"),
+            ) =>
+        {
+            const CHOICES: [&str; 3] = ["overflow", "always", "never"];
+            let curr = app.settings["configuration"]["compact"]["confirm"]
+                .as_str()
+                .unwrap_or("overflow");
+            let at = CHOICES
+                .iter()
+                .position(|c| c.eq_ignore_ascii_case(curr))
+                .unwrap_or(0);
+            let next = if *key == Key::Right {
+                (at + 1) % CHOICES.len()
+            } else {
+                (at + CHOICES.len() - 1) % CHOICES.len()
+            };
+            if next != at {
+                schedule_apply(app, "config.compact.confirm", CHOICES[next]);
+            }
+        }
+        Key::Left | Key::Right
+            if rows(app).get(app.preferences.location.row).is_some_and(
                 |r| matches!(&r.kind, Kind::Edit(Field::Global(k)) if k.ends_with(".thinking")),
             ) =>
         {
@@ -7599,7 +7647,9 @@ fn open_editor(app: &mut App, field: Field, row: &Row) {
             let is_bool_field = runeengine::settings::configuration::FIELDS.iter().any(|f| {
                 f.key == key && matches!(f.kind, runeengine::settings::configuration::Kind::Bool)
             });
-            if key.ends_with(".thinking") {
+            if key == "compact.confirm" {
+                choices = vec!["overflow".into(), "always".into(), "never".into()];
+            } else if key.ends_with(".thinking") {
                 let role = key.split('.').next().unwrap_or("");
                 choices = aux_thinking_choices(app, role);
                 if choices.is_empty() {
@@ -7619,7 +7669,9 @@ fn open_editor(app: &mut App, field: Field, row: &Row) {
                     .map(String::from)
                     .collect();
             }
-            if key.ends_with(".thinking") {
+            if key == "compact.confirm" {
+                value.as_str().unwrap_or("overflow").to_string()
+            } else if key.ends_with(".thinking") {
                 let role = key.split('.').next().unwrap_or("");
                 aux_thinking_current(app, role, value, &choices)
             } else if value.is_null() {
@@ -8351,6 +8403,19 @@ fn save_editor(app: &mut App, d: &mut Driver) {
                 .find(|f| f.key == key);
             let field_kind = field_def.map(|f| f.kind);
 
+            if key == "compact.confirm" {
+                let lower = trimmed.to_ascii_lowercase();
+                if !["overflow", "always", "never"].contains(&lower.as_str()) {
+                    notice(
+                        app,
+                        "compact.confirm must be overflow, always or never.",
+                        Tone::Warning,
+                    );
+                    return;
+                }
+                apply(app, "config.compact.confirm", &lower, d);
+                return;
+            }
             if key.ends_with(".thinking") {
                 let val = if trimmed.is_empty()
                     || trimmed.eq_ignore_ascii_case("null")
@@ -14568,5 +14633,42 @@ mod tests {
             "a fast notch must move three rows"
         );
         d.engine.shutdown();
+    }
+
+    #[test]
+    fn connections_columns_aligns_header_and_rows_across_widths() {
+        for width in [40usize, 60, 80, 100, 140] {
+            let header = Row {
+                background: theme::palette().bg,
+                color_depth: ansi::depth(),
+                kind: Kind::Fact,
+                label: "Provider".into(),
+                value: "Status".into(),
+                note: "Serves".into(),
+                help: String::new(),
+            };
+            let item = Row {
+                background: theme::palette().bg,
+                color_depth: ansi::depth(),
+                kind: Kind::Navigate(Page::Provider("OpenAI".into())),
+                label: "OpenAI".into(),
+                value: "[ Connected ]".into(),
+                note: String::new(),
+                help: String::new(),
+            };
+            let h_lines = draw_row(&header, false, width, None);
+            let r_lines = draw_row(&item, false, width, None);
+            let hp = ansi::plain(&h_lines[0]);
+            let rp = ansi::plain(&r_lines[0]);
+            if width >= 48 {
+                assert_eq!(
+                    hp.find("Status"),
+                    rp.find("[ Connected ]"),
+                    "width {width}: header/row mismatch:\n{hp}\n{rp}"
+                );
+            } else {
+                assert!(hp.contains("Provider") && hp.contains("Status"));
+            }
+        }
     }
 }

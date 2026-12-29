@@ -942,6 +942,7 @@ fn cancelled_queued_manual_submission_tells_model_it_was_cancelled_on_next_promp
                     id: 804,
                     session: h.session,
                     call: None,
+                    compact_only: false,
                 });
                 queued = true;
             }

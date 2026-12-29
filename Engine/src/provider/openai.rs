@@ -754,7 +754,7 @@ fn usage_of(value: &Value) -> Option<Chunk> {
 /// openers, and treating one as content produces a stray event per chunk.
 /// One user turn as OpenAI content blocks.
 ///
-/// The chain is the Clode server's, in the same order and for the same reasons
+/// The chain is the earlier chain, in the same order and for the same reasons
 /// (`CipherAIService.buildContents`): tagged attachments first, in upload order,
 /// then the user's text. Each dialect only translates the canonical parts.
 fn user_parts(

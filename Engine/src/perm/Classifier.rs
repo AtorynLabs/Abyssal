@@ -497,6 +497,7 @@ pub(crate) fn take(
     id: &str,
     name: &str,
     args: &Value,
+    model_settings: &crate::settings::ModelSettings,
 ) -> Result<Option<Ticket>> {
     let config = configuration(rt)?;
     if excluded(&config, name) {
@@ -508,7 +509,7 @@ pub(crate) fn take(
         return Ok(None);
     };
     if !panic::lock(&st.classifier).pending.contains_key(id) {
-        prepare(rt, st, turn, &st.settings(), &[Call { id, name, args }])?;
+        prepare(rt, st, turn, model_settings, &[Call { id, name, args }])?;
     }
     let ticket = panic::lock(&st.classifier)
         .pending
@@ -524,7 +525,7 @@ pub(crate) fn take(
     }
     let history = panic::lock(&rt.db).history_shared(st.id)?;
     if ticket.context != context_digest(&history, &config) {
-        prepare(rt, st, turn, &st.settings(), &[Call { id, name, args }])?;
+        prepare(rt, st, turn, model_settings, &[Call { id, name, args }])?;
         let next = panic::lock(&st.classifier)
             .pending
             .remove(id)

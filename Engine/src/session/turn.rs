@@ -1083,7 +1083,18 @@ fn drive(
     panic::lock(&rt.settings).reload_providers();
     panic::lock(&rt.settings).reload_secrets();
     st.capabilities.refresh()?;
-    st.rebuild_sandbox();
+    if st.rebuild_sandbox() {
+        let sandbox = st.sandbox();
+        let _ = rt.events.send(crate::proto::Event::Session {
+            session: st.id,
+            project: st.project.clone(),
+            mode: st.mode().as_str().to_string(),
+            confined: st.mode().confines(),
+            sandbox: sandbox.report().clone(),
+            classifier: crate::perm::classifier::session_status(rt, st)
+                .unwrap_or(serde_json::Value::Null),
+        });
+    }
     // The session's classifier policy is the file as its first work found
     // it, whatever the mode (owner, 2026-10-13); later edits wait for a reload.
     crate::perm::classifier::pin(rt, st);
@@ -1132,6 +1143,13 @@ fn drive(
             return Ok((StopReason::Cancelled, turn));
         }
 
+        // Stop immediately before spending an API call if the workspace moved
+        // or disappeared; the host's watcher will prompt to relocate in place.
+        if !matches!(st.check_workspace(), crate::platform::WorkspaceState::Same) {
+            st.request_cancel_because("workspace moved");
+            return Ok((StopReason::Cancelled, turn));
+        }
+
         // Another Rune process wrote rune.toml: every knob this turn reads —
         // limits, policy, enabled skills and MCP servers — must honour it from
         // this round on, exactly as a change made in this window does. Gated on
@@ -1170,7 +1188,18 @@ fn drive(
         st.reseed_services(crate::engine::standing_services(&rt.db, &st.project));
         // After both: a refresh above may have changed the skill roots, and a
         // tool in the last round may have created the MCP media root.
-        st.sync_sandbox();
+        if st.sync_sandbox() {
+            let sandbox = st.sandbox();
+            let _ = rt.events.send(crate::proto::Event::Session {
+                session: st.id,
+                project: st.project.clone(),
+                mode: st.mode().as_str().to_string(),
+                confined: st.mode().confines(),
+                sandbox: sandbox.report().clone(),
+                classifier: crate::perm::classifier::session_status(rt, st)
+                    .unwrap_or(serde_json::Value::Null),
+            });
+        }
 
         // Drain any steer / notification / `!` manual shell that arrived before
         // building this request (only after tools, retry restart,
@@ -1205,7 +1234,7 @@ fn drive(
         // the newly selected provider/model AND its generation parameters together.
         // This snapshot also owns the accounting and tool-policy context for the
         // response, even if the user changes the selection again while it streams.
-        let settings = st.settings();
+        let mut settings = st.settings();
         // Before the request is built, not after it fails: a transcript that has
         // outgrown the model's window is rejected outright, and the rejection
         // arrives after the call was already paid for. A summariser that fails
@@ -1217,14 +1246,15 @@ fn drive(
         // and the request is built from them. Dropped with this round, so the
         // next append extends the store's copy in place.
         let mut transcript = panic::lock(&rt.db).history_shared(st.id)?;
-        let mut compaction = compact::maybe_compact_with(
-            rt,
-            st,
-            &settings,
-            &system,
-            force || overflow_rejection.is_some(),
-            &transcript,
-        );
+        let initial_trigger = if force {
+            compact::Trigger::Manual
+        } else if overflow_rejection.is_some() {
+            compact::Trigger::Overflow
+        } else {
+            compact::Trigger::Threshold
+        };
+        let mut compaction =
+            compact::maybe_compact_for(rt, st, &settings, &system, initial_trigger, &transcript);
         loop {
             match compaction {
                 // A compaction is the sanctioned prefix reset: the next request
@@ -1253,15 +1283,25 @@ fn drive(
                         (!raw.trim().is_empty()).then(|| serde_json::json!({ "raw": raw })),
                     );
                     match compact::ask_retry(rt, st, &e) {
-                        // Asked for again on purpose: due or not by the
-                        // estimate, it was due when it failed.
+                        // Asked for again on purpose: reload configuration and
+                        // session model settings first so switching model or
+                        // key while paused takes effect immediately.
                         compact::Retry::Again => {
-                            compaction = compact::maybe_compact_with(
+                            let _ = rt.limits.config.reload_if_changed();
+                            if let Ok(Some(json)) = panic::lock(&rt.db).settings_json(st.id) {
+                                if let Ok(db_settings) =
+                                    serde_json::from_str::<crate::settings::ModelSettings>(&json)
+                                {
+                                    st.set_settings(db_settings);
+                                }
+                            }
+                            settings = st.settings();
+                            compaction = compact::maybe_compact_for(
                                 rt,
                                 st,
                                 &settings,
                                 &system,
-                                true,
+                                compact::Trigger::Manual,
                                 &transcript,
                             )
                         }
@@ -2019,10 +2059,11 @@ fn drive(
                         &call.name,
                         &call.args,
                         call.refusal.take(),
+                        &settings,
                     );
                     vec![settle_and_report_call(rt, st, call, batch_times[0], result)]
                 }
-                _ => run_together(rt, st, turn, batch, &batch_times),
+                _ => run_together(rt, st, turn, batch, &batch_times, &settings),
             };
             for ((call, times), settled) in batch.iter().zip(batch_times).zip(settled_batch) {
                 let SettledCall {
@@ -2230,6 +2271,7 @@ fn run_together(
     turn: i64,
     batch: &[PlannedCall],
     batch_times: &[usize],
+    model_settings: &crate::settings::ModelSettings,
 ) -> Vec<SettledCall> {
     let width = batch.len();
     let announced: Vec<std::sync::Mutex<Option<Result<call::PreAnnounced<'_>>>>> = batch
@@ -2254,7 +2296,14 @@ fn run_together(
                 let result = match pre {
                     Some(Ok(pre)) => panic::catch(&call.name, || {
                         call::run_announced_alongside(
-                            rt, st, turn, &call.id, &call.name, &call.args, pre,
+                            rt,
+                            st,
+                            turn,
+                            &call.id,
+                            &call.name,
+                            &call.args,
+                            pre,
+                            model_settings,
                         )
                     })
                     .unwrap_or_else(Err),
@@ -2508,6 +2557,21 @@ fn settle_media(
         }
         if let Some(att) = out.get_mut(i).and_then(|m| m.media.get_mut(index)) {
             att.evicted = true;
+            if att.name.starts_with("shot_")
+                && att.mime == "image/png"
+                && (att.path.contains("/computer_use/") || att.path.contains("\\computer_use\\"))
+            {
+                let p = std::path::Path::new(&att.path);
+                let inside_session_shots = st
+                    .results
+                    .parent()
+                    .unwrap_or(&st.results)
+                    .join("tools_result")
+                    .join("computer_use");
+                if p.starts_with(&inside_session_shots) {
+                    let _ = std::fs::remove_file(p);
+                }
+            }
             evicted_names.push(att.name.clone());
         }
     }

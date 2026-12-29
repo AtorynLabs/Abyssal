@@ -377,6 +377,11 @@
    "default": 2000,
    "kind": "Count(100,1000000)"
   },
+  "compact.confirm": {
+   "document": "auxiliary/compact.md",
+   "default": "overflow",
+   "kind": "Text"
+  },
   "sub_agent.models": {
    "document": "auxiliary/sub-agent.md",
    "default": [],

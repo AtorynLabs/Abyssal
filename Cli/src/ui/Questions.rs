@@ -492,14 +492,28 @@ pub fn key(app: &mut App, key: &Key, driver: &mut Driver) {
     if matches!(key, Key::Esc) {
         if let Some(state) = &mut app.questions {
             let now = Instant::now();
+            if app.key_is_repeat {
+                return;
+            }
+            let min_gap = if app.confirm_debounce {
+                std::time::Duration::from_millis(60)
+            } else {
+                std::time::Duration::ZERO
+            };
+            let max_gap = super::runtime_configuration().duration("ui.stop_lifetime");
+            let too_soon = state.esc_armed
+                && state
+                    .esc_armed_at
+                    .is_some_and(|at| now.saturating_duration_since(at) < min_gap);
             let armed = state.esc_armed
                 && state.esc_armed_at.is_some_and(|at| {
-                    now.duration_since(at)
-                        < super::runtime_configuration().duration("ui.stop_lifetime")
+                    let gap = now.saturating_duration_since(at);
+                    gap >= min_gap && gap < max_gap
                 });
             if armed {
                 state.esc_armed = false;
                 state.esc_armed_at = None;
+                app.esc_dismissed_at = Some(now);
                 let req = state.req.clone();
                 let Some(session) = app.session else {
                     return;
@@ -514,8 +528,9 @@ pub fn key(app: &mut App, key: &Key, driver: &mut Driver) {
                     id,
                     session,
                     call: None,
+                    compact_only: false,
                 });
-            } else {
+            } else if !too_soon {
                 state.esc_armed = true;
                 state.esc_armed_at = Some(now);
                 app.tick_footer(now);
@@ -540,6 +555,7 @@ pub fn key(app: &mut App, key: &Key, driver: &mut Driver) {
                 id,
                 session,
                 call: None,
+                compact_only: false,
             });
         }
         return;
