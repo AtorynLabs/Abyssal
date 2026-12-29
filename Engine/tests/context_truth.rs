@@ -91,6 +91,22 @@ fn drive(
                 decision: runeengine::proto::Decision::AllowOnce,
             });
         }
+        if let Event::QuestionsRequest { req, questions, .. } = &event {
+            let answers = questions
+                .iter()
+                .map(|q| runeengine::tools::questions::UserAnswer {
+                    id: q.id.clone(),
+                    selected: vec![q.options[0].id.clone()],
+                    custom: String::new(),
+                })
+                .collect();
+            engine.handle(Command::QuestionsReply {
+                id: 10,
+                session: id,
+                req: req.clone(),
+                reply: runeengine::tools::questions::Reply::Answered { answers },
+            });
+        }
         let done = matches!(event, Event::Done { .. });
         seen.push(event);
         if done {

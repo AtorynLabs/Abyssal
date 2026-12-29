@@ -288,17 +288,6 @@ pub fn key(app: &mut App, key: &Key, d: &mut Driver) -> bool {
                 return true;
             }
             let now = Instant::now();
-            let min_gap = if app.confirm_debounce {
-                Duration::from_millis(60)
-            } else {
-                Duration::ZERO
-            };
-            let too_soon = app.rewind_armed.as_ref().is_some_and(|arm| {
-                arm.turn == turn && now.saturating_duration_since(arm.at) < min_gap
-            });
-            if too_soon {
-                return true;
-            }
             let confirmed = app.rewind_armed.as_ref().is_some_and(|arm| {
                 arm.turn == turn && now.saturating_duration_since(arm.at) < CONFIRM
             });

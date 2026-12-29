@@ -89,7 +89,10 @@ impl Term {
         // Alternate screen, cursor hidden, bracketed paste, auto-wrap off.
         out.write_all(b"\x1b[?1049h\x1b[?25l\x1b[?2004h\x1b[?7l")?;
         #[cfg(not(test))]
-        if is_tty() && std::env::var("TERM").unwrap_or_default() != "dumb" {
+        if runeengine::platform::OS != runeengine::platform::Os::Windows
+            && is_tty()
+            && std::env::var("TERM").unwrap_or_default() != "dumb"
+        {
             let (vs16_widens, modern_wide, typed) = probe_emoji_widths(&mut out);
             super::ansi::set_emoji_widths(vs16_widens, modern_wide);
             if !typed.is_empty() {
@@ -341,7 +344,7 @@ pub fn wait_close_key() {
     let _ = original.apply(Typed::Keep);
 }
 
-/// Probe the terminal's rendered cell widths for VS16 (`U+26A0+U+FE0F`) and
+/// Probe the terminal's rendered cell widths for VS16 (`U+2139+U+FE0F`) and
 /// modern emoji (`U+1F6D1`) using CPR (`ESC [ 6 n`) with a strict 60 ms deadline
 /// per measurement. Returns `(vs16_widens, modern_wide, leftover_typed_bytes)`.
 #[cfg(not(test))]
@@ -360,7 +363,7 @@ fn probe_emoji_widths(out: &mut std::io::Stdout) -> (bool, bool, Vec<u8>) {
             let _ = out.flush();
             Some(end_col.saturating_sub(start_col))
         };
-    let vs16_widens = match measure("\u{26a0}\u{fe0f}", out, &mut leftover) {
+    let vs16_widens = match measure("\u{2139}\u{fe0f}", out, &mut leftover) {
         Some(1) => false,
         Some(2) => true,
         _ => true,

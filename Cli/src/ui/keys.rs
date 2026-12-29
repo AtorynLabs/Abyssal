@@ -2532,12 +2532,20 @@ impl App {
             let now = Instant::now();
             // Reject OS auto-repeat and rapid post-overlay bleed so holding Esc
             // in Settings/Panels/Questions/Permission never stops the AI turn.
-            if self.key_is_repeat
-                || (self.confirm_debounce
-                    && self.esc_dismissed_at.is_some_and(|at| {
-                        now.saturating_duration_since(at) < std::time::Duration::from_millis(250)
-                    }))
+            if self.key_is_repeat {
+                return;
+            }
+            if self.confirm_debounce
+                && self.esc_dismissed_at.is_some_and(|at| {
+                    now.saturating_duration_since(at) < std::time::Duration::from_millis(250)
+                })
             {
+                if self.esc_dismissed_at.is_some_and(|at| {
+                    now.saturating_duration_since(at) < std::time::Duration::from_millis(80)
+                }) {
+                    // Refresh cooldown on continuous legacy-terminal auto-repeat until released.
+                    self.esc_dismissed_at = Some(now);
+                }
                 return;
             }
             let min_gap = if self.confirm_debounce {

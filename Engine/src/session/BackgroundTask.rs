@@ -1346,7 +1346,7 @@ impl BackgroundTaskManager {
             }
         }
         const LIVE_PUBLISH_EVERY: Duration = Duration::from_millis(200);
-        let mut last_publish = Instant::now();
+        let mut last_publish: Option<Instant> = None;
         let mut dirty = false;
         while capture_note.is_none() {
             // Let go only of a task that still runs: one that has exited is
@@ -1381,7 +1381,7 @@ impl BackgroundTaskManager {
                     }
                     screen.feed(&crate::terminal_screen::decode_utf8(&mut carry, &buf[..n]));
                     dirty = true;
-                    if last_publish.elapsed() >= LIVE_PUBLISH_EVERY {
+                    if last_publish.is_none_or(|t| t.elapsed() >= LIVE_PUBLISH_EVERY) {
                         if let Err(note) = self.publish_output(
                             &task_id,
                             &mut file,
@@ -1393,12 +1393,12 @@ impl BackgroundTaskManager {
                             capture_note = Some(note);
                             break;
                         }
-                        last_publish = Instant::now();
+                        last_publish = Some(Instant::now());
                         dirty = false;
                     }
                 }
                 Ok(None) => {
-                    if dirty && last_publish.elapsed() >= LIVE_PUBLISH_EVERY {
+                    if dirty && last_publish.is_none_or(|t| t.elapsed() >= LIVE_PUBLISH_EVERY) {
                         if let Err(note) = self.publish_output(
                             &task_id,
                             &mut file,
@@ -1410,7 +1410,7 @@ impl BackgroundTaskManager {
                             capture_note = Some(note);
                             break;
                         }
-                        last_publish = Instant::now();
+                        last_publish = Some(Instant::now());
                         dirty = false;
                     }
                     if exited.is_none() {

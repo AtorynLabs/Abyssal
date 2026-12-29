@@ -13963,7 +13963,6 @@ fn a_persons_own_calls_tell_the_model_nothing() {
         Decision::AllowOnce,
     );
     let task = task_id_in(&launched);
-    std::thread::sleep(std::time::Duration::from_millis(300));
     // A person reads the log as a file; that reading is nobody else's news.
     let log = h
         .engine
@@ -13974,10 +13973,20 @@ fn a_persons_own_calls_tell_the_model_nothing() {
         .get(&task)
         .expect("the task is registered")
         .out_file;
-    assert!(
-        std::fs::read_to_string(&log).unwrap().contains("up"),
-        "the log is a file anyone may read"
-    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        if std::fs::read_to_string(&log)
+            .ok()
+            .is_some_and(|text| text.contains("up"))
+        {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the log is a file anyone may read"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    }
     assert!(
         notifications(&h).is_empty(),
         "a person's own reading writes no wake"

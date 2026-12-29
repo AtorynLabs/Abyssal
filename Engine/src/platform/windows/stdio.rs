@@ -129,7 +129,11 @@ fn take_input(records: &[INPUT_RECORD], typed: &mut Typed) {
                 }
                 let already_held = typed.held.contains(&unit);
                 for idx in 0..key.wRepeatCount.max(1) {
-                    let is_repeat = already_held || idx > 0;
+                    // Only hardware multi-repeat records (`wRepeatCount > 1`) emit
+                    // Kitty `:2` repeats; ConPTY delivers VT escape sequences as
+                    // synthetic key-down records without matching release records,
+                    // so `already_held` must never rewrite ESC/Enter/Ctrl+C.
+                    let is_repeat = idx > 0;
                     // Encode held repeats of 2-tap confirmation keys using the
                     // Kitty `:2` repeat marker so the single input decoder rejects
                     // them identically across all operating systems.
@@ -554,6 +558,28 @@ mod tests {
             &mut typed,
         );
         assert_eq!(text(typed), "\x1b[<64;1;1M\x1b[<73;1;1M");
+    }
+
+    #[test]
+    fn conpty_key_downs_without_release_preserve_vt_sequences_and_hardware_repeats_encode_kitty() {
+        let mut typed = typed();
+        let records = [
+            key(true, 0x1b, 1),
+            key(true, u16::from(b'['), 1),
+            key(true, u16::from(b'A'), 1),
+            key(true, 0x1b, 1),
+            key(true, u16::from(b'['), 1),
+            key(true, u16::from(b'A'), 1),
+            key(true, 0x0d, 1),
+            key(true, 0x0d, 1),
+            key(true, 0x1b, 3),
+            key(true, 0x0d, 2),
+        ];
+        take_input(&records, &mut typed);
+        assert_eq!(
+            text(typed),
+            "\x1b[A\x1b[A\r\r\x1b\x1b[27;1:2u\x1b[27;1:2u\r\x1b[13;1:2u"
+        );
     }
 
     #[test]

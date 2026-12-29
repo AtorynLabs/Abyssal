@@ -1144,8 +1144,11 @@ fn drive(
         }
 
         // Stop immediately before spending an API call if the workspace moved
-        // or disappeared; the host's watcher will prompt to relocate in place.
-        if !matches!(st.check_workspace(), crate::platform::WorkspaceState::Same) {
+        // (live rename); the host's watcher prompts to relocate in place.
+        if matches!(
+            st.check_workspace(),
+            crate::platform::WorkspaceState::Moved(_)
+        ) {
             st.request_cancel_because("workspace moved");
             return Ok((StopReason::Cancelled, turn));
         }
