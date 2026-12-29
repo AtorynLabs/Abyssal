@@ -9542,13 +9542,24 @@ mod wave3_tests {
             .cloned()
             .expect("the draft was saved under its project key");
         std::fs::create_dir_all(root.join("run")).unwrap();
+        let epoch = registry["epoch"].as_u64().unwrap_or(0);
         let write_signal = |generation: u64, revision: u64, session: Option<i64>| {
+            let meta = std::fs::metadata(root.join("drafts.json")).expect("drafts metadata");
+            let mtime_ns = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_nanos().min(u64::MAX as u128) as u64)
+                .unwrap_or(0);
             std::fs::write(
                 root.join("run").join(format!("{key}.gen")),
                 serde_json::to_vec(&json!({
                     "generation": generation,
                     "revision": revision,
                     "session": session,
+                    "epoch": epoch,
+                    "drafts_len": meta.len(),
+                    "drafts_mtime_ns": mtime_ns,
                 }))
                 .unwrap(),
             )

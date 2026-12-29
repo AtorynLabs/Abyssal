@@ -137,10 +137,7 @@ impl ConsoleMode {
     pub fn without_echo(&self) -> ConsoleMode {
         ConsoleMode {
             input: self.input & !ENABLE_ECHO_INPUT,
-            output: self.output
-                | ENABLE_PROCESSED_OUTPUT
-                | ENABLE_VIRTUAL_TERMINAL_PROCESSING
-                | DISABLE_NEWLINE_AUTO_RETURN,
+            output: self.output | ENABLE_PROCESSED_OUTPUT | ENABLE_VIRTUAL_TERMINAL_PROCESSING,
         }
     }
 
@@ -225,6 +222,19 @@ mod tests {
         );
         assert_ne!(raw.input & ENABLE_VIRTUAL_TERMINAL_INPUT, 0);
         assert_ne!(raw.output & ENABLE_VIRTUAL_TERMINAL_PROCESSING, 0);
+    }
+
+    #[test]
+    fn without_echo_enables_vt_without_disabling_newline_auto_return() {
+        let cooked = ConsoleMode {
+            input: ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT | ENABLE_PROCESSED_INPUT,
+            output: 0,
+        };
+        let mode = cooked.without_echo();
+        assert_eq!(mode.input & ENABLE_ECHO_INPUT, 0);
+        assert_ne!(mode.output & ENABLE_PROCESSED_OUTPUT, 0);
+        assert_ne!(mode.output & ENABLE_VIRTUAL_TERMINAL_PROCESSING, 0);
+        assert_eq!(mode.output & DISABLE_NEWLINE_AUTO_RETURN, 0);
     }
 
     /// The program's mouse: its records come, Quick Edit is off. The

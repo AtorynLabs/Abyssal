@@ -5362,16 +5362,37 @@ fn draw_row(row: &Row, selected: bool, width: usize, split_override: Option<usiz
     let weight = if selected { BOLD } else { "" };
     let mark = if selected { "❯" } else { " " };
     let is_key_row = matches!(row.kind, Kind::Edit(Field::RemoveKey(..)));
-    let is_tabular = (value.starts_with('[') && value.ends_with(']'))
-        || matches!(
-            row.kind,
-            Kind::Navigate(Page::Provider(_)) | Kind::Navigate(Page::AddProvider)
-        );
+    let is_provider_row = matches!(
+        row.kind,
+        Kind::Navigate(Page::Provider(_)) | Kind::Navigate(Page::AddProvider)
+    );
+    let is_bracketed = !is_provider_row && value.starts_with('[') && value.ends_with(']');
 
-    let mut lines = if is_tabular && width >= 60 {
-        let (split_name, split_badge) = connections_columns(width);
-        let name_col = ansi::pad(&ansi::truncate(&label, split_name), split_name);
-        let badge_col = ansi::pad(&ansi::truncate(&value, split_badge), split_badge);
+    let mut lines = if (is_provider_row && width >= 60) || (is_bracketed && width >= 48) {
+        let (base_name, base_badge) = connections_columns(width);
+        let (split_name, split_badge) = if is_provider_row {
+            (base_name, base_badge)
+        } else {
+            let name_w = if selected {
+                base_name.max(ansi::width(&label))
+            } else {
+                base_name
+            };
+            let badge_floor = base_badge.max(28);
+            let max_badge = width.saturating_sub(name_w + 6).max(badge_floor);
+            let badge_w = badge_floor.max(ansi::width(&value).min(max_badge));
+            (name_w, badge_w)
+        };
+        let name_col = if is_bracketed && selected {
+            ansi::pad(&label, split_name)
+        } else {
+            ansi::pad(&ansi::truncate(&label, split_name), split_name)
+        };
+        let badge_col = if is_bracketed && selected {
+            ansi::pad(&value, split_badge)
+        } else {
+            ansi::pad(&ansi::truncate(&value, split_badge), split_badge)
+        };
         let arrow = if matches!(row.kind, Kind::Navigate(_))
             && !value.ends_with('→')
             && !value.contains('→')
@@ -14680,5 +14701,19 @@ mod tests {
                 assert!(hp.contains("Provider") && hp.contains("Keys") && hp.contains("State"));
             }
         }
+        let url_row = Row {
+            background: theme::palette().bg,
+            color_depth: ansi::depth(),
+            kind: Kind::Fact,
+            label: "API base URL".into(),
+            value: "[ https://api.moonshot.ai ↵ ]".into(),
+            note: "Empty uses the provider's preset endpoint.".into(),
+            help: String::new(),
+        };
+        let url_plain = ansi::plain(&draw_row(&url_row, false, 120, None)[0]);
+        assert!(
+            url_plain.contains("https://api.moonshot.ai") && url_plain.contains(']'),
+            "unselected bracketed URL row must not truncate at width 120: {url_plain}"
+        );
     }
 }
