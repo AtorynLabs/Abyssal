@@ -57,6 +57,7 @@ impl App {
         self.panel != Panel::Settings
             && self.session_picker.is_none()
             && self.questions.is_none()
+            && self.workspace_wizard.is_none()
             && self.mcp_input.is_none()
             && self.pending.is_none()
     }

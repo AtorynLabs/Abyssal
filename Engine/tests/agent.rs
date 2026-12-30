@@ -2335,27 +2335,79 @@ fn auto_asks_before_a_command_that_nothing_would_confine() {
     }
 
     std::fs::remove_dir_all(&h.project).unwrap();
-    h.engine.poll_workspaces();
-    let relocate_req = loop {
+    // Sending a prompt on a missing workspace holds before the API call and
+    // raises the system WorkspaceRequest wizard (never auto-cancelling idle).
+    h.engine.handle(Command::Prompt {
+        id: 61,
+        session: h.session,
+        text: "list the files again".into(),
+        attach: Vec::new(),
+    });
+    wait_for_ack(&h.events, 61);
+    let ws_req = loop {
         match h
             .events
             .recv_timeout(std::time::Duration::from_secs(10))
-            .expect("workspace_relocate wizard expected after deleting project")
+            .expect("workspace_request expected before API call on deleted project")
         {
-            Event::QuestionsRequest { action, req, .. } if action == "workspace_relocate" => {
+            Event::WorkspaceRequest { req, issue, .. } => {
+                assert_eq!(issue, runeengine::proto::WorkspaceIssue::Missing);
                 break req;
             }
             _ => {}
         }
     };
-    h.engine.handle(Command::QuestionsReply {
-        id: 61,
+    h.engine.handle(Command::WorkspaceReply {
+        id: 62,
         session: h.session,
-        req: relocate_req,
-        reply: runeengine::tools::questions::Reply::Cancelled,
+        req: ws_req,
+        decision: runeengine::proto::WorkspaceDecision::Stop,
     });
-    wait_for_ack(&h.events, 61);
-    let events = prompt(&mut h, "list the files again", Decision::Deny);
+    wait_for_ack(&h.events, 62);
+    loop {
+        if matches!(
+            h.events
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .expect("done expected after stopping workspace prompt"),
+            Event::Done { .. }
+        ) {
+            break;
+        }
+    }
+
+    // With the project directory gone, the sandbox stops enforcing; a direct
+    // tool call in Auto mode still asks with the sandbox's own reason.
+    h.engine.handle(Command::ToolInvoke {
+        id: 63,
+        session: h.session,
+        name: "terminal_use".into(),
+        args: json!({ "action": "list the files", "command": "ls" }),
+    });
+    wait_for_ack(&h.events, 63);
+    let mut events = Vec::new();
+    loop {
+        let ev = h
+            .events
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("permission request expected for unconfined command");
+        let req = match &ev {
+            Event::PermissionRequest { req, .. } => Some(req.clone()),
+            _ => None,
+        };
+        let done = matches!(&ev, Event::ToolResult { .. });
+        events.push(ev);
+        if let Some(req) = req {
+            h.engine.handle(Command::PermissionReply {
+                id: 64,
+                req,
+                decision: Decision::Deny,
+            });
+            wait_for_ack(&h.events, 64);
+        }
+        if done {
+            break;
+        }
+    }
     let (remember_as, reason) = card(&events).expect("the command was put to the person");
     assert_eq!(remember_as, None, "nothing about it may be remembered");
     let reason = reason.expect("the card says why Auto asks");
@@ -2364,6 +2416,229 @@ fn auto_asks_before_a_command_that_nothing_would_confine() {
             && reason.ends_with("Auto asks before each one; Full stops asking."),
         "{reason}"
     );
+}
+
+#[test]
+fn workspace_rename_waits_for_next_api_call_and_continues_same_turn() {
+    let mut h = harness(
+        "ws-gate-moved-real",
+        json!({ "responses": [
+            { "chunks": [
+                { "tool_call": { "name": "terminal_use",
+                                 "args": { "action": "list before move", "command": "echo ok" } } }
+            ]},
+            { "chunks": [ { "text": "continued cleanly" } ] }
+        ]}),
+    );
+    let old_project = h.project.clone();
+    let moved_holder = old_project.parent().unwrap().join("renamed-live");
+    h.engine.handle(Command::Prompt {
+        id: 70,
+        session: h.session,
+        text: "run then move".into(),
+        attach: Vec::new(),
+    });
+    wait_for_ack(&h.events, 70);
+
+    let mut saw_tool_result = false;
+    let req = loop {
+        match h
+            .events
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("expected tool permission or workspace request")
+        {
+            Event::PermissionRequest { req, .. } => {
+                // Rename right after the API response arrived (before answering
+                // the tool permission), proving the tool call runs first and
+                // only the NEXT API call triggers WorkspaceRequest.
+                std::fs::rename(&old_project, &moved_holder).unwrap();
+                h.engine.handle(Command::PermissionReply {
+                    id: 71,
+                    req,
+                    decision: Decision::AllowOnce,
+                });
+                wait_for_ack(&h.events, 71);
+            }
+            Event::ToolResult { .. } => {
+                saw_tool_result = true;
+            }
+            Event::WorkspaceRequest {
+                req,
+                issue,
+                from,
+                detected,
+                ..
+            } => {
+                assert!(
+                    saw_tool_result,
+                    "tool result must finish and persist before workspace wizard opens"
+                );
+                assert_eq!(issue, runeengine::proto::WorkspaceIssue::Moved);
+                assert_eq!(std::path::Path::new(&from), old_project);
+                let det = detected.expect("detected path expected on rename");
+                assert_eq!(
+                    std::path::Path::new(&det),
+                    runeengine::platform::canonical(&moved_holder).unwrap()
+                );
+                break req;
+            }
+            other => {
+                let _ = other;
+            }
+        }
+    };
+
+    // Session MUST still point to old_project before the user confirms.
+    assert_eq!(
+        h.engine.session(h.session).unwrap().state.project,
+        old_project.to_string_lossy()
+    );
+
+    // Invalid path keeps the wizard open with ok: false.
+    let bad = moved_holder.join("definitely-missing-subdir");
+    h.engine.handle(Command::WorkspaceReply {
+        id: 72,
+        session: h.session,
+        req: req.clone(),
+        decision: runeengine::proto::WorkspaceDecision::Switch {
+            path: Some(bad.to_string_lossy().into_owned()),
+        },
+    });
+    let (ok, err) = wait_for_ack_result(&h.events, 72);
+    assert!(!ok, "invalid folder must be rejected inline");
+    assert!(err.unwrap().contains("does not exist"));
+
+    // Valid Switch resolves the wizard, relocates in place, and continues the
+    // exact same turn (receiving "continued cleanly") with no fake prompt.
+    h.engine.handle(Command::WorkspaceReply {
+        id: 73,
+        session: h.session,
+        req,
+        decision: runeengine::proto::WorkspaceDecision::Switch { path: None },
+    });
+    let mut saw_resolved = false;
+    let mut continued_text = String::new();
+    let mut saw_ack_73 = false;
+    let mut saw_done = false;
+    while !(saw_ack_73 && saw_done) {
+        match h
+            .events
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("expected continuation response after switching workspace")
+        {
+            Event::Ack {
+                id: 73, ok, error, ..
+            } => {
+                assert!(ok, "workspace reply failed: {error:?}");
+                saw_ack_73 = true;
+            }
+            Event::WorkspaceResolved { .. } => saw_resolved = true,
+            Event::Text { delta, .. } => continued_text.push_str(&delta),
+            Event::Done { stop, .. } => {
+                assert_eq!(stop, runeengine::proto::StopReason::End);
+                saw_done = true;
+            }
+            _ => {}
+        }
+    }
+    assert!(saw_resolved);
+    assert!(
+        continued_text.contains("continued cleanly"),
+        "{continued_text}"
+    );
+    let expected_moved = runeengine::platform::canonical(&moved_holder)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    assert_eq!(
+        h.engine.session(h.session).unwrap().state.project,
+        expected_moved
+    );
+    let view = {
+        h.engine.handle(Command::SessionView {
+            id: 74,
+            session: h.session,
+        });
+        wait_for_ack(&h.events, 74)
+    };
+    let history = view["history"].as_array().expect("history array");
+    assert!(
+        !history.iter().any(|m| {
+            m["content"]
+                .as_str()
+                .is_some_and(|s| s.contains("Continue the previous task"))
+        }),
+        "relocation continuation must not inject a synthetic Continue prompt"
+    );
+    let _ = std::fs::remove_dir_all(&moved_holder);
+}
+
+#[test]
+fn workspace_missing_stop_stays_idle_then_rechecks_on_next_prompt() {
+    let mut h = harness(
+        "ws-gate-missing-stop",
+        json!({ "responses": [ { "chunks": [ { "text": "never sent" } ] } ] }),
+    );
+    let old_project = h.project.clone();
+    std::fs::remove_dir_all(&old_project).unwrap();
+
+    for (prompt_id, reply_id) in [(80, 81), (82, 83)] {
+        h.engine.handle(Command::Prompt {
+            id: prompt_id,
+            session: h.session,
+            text: "hello while missing".into(),
+            attach: Vec::new(),
+        });
+        wait_for_ack(&h.events, prompt_id);
+        let req = loop {
+            match h
+                .events
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .expect("expected WorkspaceRequest::Missing before API call")
+            {
+                Event::WorkspaceRequest {
+                    req,
+                    issue,
+                    detected,
+                    ..
+                } => {
+                    assert_eq!(issue, runeengine::proto::WorkspaceIssue::Missing);
+                    assert_eq!(detected, None);
+                    break req;
+                }
+                _ => {}
+            }
+        };
+        h.engine.handle(Command::WorkspaceReply {
+            id: reply_id,
+            session: h.session,
+            req,
+            decision: runeengine::proto::WorkspaceDecision::Stop,
+        });
+        wait_for_ack(&h.events, reply_id);
+        loop {
+            match h
+                .events
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .expect("expected Done::Cancelled after Stop")
+            {
+                Event::Done { stop, .. } => {
+                    assert_eq!(stop, runeengine::proto::StopReason::Cancelled);
+                    break;
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(
+            h.engine.session(h.session).unwrap().state.project,
+            old_project.to_string_lossy()
+        );
+        // No nagging wizard should arrive while idle.
+        assert!(h
+            .events
+            .recv_timeout(std::time::Duration::from_millis(150))
+            .is_err());
+    }
 }
 
 #[test]

@@ -1003,6 +1003,23 @@ fn cached_dir_entries(
     Some((current_mtime, non_hidden_end, arc))
 }
 
+/// Directory-only names (no regular files, no binaries) from the shared dir cache.
+pub(super) fn list_directories(dir: &std::path::Path, include_hidden: bool) -> Vec<String> {
+    let Some((_, non_hidden_end, entries)) = cached_dir_entries(dir) else {
+        return Vec::new();
+    };
+    let end = if include_hidden {
+        entries.len()
+    } else {
+        non_hidden_end
+    };
+    entries[..end]
+        .iter()
+        .filter(|e| e.is_dir)
+        .map(|e| e.name.clone())
+        .collect()
+}
+
 fn unescape_path_arg(raw_token: &str) -> String {
     let windows = runeengine::platform::OS == runeengine::platform::Os::Windows;
     let trimmed = raw_token.trim();
@@ -2680,6 +2697,14 @@ impl App {
                 return;
             }
         }
+        if self.workspace_wizard.is_some() {
+            if let Key::Mouse(m) = key {
+                self.on_mouse(m, d);
+            } else {
+                super::workspace_wizard::key(self, &key, d);
+            }
+            return;
+        }
         if self.mcp_input.is_some() {
             if let Key::Mouse(m) = key {
                 self.on_mouse(m, d);
@@ -2875,6 +2900,14 @@ impl App {
                     && self.wheel_over_the_card(m.row)
                 {
                     super::questions::wheel(self, up, multiplier);
+                } else if self
+                    .workspace_wizard
+                    .as_ref()
+                    .is_some_and(|w| w.contains(m.row))
+                {
+                    if let Some(w) = self.workspace_wizard.as_mut() {
+                        w.wheel(up, multiplier);
+                    }
                 } else if self.pending.is_some()
                     && self.permission.contains(m.row)
                     && self.permission.max > 0
@@ -2933,7 +2966,9 @@ impl App {
                 // Clicking on an attachment chip or interactive button is never a text selection.
                 let is_control = matches!(
                     hit_anchor,
-                    super::draw::Hit::Attachments { .. } | super::draw::Hit::Answer(_)
+                    super::draw::Hit::Attachments { .. }
+                        | super::draw::Hit::Answer(_)
+                        | super::draw::Hit::Workspace(_)
                 );
 
                 if is_control && selection.anchor.row == m.row {
@@ -3079,6 +3114,11 @@ impl App {
                         self.ask_choice = at;
                         self.answer_permission(&Key::Enter, d);
                     }
+                }
+            }
+            super::draw::Hit::Workspace(row) => {
+                if self.workspace_wizard.is_some() {
+                    super::workspace_wizard::click(self, row, col, d);
                 }
             }
             super::draw::Hit::Palette(n) => {
@@ -4059,7 +4099,7 @@ impl App {
             self.attach(&paths, d);
             return;
         }
-        if self.pending.is_some() || self.questions.is_some() {
+        if self.pending.is_some() || self.questions.is_some() || self.workspace_wizard.is_some() {
             self.note("Answer the active dialog before sending a new prompt");
             return;
         }

@@ -319,7 +319,6 @@ pub fn detached(
 
     let mut last_activity = std::time::Instant::now();
     let mut last_mem_check = std::time::Instant::now();
-    let mut last_workspace_check = std::time::Instant::now();
     let mut last_mem_warn: Option<std::time::Instant> = None;
     let mut installed = Installed::here(&driver)?;
     let mut upgrade = false;
@@ -333,12 +332,6 @@ pub fn detached(
         // `stat` a pass, and a fresh socket goes back at the path if the old
         // one was swept away under a host that is still serving.
         host.maintain();
-        if host.has_clients()
-            && last_workspace_check.elapsed() >= std::time::Duration::from_millis(500)
-        {
-            last_workspace_check = std::time::Instant::now();
-            driver.engine.poll_workspaces();
-        }
         if last_mem_check.elapsed() >= std::time::Duration::from_secs(60) {
             last_mem_check = std::time::Instant::now();
             if driver.engine.idle() {

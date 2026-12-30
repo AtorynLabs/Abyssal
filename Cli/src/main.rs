@@ -290,7 +290,13 @@ fn run(args: args::Args) -> Result<bool, String> {
         }
 
         Cmd::Resume { session, branch } => {
-            let project = driver::workspace(args.project)?;
+            let project = match driver::workspace(args.project) {
+                Ok(project) => project,
+                Err(err) => match ui::picker::session_project(&mut d, session) {
+                    Ok(Some(belongs)) => belongs,
+                    _ => return Err(err),
+                },
+            };
             let during_update = handed.window.is_some() || refused.is_some();
             let Some((project, term)) =
                 ui::picker::resume_workspace(&mut d, session, project, during_update, early_term)?
@@ -340,7 +346,8 @@ fn run(args: args::Args) -> Result<bool, String> {
                                 .flatten()
                             {
                                 Some(belongs) => {
-                                    driver::workspace(Some(std::path::PathBuf::from(belongs)))
+                                    driver::workspace(Some(std::path::PathBuf::from(&belongs)))
+                                        .or(Ok(belongs))
                                 }
                                 None => driver::workspace(args.project),
                             },

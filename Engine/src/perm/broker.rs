@@ -81,6 +81,14 @@ impl<T: Response> Broker<T> {
         !panic::lock(&self.inner).open.is_empty()
     }
 
+    /// Inspect an open request without consuming it.
+    pub fn peek(&self, req: &str) -> Option<T::Request>
+    where
+        T::Request: Clone,
+    {
+        panic::lock(&self.inner).open.get(req).cloned()
+    }
+
     /// Block until this question is answered, the turn is cancelled, or the
     /// timeout expires (if a positive timeout is provided).
     pub fn wait(&self, req: &str, cancel: &Arc<AtomicBool>, timeout: Duration) -> Answer<T> {

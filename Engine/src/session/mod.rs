@@ -186,6 +186,28 @@ pub enum Settle {
     Released(Vec<Queued>),
 }
 
+/// Metadata held while [`SessionState::workspace_gate`] awaits `workspace.reply`.
+#[derive(Debug, Clone)]
+pub struct WorkspacePending {
+    pub issue: crate::proto::WorkspaceIssue,
+    pub detected: Option<PathBuf>,
+}
+
+impl crate::perm::broker::Response for crate::proto::WorkspaceDecision {
+    type Request = WorkspacePending;
+}
+
+/// Paused turn state carried across an in-place workspace relocation so the
+/// next API call continues directly on the same turn without a synthetic user
+/// prompt or `Event::Done` gap.
+pub struct RelocateHandoff {
+    pub turn: i64,
+    pub awaiting_manual: bool,
+    pub drain_steer: bool,
+    pub queued: Vec<Queued>,
+    pub began: i64,
+}
+
 pub struct SessionState {
     pub registry: Arc<Registry>,
     pub capabilities: Arc<crate::capabilities::Capabilities>,
@@ -193,6 +215,8 @@ pub struct SessionState {
     pub classifier: Mutex<crate::perm::classifier::State>,
     config: crate::settings::configuration::Shared,
     pub questions: crate::perm::broker::Broker<crate::tools::questions::Reply>,
+    pub workspace_gate: crate::perm::broker::Broker<crate::proto::WorkspaceDecision>,
+    pub(crate) relocate_handoff: Mutex<Option<RelocateHandoff>>,
     max_input_bytes: usize,
     pub project: String,
     /// The confining jail. The mode decides whether it is used as-is or relaxed.
@@ -368,6 +392,8 @@ impl SessionState {
             classifier: Mutex::new(crate::perm::classifier::State::default()),
             config: n.config.clone(),
             questions: Default::default(),
+            workspace_gate: Default::default(),
+            relocate_handoff: Mutex::new(None),
             max_input_bytes: crate::limits::MAX_TOOL_ARG_BYTES,
             project: n.project,
             base_jail: n.jail,
@@ -613,7 +639,26 @@ impl SessionState {
     /// Check whether this session's project folder is still at the same path,
     /// has moved/been renamed, or is missing on disk.
     pub fn check_workspace(&self) -> crate::platform::WorkspaceState {
+        if self.base_jail.is_missing() {
+            return if Path::new(&self.project).is_dir() {
+                crate::platform::WorkspaceState::Moved(PathBuf::from(&self.project))
+            } else {
+                crate::platform::WorkspaceState::Missing
+            };
+        }
         panic::lock(&self.workspace_watch).check()
+    }
+
+    pub fn workspace_is_missing(&self) -> bool {
+        self.base_jail.is_missing()
+    }
+
+    pub(crate) fn set_relocate_handoff(&self, handoff: RelocateHandoff) {
+        *panic::lock(&self.relocate_handoff) = Some(handoff);
+    }
+
+    pub fn take_relocate_handoff(&self) -> Option<RelocateHandoff> {
+        panic::lock(&self.relocate_handoff).take()
     }
 
     /// Bring the kernel sandbox in line with the mode, the reach set and the
@@ -792,6 +837,7 @@ impl SessionState {
         // Anyone parked on a permission question wakes up and unwinds.
         self.gate.broker().wake();
         self.questions.wake();
+        self.workspace_gate.wake();
         self.capabilities.input.broker.wake();
     }
 
@@ -910,6 +956,35 @@ impl SessionState {
         } else {
             Admitted::Began(guard)
         })
+    }
+
+    /// Acquire a busy period to continue a turn paused for workspace relocation,
+    /// without persisting a new user message.
+    pub fn admit_continuation(self: &Arc<Self>) -> crate::error::Result<BusyGuard> {
+        let mut admission = panic::lock(&self.admission);
+        let period = self
+            .open_period(&mut admission)
+            .ok_or_else(|| crate::error::Error::Internal("continuation raced".into()))?;
+        Ok(BusyGuard {
+            state: Arc::clone(self),
+            period,
+        })
+    }
+
+    /// Release `busy` while handing the running turn off to workspace
+    /// relocation, without emitting `Event::Done` or triggering background
+    /// idle drains. Returns queued steers/wakes to carry into the new state.
+    pub(crate) fn release_for_relocate(&self) -> Vec<Queued> {
+        let mut admission = panic::lock(&self.admission);
+        let queued = admission.queue.drain(..).collect();
+        self.busy.store(false, Ordering::Release);
+        queued
+    }
+
+    /// Drain every queued entry without touching `busy` (used to rescue steers
+    /// that raced between `release_for_relocate` and dropping the old state).
+    pub fn take_queued_all(&self) -> Vec<Queued> {
+        panic::lock(&self.admission).queue.drain(..).collect()
     }
 
     /// Every queued message, in order — the work in progress taking them at a

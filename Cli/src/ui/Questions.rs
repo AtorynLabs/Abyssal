@@ -66,13 +66,6 @@ pub struct State {
 }
 
 impl State {
-    pub fn is_relocation(&self) -> bool {
-        matches!(
-            self.action.as_str(),
-            "workspace_relocate" | "workspace_relocate_continue"
-        )
-    }
-
     pub fn new(req: String, questions: Vec<Question>) -> Self {
         Self {
             req,
@@ -511,11 +504,7 @@ pub(super) fn cancel_questions_now(app: &mut App, driver: &mut Driver, now: Inst
     // Non-turn wizards handle Reply::Cancelled cleanly without aborting an unrelated turn.
     if !matches!(
         action.as_str(),
-        "workspace_relocate"
-            | "workspace_relocate_continue"
-            | "compact_confirm"
-            | "Confirm overflow compaction"
-            | "Confirm auto-compaction"
+        "compact_confirm" | "Confirm overflow compaction" | "Confirm auto-compaction"
     ) {
         driver.ask(|id| Command::Cancel {
             id,

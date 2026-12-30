@@ -422,6 +422,9 @@ fn fold_into(run: &mut Run, event: &Event) {
         Event::PermissionResolved { req, .. } => {
             events.retain(|held| !matches!(held, Event::PermissionRequest { req: held_req, .. } if held_req == req))
         }
+        Event::WorkspaceResolved { req, .. } => {
+            events.retain(|held| !matches!(held, Event::WorkspaceRequest { req: held_req, .. } if held_req == req))
+        }
         Event::QuestionsResolved { req, .. } => {
             events.retain(|held| !matches!(held, Event::QuestionsRequest { req: held_req, .. } if held_req == req))
         }
@@ -435,6 +438,7 @@ fn fold_into(run: &mut Run, event: &Event) {
             events.push(event.clone());
         }
         Event::PermissionRequest { .. }
+        | Event::WorkspaceRequest { .. }
         | Event::QuestionsRequest { .. }
         | Event::McpInputRequest { .. }
         | Event::Context { .. }

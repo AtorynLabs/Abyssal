@@ -482,19 +482,37 @@ fn start(
                     }
                 }
             }
-            let (stop, last) = settle_turn(rt, st, turn, ran_manual_start || awaiting_manual);
-            if !matches!(stop, StopReason::End | StopReason::Refused) {
-                break (stop, last);
-            }
-            match take_steer_turn_ex(rt, st, turn) {
-                Ok((Some(next), ran_manual)) => {
-                    turn = next;
-                    awaiting_manual = ran_manual;
+            match settle_turn(rt, st, turn, ran_manual_start || awaiting_manual, false) {
+                DriveExit::Relocate {
+                    turn: rel_turn,
+                    awaiting_manual: rel_manual,
+                    drain_steer,
+                } => {
+                    let queued = st.release_for_relocate();
+                    st.set_relocate_handoff(super::RelocateHandoff {
+                        turn: rel_turn,
+                        awaiting_manual: rel_manual,
+                        drain_steer,
+                        queued,
+                        began,
+                    });
+                    return Ok(StopReason::End);
                 }
-                Ok((None, _)) => break (stop, last),
-                Err(e) => {
-                    report_turn_error(rt, st, turn, &e);
-                    break (StopReason::Failed, turn);
+                DriveExit::Finished(stop, last) => {
+                    if !matches!(stop, StopReason::End | StopReason::Refused) {
+                        break (stop, last);
+                    }
+                    match take_steer_turn_ex(rt, st, turn) {
+                        Ok((Some(next), ran_manual)) => {
+                            turn = next;
+                            awaiting_manual = ran_manual;
+                        }
+                        Ok((None, _)) => break (stop, last),
+                        Err(e) => {
+                            report_turn_error(rt, st, turn, &e);
+                            break (StopReason::Failed, turn);
+                        }
+                    }
                 }
             }
         };
@@ -615,6 +633,156 @@ fn finish_run(
     );
 }
 
+/// Continue a turn immediately after an in-place workspace relocation without
+/// adding any synthetic user prompt or emitting a premature `Event::Done`.
+pub fn resume_after_relocate(
+    rt: &Runtime,
+    st: &std::sync::Arc<SessionState>,
+    handoff: super::RelocateHandoff,
+) -> Result<StopReason> {
+    let mut manual: Option<String> = None;
+    let began = handoff.began;
+    let mut turn = handoff.turn;
+    let mut initial_awaiting_manual = Some(handoff.awaiting_manual);
+    let mut initial_drain_steer = Some(handoff.drain_steer);
+
+    let (stop, _) = 'run: loop {
+        let mut awaiting_manual = initial_awaiting_manual.take().unwrap_or(false);
+        let mut drain_steer = initial_drain_steer.take().unwrap_or(false);
+        let (stop, last) = loop {
+            let ran_manual_start = manual.is_some();
+            if let Some(text) = manual.take() {
+                let executing = std::time::Instant::now();
+                if let Err(error) = super::manual_shell::execute(rt, st, turn, &text) {
+                    report_turn_error(rt, st, turn, &error);
+                    break (StopReason::Failed, turn);
+                }
+                match merge_pending_steers(rt, st, turn, executing) {
+                    Ok(Some(merged)) => turn = merged,
+                    Ok(None) => {}
+                    Err(error) => {
+                        report_turn_error(rt, st, turn, &error);
+                        break (StopReason::Failed, turn);
+                    }
+                }
+            }
+            let exit = settle_turn(
+                rt,
+                st,
+                turn,
+                ran_manual_start || awaiting_manual,
+                drain_steer,
+            );
+            drain_steer = false;
+            match exit {
+                DriveExit::Relocate {
+                    turn: rel_turn,
+                    awaiting_manual: rel_manual,
+                    drain_steer: rel_drain,
+                } => {
+                    let queued = st.release_for_relocate();
+                    st.set_relocate_handoff(super::RelocateHandoff {
+                        turn: rel_turn,
+                        awaiting_manual: rel_manual,
+                        drain_steer: rel_drain,
+                        queued,
+                        began,
+                    });
+                    return Ok(StopReason::End);
+                }
+                DriveExit::Finished(stop, last) => {
+                    if !matches!(stop, StopReason::End | StopReason::Refused) {
+                        break (stop, last);
+                    }
+                    match take_steer_turn_ex(rt, st, turn) {
+                        Ok((Some(next), ran_manual)) => {
+                            turn = next;
+                            awaiting_manual = ran_manual;
+                        }
+                        Ok((None, _)) => break (stop, last),
+                        Err(e) => {
+                            report_turn_error(rt, st, turn, &e);
+                            break (StopReason::Failed, turn);
+                        }
+                    }
+                }
+            }
+        };
+        let answerable = matches!(stop, StopReason::End | StopReason::Refused);
+        loop {
+            match st.settle_with(answerable, |queued| {
+                finish_run(rt, st, began, last, stop, queued)
+            }) {
+                super::Settle::Compact => {
+                    if st.cancel.load(Ordering::Relaxed) {
+                        st.cancel_and_join_parallel_compact();
+                        continue;
+                    }
+                    if let Err(e) = compact::maybe_compact(rt, st, &st.settings(), "", true) {
+                        let raw = e.raw_log_payload();
+                        super::log::record(
+                            rt,
+                            st.id,
+                            crate::proto::LogLevel::Warn,
+                            "compact",
+                            "compact_failed",
+                            format!("Could not compact history: {e}"),
+                            (!raw.trim().is_empty()).then(|| serde_json::json!({ "raw": raw })),
+                        );
+                    }
+                }
+                super::Settle::Continue(queued) => {
+                    let queued = speakable(st, queued);
+                    if queued.is_empty() {
+                        continue;
+                    }
+                    let (current, rest) = queued_batch(queued);
+                    st.requeue_front(rest);
+                    manual = current
+                        .last()
+                        .filter(|queued| queued.manual_shell)
+                        .map(|queued| queued.text.clone());
+                    match persist_all(rt, st, &current) {
+                        Ok(next) => {
+                            turn = next;
+                            continue 'run;
+                        }
+                        Err(e) => {
+                            report_turn_error(rt, st, turn, &e);
+                            loop {
+                                if matches!(
+                                    st.settle_with(false, |rest| {
+                                        finish_run(rt, st, began, last, StopReason::Failed, rest)
+                                    }),
+                                    super::Settle::Released(_)
+                                ) {
+                                    break;
+                                }
+                            }
+                            break 'run (StopReason::Failed, last);
+                        }
+                    }
+                }
+                super::Settle::Released(queued) => {
+                    st.cancel_and_join_parallel_compact();
+                    store_unanswered(rt, st, queued);
+                    break 'run (stop, last);
+                }
+            }
+        }
+    };
+    Ok(stop)
+}
+
+enum DriveExit {
+    Finished(StopReason, i64),
+    Relocate {
+        turn: i64,
+        awaiting_manual: bool,
+        drain_steer: bool,
+    },
+}
+
 /// Drives one turn and settles every way it can end: a panic becomes a `done`
 /// with a `Cancelled` stop, an error is reported and stored, and the stop the
 /// frontend sees is decided here exactly once.
@@ -623,15 +791,18 @@ fn settle_turn(
     st: &std::sync::Arc<SessionState>,
     turn: i64,
     awaiting_manual_reply: bool,
-) -> (StopReason, i64) {
-    match panic::catch("the turn", || drive(rt, st, turn, awaiting_manual_reply))
-        .unwrap_or_else(Err)
+    initial_drain_steer: bool,
+) -> DriveExit {
+    match panic::catch("the turn", || {
+        drive(rt, st, turn, awaiting_manual_reply, initial_drain_steer)
+    })
+    .unwrap_or_else(Err)
     {
-        Ok((stop, t)) => (stop, t),
-        Err(Error::Cancelled) => (StopReason::Cancelled, turn),
+        Ok(exit) => exit,
+        Err(Error::Cancelled) => DriveExit::Finished(StopReason::Cancelled, turn),
         Err(e) => {
             report_turn_error(rt, st, turn, &e);
-            (StopReason::Failed, turn)
+            DriveExit::Finished(StopReason::Failed, turn)
         }
     }
 }
@@ -1074,38 +1245,96 @@ fn same_call(name: &str, args: &serde_json::Value) -> (String, String) {
     (name.to_string(), args.to_string())
 }
 
+enum WorkspaceGate {
+    Proceed,
+    Relocate,
+    Stop,
+}
+
+/// Hold right before an API call (never mid-stream or mid-tool-batch) when the
+/// workspace moved or disappeared. The previous API response and tool results
+/// are already persisted in `~/.rune`.
+fn check_workspace_before_api(rt: &Runtime, st: &SessionState) -> WorkspaceGate {
+    let (issue, detected) = match st.check_workspace() {
+        crate::platform::WorkspaceState::Same => return WorkspaceGate::Proceed,
+        crate::platform::WorkspaceState::Moved(path) => {
+            (crate::proto::WorkspaceIssue::Moved, Some(path))
+        }
+        crate::platform::WorkspaceState::Missing => (crate::proto::WorkspaceIssue::Missing, None),
+    };
+    let detected_str = detected
+        .as_ref()
+        .map(|path| path.to_string_lossy().into_owned());
+    let req = st
+        .workspace_gate
+        .open(super::WorkspacePending { issue, detected });
+    emit(
+        rt,
+        Event::WorkspaceRequest {
+            session: st.id,
+            req: req.clone(),
+            issue,
+            from: st.project.clone(),
+            detected: detected_str,
+        },
+    );
+    match st
+        .workspace_gate
+        .wait(&req, &st.cancel, std::time::Duration::ZERO)
+    {
+        Answer::Decided(crate::proto::WorkspaceDecision::Switch { .. }) => WorkspaceGate::Relocate,
+        Answer::Decided(crate::proto::WorkspaceDecision::Stop) => {
+            st.request_cancel_because("workspace relocation declined");
+            WorkspaceGate::Stop
+        }
+        Answer::Cancelled | Answer::TimedOut => {
+            emit(
+                rt,
+                Event::WorkspaceResolved {
+                    session: st.id,
+                    req,
+                },
+            );
+            WorkspaceGate::Stop
+        }
+    }
+}
+
 fn drive(
     rt: &Runtime,
     st: &std::sync::Arc<SessionState>,
     mut turn: i64,
     mut awaiting_manual_reply: bool,
-) -> Result<(StopReason, i64)> {
-    panic::lock(&rt.settings).reload_providers();
-    panic::lock(&rt.settings).reload_secrets();
-    st.capabilities.refresh()?;
-    if st.rebuild_sandbox() {
-        let sandbox = st.sandbox();
-        let _ = rt.events.send(crate::proto::Event::Session {
-            session: st.id,
-            project: st.project.clone(),
-            mode: st.mode().as_str().to_string(),
-            confined: st.mode().confines(),
-            sandbox: sandbox.report().clone(),
-            classifier: crate::perm::classifier::session_status(rt, st)
-                .unwrap_or(serde_json::Value::Null),
-        });
+    initial_drain_steer: bool,
+) -> Result<DriveExit> {
+    if matches!(st.check_workspace(), crate::platform::WorkspaceState::Same) {
+        panic::lock(&rt.settings).reload_providers();
+        panic::lock(&rt.settings).reload_secrets();
+        st.capabilities.refresh()?;
+        if st.rebuild_sandbox() {
+            let sandbox = st.sandbox();
+            let _ = rt.events.send(crate::proto::Event::Session {
+                session: st.id,
+                project: st.project.clone(),
+                mode: st.mode().as_str().to_string(),
+                confined: st.mode().confines(),
+                sandbox: sandbox.report().clone(),
+                classifier: crate::perm::classifier::session_status(rt, st)
+                    .unwrap_or(serde_json::Value::Null),
+            });
+        }
+        // The session's classifier policy is the file as its first work found
+        // it, whatever the mode (owner, 2026-10-13); later edits wait for a reload.
+        crate::perm::classifier::pin(rt, st);
+        report_unavailable(
+            rt,
+            st,
+            &st.capabilities
+                .connect_enabled(&st.registry, &st.cancel, &|server, roots| {
+                    super::call::authorize_mcp_roots(rt, st, server, roots)
+                })?,
+        );
     }
-    // The session's classifier policy is the file as its first work found
-    // it, whatever the mode (owner, 2026-10-13); later edits wait for a reload.
-    crate::perm::classifier::pin(rt, st);
-    report_unavailable(
-        rt,
-        st,
-        &st.capabilities
-            .connect_enabled(&st.registry, &st.cancel, &|server, roots| {
-                super::call::authorize_mcp_roots(rt, st, server, roots)
-            })?,
-    );
     // The cached prefix: the same bytes for every request of every session —
     // a one-shot run's constant note rides after it (`prompt::system_text`).
     // Everything that moves is told through `super::context`.
@@ -1132,7 +1361,7 @@ fn drive(
     // Only drain steers at the top of `drive()` when repeating after a
     // retry restart, ContextOverflow, Continuation, or completed tool batch —
     // never on iteration 0 before the first API request is sent.
-    let mut drain_steer_before_request = false;
+    let mut drain_steer_before_request = initial_drain_steer;
     // How often each exact call (`same_call`) has been made in this turn,
     // whether it worked or not.
     let mut made: std::collections::HashMap<(String, String), usize> =
@@ -1141,17 +1370,24 @@ fn drive(
 
     loop {
         if st.cancel.load(Ordering::Relaxed) {
-            return Ok((StopReason::Cancelled, turn));
+            return Ok(DriveExit::Finished(StopReason::Cancelled, turn));
         }
 
-        // Stop immediately before spending an API call if the workspace moved
-        // (live rename); the host's watcher prompts to relocate in place.
-        if matches!(
-            st.check_workspace(),
-            crate::platform::WorkspaceState::Moved(_)
-        ) {
-            st.request_cancel_because("workspace moved");
-            return Ok((StopReason::Cancelled, turn));
+        // Check workspace right before spending any API call (including
+        // compaction and context reads). Completed streams and tool calls are
+        // already persisted in `~/.rune`.
+        match check_workspace_before_api(rt, st) {
+            WorkspaceGate::Proceed => {}
+            WorkspaceGate::Relocate => {
+                return Ok(DriveExit::Relocate {
+                    turn,
+                    awaiting_manual: awaiting_manual_reply,
+                    drain_steer: drain_steer_before_request,
+                });
+            }
+            WorkspaceGate::Stop => {
+                return Ok(DriveExit::Finished(StopReason::Cancelled, turn));
+            }
         }
 
         // Another Rune process wrote rune.toml: every knob this turn reads —
@@ -1219,7 +1455,7 @@ fn drive(
                 awaiting_manual_reply = true;
             }
             if st.cancel.load(Ordering::Relaxed) {
-                return Ok((StopReason::Cancelled, turn));
+                return Ok(DriveExit::Finished(StopReason::Cancelled, turn));
             }
         }
 
@@ -1282,7 +1518,9 @@ fn drive(
                     }
                     break;
                 }
-                Err(Error::Cancelled) => return Ok((StopReason::Cancelled, turn)),
+                Err(Error::Cancelled) => {
+                    return Ok(DriveExit::Finished(StopReason::Cancelled, turn))
+                }
                 Err(e) => {
                     let raw = e.raw_log_payload();
                     super::log::record(
@@ -1318,13 +1556,15 @@ fn drive(
                             )
                         }
                         compact::Retry::Stop => return Err(e),
-                        compact::Retry::Cancelled => return Ok((StopReason::Cancelled, turn)),
+                        compact::Retry::Cancelled => {
+                            return Ok(DriveExit::Finished(StopReason::Cancelled, turn));
+                        }
                     }
                 }
             }
         }
         if st.cancel.load(Ordering::Relaxed) {
-            return Ok((StopReason::Cancelled, turn));
+            return Ok(DriveExit::Finished(StopReason::Cancelled, turn));
         }
 
         // What changed since the model was last told — a status value, a memory
@@ -1362,7 +1602,7 @@ fn drive(
         };
 
         if st.cancel.load(Ordering::Relaxed) {
-            return Ok((StopReason::Cancelled, turn));
+            return Ok(DriveExit::Finished(StopReason::Cancelled, turn));
         }
         let mut text = String::new();
         let mut thinking = String::new();
@@ -1769,7 +2009,9 @@ fn drive(
         // the person's to keep or discard, so the turn settles on their answer
         // rather than on an error nobody can act on.
         if let Some(hit) = repetition.hit().cloned() {
-            return settle_repetition(rt, st, turn, &hit, &mut text, &mut thinking, thought);
+            let (stop, t) =
+                settle_repetition(rt, st, turn, &hit, &mut text, &mut thinking, thought)?;
+            return Ok(DriveExit::Finished(stop, t));
         }
         match stream_res {
             Ok(()) => {}
@@ -1827,7 +2069,7 @@ fn drive(
                     },
                 );
             }
-            return Ok((StopReason::Cancelled, turn));
+            return Ok(DriveExit::Finished(StopReason::Cancelled, turn));
         }
         awaiting_manual_reply = false;
 
@@ -2023,7 +2265,7 @@ fn drive(
                     continue;
                 }
                 None => {
-                    return Ok((
+                    return Ok(DriveExit::Finished(
                         if completion
                             .as_ref()
                             .is_some_and(|c| c.category == crate::provider::FinishCategory::Refusal)

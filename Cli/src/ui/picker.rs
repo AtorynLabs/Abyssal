@@ -1324,6 +1324,33 @@ fn workspace_mismatch(session: i64, current: &str, belongs: &str) -> String {
 
 /// What the workspace choice resolves to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MissingChoice {
+    ResumeKeep,
+    MoveHere,
+    Cancel,
+}
+
+fn missing_workspace_key(selected: &mut usize, key: &Key) -> Option<MissingChoice> {
+    match key {
+        Key::Up => {
+            *selected = selected.saturating_sub(1);
+            None
+        }
+        Key::Down => {
+            *selected = (*selected + 1).min(2);
+            None
+        }
+        Key::Enter => Some(match *selected {
+            0 => MissingChoice::ResumeKeep,
+            1 => MissingChoice::MoveHere,
+            _ => MissingChoice::Cancel,
+        }),
+        Key::Esc | Key::Ctrl('c') | Key::Char('q') => Some(MissingChoice::Cancel),
+        _ => None,
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum WorkspaceChoice {
     Switch,
     Quit,
@@ -1514,7 +1541,8 @@ pub fn resume_workspace(
         Ok(path) => path,
         Err(_) => {
             // The recorded project folder no longer exists on disk (moved or
-            // deleted): offer a 1-click relocate into the current workspace.
+            // deleted): let the person open the session directly (keep missing
+            // path until they send/relocate) or move it into this workspace.
             let (tx, rx) = std::sync::mpsc::channel();
             super::input::spawn(tx);
             let mut selected = 0usize;
@@ -1542,16 +1570,24 @@ pub fn resume_workspace(
                     workspace_row(
                         0,
                         selected,
+                        &format!("Resume session #{session} (keep missing path)"),
+                    ),
+                    workspace_row(
+                        1,
+                        selected,
                         &format!("Move session #{session} to this workspace and resume"),
                     ),
-                    workspace_row(1, selected, "Cancel"),
+                    workspace_row(2, selected, "Cancel"),
                     String::new(),
                     format!("  {FAINT}↑↓ to choose · Enter to confirm · Esc to cancel{RESET}"),
                 ];
                 paint_prompt(&mut shown, &frame);
                 match rx.recv_timeout(Duration::from_millis(50)) {
-                    Ok(key) => match workspace_key(&mut selected, &key) {
-                        Some(WorkspaceChoice::Switch) => {
+                    Ok(key) => match missing_workspace_key(&mut selected, &key) {
+                        Some(MissingChoice::ResumeKeep) => {
+                            return Ok(Some((belongs, Some(term))));
+                        }
+                        Some(MissingChoice::MoveHere) => {
                             if let Err(e) = d.call(|id| runeengine::Command::SessionRelocate {
                                 id,
                                 session,
@@ -1564,7 +1600,7 @@ pub fn resume_workspace(
                             }
                             return Ok(Some((current, Some(term))));
                         }
-                        Some(WorkspaceChoice::Quit) => {
+                        Some(MissingChoice::Cancel) => {
                             drop(term);
                             return Ok(None);
                         }
@@ -2328,5 +2364,28 @@ mod tests {
             "the handover keeps the handed workspace and skips blocking SessionList"
         );
         assert_eq!(handover_workspace("/work/project", false), None);
+    }
+
+    #[test]
+    fn missing_workspace_prompt_defaults_to_resuming_session() {
+        let mut selected = 0usize;
+        assert_eq!(
+            missing_workspace_key(&mut selected, &Key::Enter),
+            Some(MissingChoice::ResumeKeep)
+        );
+        assert_eq!(missing_workspace_key(&mut selected, &Key::Down), None);
+        assert_eq!(
+            missing_workspace_key(&mut selected, &Key::Enter),
+            Some(MissingChoice::MoveHere)
+        );
+        assert_eq!(missing_workspace_key(&mut selected, &Key::Down), None);
+        assert_eq!(
+            missing_workspace_key(&mut selected, &Key::Enter),
+            Some(MissingChoice::Cancel)
+        );
+        assert_eq!(
+            missing_workspace_key(&mut selected, &Key::Esc),
+            Some(MissingChoice::Cancel)
+        );
     }
 }

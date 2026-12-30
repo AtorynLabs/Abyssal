@@ -725,6 +725,9 @@ fn compose(app: &mut App, rows: u16, cols: u16) -> Vec<String> {
         app.preferences.height = rows;
         app.questions_card = None;
         app.permission.card = None;
+        if let Some(w) = app.workspace_wizard.as_mut() {
+            w.card = None;
+        }
         app.sidebar_cols = None;
         app.sidebar_last_row = 0;
         let (sink, cursor) = super::settings::render_interactive(app, cols, rows);
@@ -755,6 +758,9 @@ fn compose(app: &mut App, rows: u16, cols: u16) -> Vec<String> {
         app.permission.reset();
         None
     };
+    if let Some(w) = app.workspace_wizard.as_mut() {
+        w.card = Some(((content_rows + 1) as u16, (rows.saturating_sub(1)) as u16));
+    }
 
     // The ask-user card fills the footer when it is up: published as one-based
     // screen rows for the wheel, which must ask "is the pointer over the
@@ -1216,7 +1222,10 @@ pub fn jumps_to_latest(app: &App) -> bool {
 }
 
 fn jump_hint(app: &App, text_w: usize) -> Option<(String, u16, u16)> {
-    let covered = app.pending.is_some() || app.questions.is_some() || app.mcp_input.is_some();
+    let covered = app.pending.is_some()
+        || app.questions.is_some()
+        || app.mcp_input.is_some()
+        || app.workspace_wizard.is_some();
     if covered {
         return None;
     }
@@ -1438,6 +1447,8 @@ pub enum Hit {
     Rewind(usize),
     /// One answer of the permission card.
     Answer(usize),
+    /// One interactive row inside the system workspace wizard.
+    Workspace(usize),
     Questions(usize),
     McpText(usize),
     /// MCP submit text occupies only these 1-based columns.
@@ -5548,7 +5559,9 @@ pub fn format_time_hhmm(ms: i64) -> String {
 /// The bottom of the screen: the composer, or the permission question in its
 /// place, and under it the one line that says whether anything is happening.
 fn footer(app: &mut App, rows: usize, cols: usize) -> (Sink, Option<(usize, usize)>) {
-    let (mut out, cursor) = if let Some(form) = &mut app.mcp_input {
+    let (mut out, cursor) = if let Some(state) = &mut app.workspace_wizard {
+        super::workspace_wizard::render(state, cols, rows)
+    } else if let Some(form) = &mut app.mcp_input {
         super::mcp_input::render(form, cols, rows.saturating_sub(3))
     } else if let Some(state) = &mut app.questions {
         super::questions::render(state, cols, rows.saturating_sub(3))

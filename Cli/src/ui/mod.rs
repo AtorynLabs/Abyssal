@@ -64,6 +64,7 @@ pub mod theme;
 mod thinking_count;
 mod undo;
 pub(crate) mod viewport;
+mod workspace_wizard;
 
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::{Duration, Instant};
@@ -643,6 +644,7 @@ pub struct App {
     pub turn_steps: usize,
     pub pending: Option<blocks::Ask>,
     pub questions: Option<questions::State>,
+    pub workspace_wizard: Option<workspace_wizard::State>,
     pub tasks: Vec<Value>,
     /// The session's log: read when the panel opens, extended live.
     pub logs: Vec<runeengine::proto::LogEntry>,
@@ -1688,15 +1690,6 @@ pub fn run_with_term(
         if app.poll_draft_workspace(&mut d, false) {
             repaint = true;
         }
-        if d.client.is_none() && app.session.is_some() {
-            let due = app
-                .workspace_poll_at
-                .is_none_or(|t| t.elapsed() >= Duration::from_millis(500));
-            if due {
-                app.workspace_poll_at = Some(Instant::now());
-                d.engine.poll_workspaces();
-            }
-        }
         if !app.composition.submits.is_empty() && app.composition.flight.is_none() {
             app.send_submits(&mut d);
         }
@@ -1926,6 +1919,7 @@ impl App {
             || self.queued_prompt.is_some()
             || self.pending.is_some()
             || self.questions.is_some()
+            || self.workspace_wizard.is_some()
             || self.preferences.editor.is_some()
             || !self.protocol_skew
                 && self
@@ -2436,6 +2430,7 @@ impl App {
             palette_cache: std::sync::Mutex::new(None),
             ask_choice: 0,
             permission: permission::State::default(),
+            workspace_wizard: None,
             session,
             composition: composer::State::default(),
             workspace_watch: {
@@ -3422,14 +3417,15 @@ impl App {
         self.busy = false;
         self.turn_started = None;
         self.label.clear();
-        let kept_relocation = if !branch_switched {
-            self.questions.take().filter(|q| q.is_relocation())
+        let kept_workspace_wizard = if !branch_switched {
+            self.workspace_wizard.take()
         } else {
             None
         };
         self.pending = None;
-        self.questions = kept_relocation;
-        if self.questions.is_some() {
+        self.questions = None;
+        self.workspace_wizard = kept_workspace_wizard;
+        if self.workspace_wizard.is_some() {
             self.label = "Waiting on you".into();
         }
         self.mcp_input = None;
@@ -4405,6 +4401,7 @@ impl App {
         self.pending_model_selection = None;
         self.mcp_input = None;
         self.questions = None;
+        self.workspace_wizard = None;
         self.stop_armed = false;
         self.stop_armed_at = None;
         self.warned_spend = false;
@@ -5565,13 +5562,23 @@ impl App {
                             self.transcript_dirty = true;
                             return;
                         }
+                        Event::WorkspaceRequest { .. } => {
+                            self.parent_needs_input = Some(
+                                "Orchestrator needs workspace confirmation — press Esc to return"
+                                    .into(),
+                            );
+                            self.transcript_dirty = true;
+                            return;
+                        }
                         Event::QuestionsRequest { .. } => {
                             self.parent_needs_input =
                                 Some("Orchestrator asked a question — press Esc to return".into());
                             self.transcript_dirty = true;
                             return;
                         }
-                        Event::PermissionResolved { .. } | Event::QuestionsResolved { .. } => {
+                        Event::PermissionResolved { .. }
+                        | Event::WorkspaceResolved { .. }
+                        | Event::QuestionsResolved { .. } => {
                             self.parent_needs_input = None;
                             self.transcript_dirty = true;
                             return;
@@ -5585,7 +5592,7 @@ impl App {
         };
         // Asked for the session's view and not given it yet: this event is
         // before the answer in the stream, so it is inside the answer — except
-        // engine-level relocation wizards, which live outside `live.events`.
+        // engine-level workspace relocation wizards.
         if self.awaiting_view
             && !matches!(
                 &event,
@@ -5593,13 +5600,10 @@ impl App {
                     | Event::HostUpgrading { .. }
                     | Event::Upgrading
                     | Event::Ready { .. }
+                    | Event::WorkspaceRequest { .. }
+                    | Event::WorkspaceResolved { .. }
+                    | Event::QuestionsResolved { .. }
             )
-            && !matches!(
-                &event,
-                Event::QuestionsRequest { action, .. }
-                    if action == "workspace_relocate" || action == "workspace_relocate_continue"
-            )
-            && !matches!(&event, Event::QuestionsResolved { .. })
         {
             return;
         }
@@ -5609,6 +5613,21 @@ impl App {
                 if !ok {
                     form.sending = None;
                     form.error = error.clone();
+                }
+                return;
+            }
+            if let Some(state) = self
+                .workspace_wizard
+                .as_mut()
+                .filter(|state| state.sending == Some(*id))
+            {
+                if !ok {
+                    state.sending = None;
+                    state.error = Some(
+                        error
+                            .clone()
+                            .unwrap_or_else(|| "Could not switch workspace".into()),
+                    );
                 }
                 return;
             }
@@ -5710,6 +5729,29 @@ impl App {
                     self.questions = None;
                 }
                 self.resume_asking_tools();
+            }
+            Event::WorkspaceRequest {
+                req,
+                issue,
+                from,
+                detected,
+                ..
+            } => {
+                self.workspace_wizard =
+                    Some(workspace_wizard::State::new(req, issue, from, detected));
+                self.label = "Waiting on you".into();
+            }
+            Event::WorkspaceResolved { req, .. } => {
+                if self
+                    .workspace_wizard
+                    .as_ref()
+                    .is_some_and(|state| state.req == req)
+                {
+                    self.workspace_wizard = None;
+                }
+                if self.busy {
+                    self.label.clear();
+                }
             }
             // A background task ended while the session was busy: shown now,
             // where it happened; the model reads it with its next request, and
@@ -6365,12 +6407,9 @@ impl App {
                 self.turn_steps = 0;
                 self.turn_started = None;
                 self.pending = None;
-                if !self.questions.as_ref().is_some_and(|q| q.is_relocation()) {
-                    self.questions = None;
-                    self.label.clear();
-                } else {
-                    self.label = "Waiting on you".into();
-                }
+                self.questions = None;
+                self.workspace_wizard = None;
+                self.label.clear();
                 let now = Instant::now();
                 for tool in self.blocks.iter_mut().filter_map(Block::tool_mut) {
                     if !tool.state.finished() {
@@ -6454,6 +6493,7 @@ impl App {
                 self.busy = false;
                 self.pending = None;
                 self.questions = None;
+                self.workspace_wizard = None;
                 self.label.clear();
                 let now = Instant::now();
                 for tool in self.blocks.iter_mut().filter_map(Block::tool_mut) {
@@ -10276,38 +10316,19 @@ mod wave3_tests {
     }
 
     #[test]
-    fn relocation_wizard_survives_session_view_and_done() {
+    fn workspace_wizard_survives_session_view_until_resolved() {
         let mut app = App::for_test();
         let session = app.session.unwrap();
-        let req = "relocate-continue-1-100".to_string();
+        let req = "p42".to_string();
         app.awaiting_view = true;
-        app.on_event(Event::QuestionsRequest {
+        app.on_event(Event::WorkspaceRequest {
             session,
-            id: String::new(),
             req: req.clone(),
-            action: "workspace_relocate_continue".into(),
-            questions: vec![runeengine::tools::questions::Question {
-                id: "q0".into(),
-                title: "Workspace".into(),
-                question: "Continue the interrupted task?".into(),
-                selection: runeengine::tools::questions::Selection::Single,
-                options: vec![runeengine::tools::questions::OptionItem {
-                    id: "q0o0".into(),
-                    label: "Continue (Recommended)".into(),
-                    description: String::new(),
-                }],
-            }],
+            issue: runeengine::proto::WorkspaceIssue::Moved,
+            from: "/tmp/old".into(),
+            detected: Some("/tmp/new".into()),
         });
-        assert!(app.questions.as_ref().is_some_and(|q| q.is_relocation()));
-        app.on_event(Event::Done {
-            session,
-            turn: 1,
-            stop: runeengine::proto::StopReason::Cancelled,
-        });
-        assert!(
-            app.questions.as_ref().is_some_and(|q| q.req == req),
-            "Event::Done from cancelling the old turn must not clear the relocation wizard"
-        );
+        assert!(app.workspace_wizard.as_ref().is_some_and(|w| w.req == req));
         app.apply_view(&serde_json::json!({
             "session": session,
             "history": [],
@@ -10315,10 +10336,10 @@ mod wave3_tests {
             "live": {"first_turn": null, "events": []}
         }));
         assert!(
-            app.questions.as_ref().is_some_and(|q| q.req == req),
-            "SessionView reload after WorkspaceSwitching must not clear the relocation wizard"
+            app.workspace_wizard.as_ref().is_some_and(|w| w.req == req),
+            "SessionView reload after WorkspaceSwitching must not clear the workspace wizard"
         );
-        app.on_event(Event::QuestionsResolved { session, req });
-        assert!(app.questions.is_none());
+        app.on_event(Event::WorkspaceResolved { session, req });
+        assert!(app.workspace_wizard.is_none());
     }
 }

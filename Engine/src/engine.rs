@@ -97,14 +97,6 @@ pub struct Engine {
     catalogues: Vec<JoinHandle<()>>,
     provider_work: Arc<Mutex<()>>,
     provider_models: HashMap<(i64, String), String>,
-    /// Pending workspace-relocation wizards keyed by session id.
-    pending_relocation: HashMap<i64, PendingRelocation>,
-    /// Sessions whose live turn was stopped due to a workspace move/delete and
-    /// are waiting for the worker thread to unwind before presenting the wizard.
-    pending_workspace_stop: HashMap<i64, (Option<PathBuf>, bool)>,
-    /// Dismissed relocation target per session so the wizard does not re-open
-    /// on every tick after the user chose "Stop here".
-    dismissed_relocation: HashMap<i64, Option<PathBuf>>,
     /// This engine is a session host and took over what the build before it
     /// handed on: from here, a session it opens tells the model of the
     /// background tasks it was never told ended ([`Engine::settle_background`]).
@@ -112,14 +104,6 @@ pub struct Engine {
     /// The configuration generation whose providers and keys this engine read
     /// ([`Engine::follow_configuration`]).
     configuration_seen: u64,
-}
-
-#[derive(Debug, Clone)]
-struct PendingRelocation {
-    req: String,
-    detected: Option<PathBuf>,
-    resume_after: bool,
-    already_relocated: bool,
 }
 
 impl Engine {
@@ -197,9 +181,6 @@ impl Engine {
             catalogues: Vec::new(),
             provider_work: Arc::new(Mutex::new(())),
             provider_models: HashMap::new(),
-            pending_relocation: HashMap::new(),
-            pending_workspace_stop: HashMap::new(),
-            dismissed_relocation: HashMap::new(),
             background_settled: false,
             configuration_seen,
         };
@@ -1487,77 +1468,6 @@ impl Engine {
                 reply,
                 ..
             } => {
-                if self
-                    .pending_relocation
-                    .get(&session)
-                    .is_some_and(|pending| pending.req == req)
-                {
-                    let pending = self.pending_relocation.remove(&session).unwrap();
-                    self.emit(Event::QuestionsResolved { session, req });
-                    match reply {
-                        crate::tools::questions::Reply::Answered { answers } => {
-                            let answer = answers.first();
-                            if pending.already_relocated {
-                                let picked_continue = answer
-                                    .is_some_and(|a| a.selected.iter().any(|id| id == "q0o0"));
-                                if picked_continue {
-                                    let _ = self.submit_frontend(
-                                        session,
-                                        "Continue the previous task in the relocated workspace."
-                                            .into(),
-                                        Vec::new(),
-                                        None,
-                                        None,
-                                    );
-                                }
-                                return Ok(None);
-                            }
-                            let target = answer
-                                .map(|a| a.custom.trim())
-                                .filter(|s| !s.is_empty())
-                                .map(PathBuf::from)
-                                .or_else(|| {
-                                    let detected = pending.detected.as_ref()?;
-                                    let picked_switch = answer
-                                        .is_some_and(|a| a.selected.iter().any(|id| id == "q0o0"));
-                                    picked_switch.then(|| detected.clone())
-                                });
-                            let Some(target) = target else {
-                                self.dismissed_relocation.insert(session, pending.detected);
-                                return Ok(None);
-                            };
-                            if !target.is_dir() {
-                                let msg = format!(
-                                    "Workspace directory '{}' does not exist.",
-                                    target.display()
-                                );
-                                self.emit(Event::Error {
-                                    session: Some(session),
-                                    code: "workspace_missing".into(),
-                                    message: msg.clone(),
-                                });
-                                return Err(Error::invalid(msg));
-                            }
-                            let data = self.relocate_session(session, &target)?;
-                            if pending.resume_after {
-                                let _ = self.submit_frontend(
-                                    session,
-                                    "Continue the previous task in the relocated workspace.".into(),
-                                    Vec::new(),
-                                    None,
-                                    None,
-                                );
-                            }
-                            return Ok(Some(data));
-                        }
-                        _ => {
-                            if !pending.already_relocated {
-                                self.dismissed_relocation.insert(session, pending.detected);
-                            }
-                            return Ok(None);
-                        }
-                    }
-                }
                 let s = self.session(session)?;
                 if s.state.questions.reply(&req, reply) {
                     Ok(None)
@@ -1567,6 +1477,13 @@ impl Engine {
                     ))
                 }
             }
+
+            Command::WorkspaceReply {
+                session,
+                req,
+                decision,
+                ..
+            } => self.reply_workspace_request(session, req, decision),
 
             Command::PermissionReply { req, decision, .. } => {
                 if self.broker.reply(&req, decision) {
@@ -2406,7 +2323,7 @@ impl Engine {
             self.sessions.remove(&id);
             panic::lock(&self.rt.db).jsonl.forget_session_dir(id);
         }
-        let jail = Jail::new(&row.project)?;
+        let jail = Jail::for_session(std::path::Path::new(&row.project))?;
         let mode = Mode::parse(&row.mode).unwrap_or_default();
         let session = self.build(id, row.project, jail, mode)?;
         self.sessions.insert(id, session.clone());
@@ -2448,7 +2365,7 @@ impl Engine {
         });
 
         let result =
-            self.relocate_session_inner(session, &old_project, &new_canon, &new_project_str);
+            self.relocate_session_inner(session, &old_project, &new_canon, &new_project_str, false);
         if result.is_err() {
             self.emit(Event::WorkspaceSwitching {
                 session,
@@ -2461,15 +2378,160 @@ impl Engine {
         result
     }
 
+    fn reply_workspace_request(
+        &mut self,
+        session: i64,
+        req: String,
+        decision: crate::proto::WorkspaceDecision,
+    ) -> Result<Option<Value>> {
+        let s = self.session(session)?;
+        let Some(pending) = s.state.workspace_gate.peek(&req) else {
+            return Err(Error::NotFound(format!("workspace request {req}")));
+        };
+        match decision {
+            crate::proto::WorkspaceDecision::Stop => {
+                if !s
+                    .state
+                    .workspace_gate
+                    .reply(&req, crate::proto::WorkspaceDecision::Stop)
+                {
+                    return Err(Error::NotFound(format!("workspace request {req}")));
+                }
+                self.emit(Event::WorkspaceResolved { session, req });
+                Ok(None)
+            }
+            crate::proto::WorkspaceDecision::Switch { path } => {
+                let raw_target = path
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(expand_workspace_path)
+                    .or_else(|| pending.detected.clone());
+                let Some(target) = raw_target else {
+                    return Err(Error::invalid("Please enter a workspace folder path."));
+                };
+                if !target.is_dir() {
+                    return Err(Error::invalid(format!(
+                        "Folder '{}' does not exist or is not a directory.",
+                        target.display()
+                    )));
+                }
+                let new_canon = crate::platform::canonical(&target)?;
+                let new_project_str = new_canon.to_string_lossy().into_owned();
+                let old_project = s.state.project.clone();
+                if !s.state.workspace_gate.reply(
+                    &req,
+                    crate::proto::WorkspaceDecision::Switch {
+                        path: Some(new_project_str.clone()),
+                    },
+                ) {
+                    return Err(Error::NotFound(format!("workspace request {req}")));
+                }
+                drop(s);
+                self.emit(Event::WorkspaceResolved { session, req });
+
+                if let Some(handle) = self.running.remove(&session) {
+                    let _ = handle.join();
+                }
+                let handoff = self.sessions.get(&session).and_then(|open| {
+                    let mut h = open.state.take_relocate_handoff()?;
+                    h.queued.extend(open.state.take_queued_all());
+                    Some(h)
+                });
+                let preserve_live = handoff.is_some();
+
+                let relocated = if new_project_str == old_project {
+                    // Folder was restored at the exact same path: rebuild so the
+                    // live watch handle and jail drop their stale missing state.
+                    if let Some(open) = self.sessions.remove(&session) {
+                        open.state.files.stop();
+                        open.state.background.stop_all();
+                        open.state.sub_agents.stop_all();
+                        open.state.capabilities.close(&open.state.registry);
+                        open.state.checkpoints.clear_tallies(Some(session));
+                    }
+                    self.resume(session).map(|rebuilt| {
+                        self.announce_session(&rebuilt);
+                        json!({ "session": session, "project": new_project_str })
+                    })
+                } else {
+                    self.emit(Event::WorkspaceSwitching {
+                        session,
+                        active: true,
+                        label: "Switching workspace".into(),
+                        from: Some(old_project.clone()),
+                        to: Some(new_project_str.clone()),
+                    });
+                    let res = self.relocate_session_inner(
+                        session,
+                        &old_project,
+                        &new_canon,
+                        &new_project_str,
+                        preserve_live,
+                    );
+                    if res.is_err() {
+                        self.emit(Event::WorkspaceSwitching {
+                            session,
+                            active: false,
+                            label: String::new(),
+                            from: Some(old_project),
+                            to: None,
+                        });
+                    }
+                    res
+                };
+
+                match relocated {
+                    Ok(data) => {
+                        if let Some(mut handoff) = handoff {
+                            let s = self.session(session)?;
+                            let queued = std::mem::take(&mut handoff.queued);
+                            if !queued.is_empty() {
+                                s.state.requeue_front(queued);
+                            }
+                            let busy = s.state.admit_continuation()?;
+                            let rt = self.rt.clone();
+                            let state = Arc::clone(&s.state);
+                            let handle = std::thread::spawn(move || {
+                                let _busy = busy;
+                                let _ = turn::resume_after_relocate(&rt, &state, handoff);
+                            });
+                            self.running.insert(session, handle);
+                        }
+                        Ok(Some(data))
+                    }
+                    Err(err) => {
+                        if let Some(handoff) = handoff {
+                            self.emit(Event::Error {
+                                session: Some(session),
+                                code: err.code().to_string(),
+                                message: err.to_string(),
+                            });
+                            self.emit(Event::Done {
+                                session,
+                                turn: handoff.turn,
+                                stop: crate::proto::StopReason::Failed,
+                            });
+                        }
+                        Err(err)
+                    }
+                }
+            }
+        }
+    }
+
     fn relocate_session_inner(
         &mut self,
         session: i64,
         old_project: &str,
         new_canon: &std::path::Path,
         new_project_str: &str,
+        preserve_live_run: bool,
     ) -> Result<Value> {
         if let Some(open) = self.sessions.remove(&session) {
-            open.state.request_cancel_because("workspace relocated");
+            if !preserve_live_run {
+                open.state.request_cancel_because("workspace relocated");
+            }
             if let Some(handle) = self.running.remove(&session) {
                 let _ = handle.join();
             }
@@ -2479,9 +2541,6 @@ impl Engine {
             open.state.capabilities.close(&open.state.registry);
             open.state.checkpoints.clear_tallies(Some(session));
         }
-        self.pending_relocation.remove(&session);
-        self.pending_workspace_stop.remove(&session);
-        self.dismissed_relocation.remove(&session);
 
         let old_path = std::path::Path::new(old_project);
         let old_folder = crate::project::find(&self.home, old_path);
@@ -2590,7 +2649,9 @@ impl Engine {
                 ),
             );
         }
-        self.rt.events.reset_session(session);
+        if !preserve_live_run {
+            self.rt.events.reset_session(session);
+        }
         self.emit(Event::WorkspaceSwitching {
             session,
             active: false,
@@ -2600,190 +2661,6 @@ impl Engine {
         });
         self.announce_session(&s);
         Ok(json!({ "session": session, "project": new_project_str }))
-    }
-
-    /// Inspect open sessions for renamed/deleted project folders. Cancels any
-    /// active API/tool turn immediately and opens the existing `QuestionsRequest`
-    /// wizard once the session is idle.
-    pub fn poll_workspaces(&mut self) {
-        let ids: Vec<i64> = self.sessions.keys().copied().collect();
-        for id in ids {
-            if self.pending_relocation.contains_key(&id) {
-                continue;
-            }
-            let Some(session) = self.sessions.get(&id) else {
-                continue;
-            };
-            let state = session.state.check_workspace();
-            match state {
-                crate::platform::WorkspaceState::Same => {
-                    self.dismissed_relocation.remove(&id);
-                    self.pending_workspace_stop.remove(&id);
-                }
-                crate::platform::WorkspaceState::Moved(ref new_path) => {
-                    let new_path = new_path.clone();
-                    let from = session.state.project.clone();
-                    if session.state.is_busy() {
-                        session.state.request_cancel_because("workspace moved");
-                        self.pending_workspace_stop
-                            .entry(id)
-                            .or_insert((Some(new_path), true));
-                        continue;
-                    }
-                    let resume_after = self
-                        .pending_workspace_stop
-                        .remove(&id)
-                        .is_some_and(|(_, was_busy)| was_busy);
-                    if let Err(err) = self.relocate_session(id, &new_path) {
-                        self.emit(Event::Error {
-                            session: Some(id),
-                            code: "workspace_relocate_failed".into(),
-                            message: format!(
-                                "Could not switch workspace to {}: {err}",
-                                new_path.display()
-                            ),
-                        });
-                        continue;
-                    }
-                    if resume_after {
-                        self.emit_relocated_continue_wizard(id, from, new_path);
-                    }
-                }
-                crate::platform::WorkspaceState::Missing => {
-                    let detected = None;
-                    if self.dismissed_relocation.get(&id) == Some(&detected) {
-                        continue;
-                    }
-                    if session.state.is_busy() {
-                        session.state.request_cancel_because("workspace missing");
-                        self.pending_workspace_stop
-                            .entry(id)
-                            .or_insert((detected, true));
-                        continue;
-                    }
-                    let resume_after = self
-                        .pending_workspace_stop
-                        .remove(&id)
-                        .is_some_and(|(_, was_busy)| was_busy);
-                    self.emit_relocation_wizard(
-                        id,
-                        session.state.project.clone(),
-                        detected,
-                        resume_after,
-                    );
-                }
-            }
-        }
-    }
-
-    fn emit_relocation_wizard(
-        &mut self,
-        session: i64,
-        from: String,
-        detected: Option<PathBuf>,
-        resume_after: bool,
-    ) {
-        use crate::tools::questions::{OptionItem, Question, Selection};
-        let mut questions = match &detected {
-            Some(new_path) => vec![Question {
-                id: String::new(),
-                title: "Workspace".into(),
-                question: format!(
-                    "Project folder moved from {} to {}. Switch this session to the new path?",
-                    from,
-                    new_path.display()
-                ),
-                selection: Selection::Single,
-                options: vec![
-                    OptionItem {
-                        id: String::new(),
-                        label: "Switch workspace & continue (Recommended)".into(),
-                        description: format!("Relocate session #{session} to {}.", new_path.display()),
-                    },
-                    OptionItem {
-                        id: String::new(),
-                        label: "Stop here".into(),
-                        description: "Keep session paused without switching.".into(),
-                    },
-                ],
-            }],
-            None => vec![Question {
-                id: String::new(),
-                title: "Workspace".into(),
-                question: format!(
-                    "Project folder {} no longer exists. Choose Other to enter its new path, or stop.",
-                    from
-                ),
-                selection: Selection::Single,
-                options: vec![OptionItem {
-                    id: String::new(),
-                    label: "Stop here".into(),
-                    description: "Keep session paused without switching.".into(),
-                }],
-            }],
-        };
-        crate::tools::questions::prepare(&mut questions);
-        let req = format!("relocate-{session}-{}", crate::store::now_ms());
-        self.pending_relocation.insert(
-            session,
-            PendingRelocation {
-                req: req.clone(),
-                detected,
-                resume_after,
-                already_relocated: false,
-            },
-        );
-        self.emit(Event::QuestionsRequest {
-            session,
-            id: String::new(),
-            req,
-            action: "workspace_relocate".into(),
-            questions,
-        });
-    }
-
-    fn emit_relocated_continue_wizard(&mut self, session: i64, from: String, to: PathBuf) {
-        use crate::tools::questions::{OptionItem, Question, Selection};
-        let mut questions = vec![Question {
-            id: String::new(),
-            title: "Workspace".into(),
-            question: format!(
-                "Workspace moved from {} to {}. Session switched automatically — continue the interrupted task?",
-                from,
-                to.display()
-            ),
-            selection: Selection::Single,
-            options: vec![
-                OptionItem {
-                    id: String::new(),
-                    label: "Continue (Recommended)".into(),
-                    description: format!("Resume work in {}.", to.display()),
-                },
-                OptionItem {
-                    id: String::new(),
-                    label: "Stop here".into(),
-                    description: "Stay paused in the relocated workspace.".into(),
-                },
-            ],
-        }];
-        crate::tools::questions::prepare(&mut questions);
-        let req = format!("relocate-continue-{session}-{}", crate::store::now_ms());
-        self.pending_relocation.insert(
-            session,
-            PendingRelocation {
-                req: req.clone(),
-                detected: Some(to),
-                resume_after: false,
-                already_relocated: true,
-            },
-        );
-        self.emit(Event::QuestionsRequest {
-            session,
-            id: String::new(),
-            req,
-            action: "workspace_relocate_continue".into(),
-            questions,
-        });
     }
 
     fn build(&self, id: i64, project: String, jail: Jail, mode: Mode) -> Result<Session> {
@@ -3211,29 +3088,7 @@ impl Engine {
         if let Some(ref expected) = expected_branch {
             self.ensure_active_branch(session, expected)?;
         }
-        let s = {
-            let initial = self.session(session)?;
-            match initial.state.check_workspace() {
-                crate::platform::WorkspaceState::Same => initial,
-                crate::platform::WorkspaceState::Moved(new_path) => {
-                    drop(initial);
-                    self.relocate_session(session, &new_path)?;
-                    self.session(session)?
-                }
-                crate::platform::WorkspaceState::Missing => {
-                    if self.dismissed_relocation.get(&session) == Some(&None) {
-                        initial
-                    } else {
-                        let from = initial.state.project.clone();
-                        drop(initial);
-                        self.emit_relocation_wizard(session, from.clone(), None, false);
-                        return Err(Error::invalid(format!(
-                            "Project folder '{from}' no longer exists; enter its new path in the prompt."
-                        )));
-                    }
-                }
-            }
-        };
+        let s = self.session(session)?;
         let manual_shell = manual_request.is_some();
         if manual_shell {
             crate::session::manual_shell::validate(&text)?;
@@ -3801,6 +3656,7 @@ fn next_direct_call_id() -> String {
 
 fn run_tool_directly(rt: &Runtime, st: &SessionState, name: &str, args: &Value) {
     let call_id = next_direct_call_id();
+    let _ = st.rebuild_sandbox();
 
     let result = panic::catch("tool.invoke", || -> Result<crate::tools::Outcome> {
         // A tool run without a model is still a tool run: it gets its own turn
@@ -4007,6 +3863,23 @@ fn move_dir_with_fallback(src: &std::path::Path, dst: &std::path::Path) -> Resul
 
 /// Copy files from `src` into `dst` recursively without overwriting existing
 /// files at `dst`.
+fn expand_workspace_path(raw: &str) -> PathBuf {
+    let windows = crate::platform::OS == crate::platform::Os::Windows;
+    let trimmed = raw.trim();
+    if trimmed == "~" {
+        return crate::platform::home_dir().unwrap_or_else(|| PathBuf::from(trimmed));
+    }
+    let rest = trimmed
+        .strip_prefix("~/")
+        .or_else(|| windows.then(|| trimmed.strip_prefix("~\\")).flatten());
+    if let Some(rest) = rest {
+        if let Some(home) = crate::platform::home_dir() {
+            return home.join(rest);
+        }
+    }
+    PathBuf::from(trimmed)
+}
+
 fn copy_dir_missing(src: &std::path::Path, dst: &std::path::Path) -> Result<()> {
     std::fs::create_dir_all(dst)?;
     for entry in std::fs::read_dir(src)? {
@@ -5095,6 +4968,52 @@ mod tests {
             saw_on && saw_off && saw_session,
             "on={saw_on} off={saw_off} session={saw_session}"
         );
+    }
+
+    #[test]
+    fn resume_opens_session_when_workspace_directory_is_missing() {
+        let mut t = TestEngine::new("resume-missing-ws", Vec::new());
+        let project = t.project("vanished");
+        let opened = t.engine.open(&project).unwrap();
+        let session = opened.state.id;
+        {
+            let db = panic::lock(&t.engine.rt.db);
+            db.append_message(
+                session,
+                crate::store::sessions::NewMessage::plain(
+                    1,
+                    crate::store::sessions::Role::User,
+                    "saved before deletion",
+                ),
+            )
+            .unwrap();
+        }
+        t.engine.sessions.remove(&session);
+        std::fs::remove_dir_all(&project).unwrap();
+
+        let resumed = t
+            .engine
+            .resume(session)
+            .expect("resuming a session with a missing workspace must succeed");
+        assert!(resumed.state.workspace_is_missing());
+        assert!(matches!(
+            resumed.state.check_workspace(),
+            crate::platform::WorkspaceState::Missing
+        ));
+        let err = resumed
+            .state
+            .jail()
+            .resolve("src/main.rs")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("no longer exists"), "{err}");
+        assert!(resumed.state.jail().resolve("@memory/notes.md").is_ok());
+        let history = panic::lock(&t.engine.rt.db)
+            .history_shared(session)
+            .unwrap();
+        assert!(history
+            .iter()
+            .any(|m| m.content.contains("saved before deletion")));
     }
 
     #[test]

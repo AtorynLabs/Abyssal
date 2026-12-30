@@ -43,6 +43,10 @@ pub struct Jail {
     annex: Option<PathBuf>,
     reach: Vec<PathBuf>,
     confined: bool,
+    /// True when a resumed session's recorded workspace directory no longer
+    /// exists on disk. Lets history, `@memory`, and relocation still open
+    /// cleanly while refusing workspace path resolution until relocated.
+    missing: bool,
 }
 
 impl Jail {
@@ -63,7 +67,41 @@ impl Jail {
             annex: None,
             reach: Vec::new(),
             confined: true,
+            missing: false,
         })
+    }
+
+    /// Build a placeholder jail for a resumed session whose recorded workspace
+    /// directory no longer exists. It never grants access to a vanished root;
+    /// `@memory` still lives under Rune's home and remains readable.
+    pub fn missing<P: AsRef<Path>>(root: P) -> Jail {
+        Jail {
+            root: normalize(root.as_ref()),
+            annex: None,
+            reach: Vec::new(),
+            confined: true,
+            missing: true,
+        }
+    }
+
+    /// Open a jail for an existing session: normal when the workspace directory
+    /// still exists, or [`Jail::missing`] when it was moved/deleted so
+    /// `rune -resume` still opens the session cleanly.
+    pub fn for_session<P: AsRef<Path>>(root: P) -> Result<Jail> {
+        let root = root.as_ref();
+        match std::fs::metadata(root) {
+            Ok(meta) if meta.is_dir() => Jail::new(root),
+            Ok(_) => Err(Error::invalid(format!(
+                "{} is not a directory",
+                root.display()
+            ))),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(Jail::missing(root)),
+            Err(_) => Jail::new(root),
+        }
+    }
+
+    pub fn is_missing(&self) -> bool {
+        self.missing
     }
 
     /// Add the memory directory as a second permitted root.
@@ -151,7 +189,23 @@ impl Jail {
         let home_relative = input
             .strip_prefix("~/")
             .or_else(|| windows.then(|| input.strip_prefix("~\\")).flatten());
-        let joined = match self.dealias(input) {
+        let dealias = self.dealias(input);
+        if self.missing && dealias.is_none() {
+            let raw = Path::new(input);
+            let allowed_outside = raw.is_absolute()
+                && (self
+                    .annex
+                    .as_ref()
+                    .is_some_and(|a| normalize(raw).starts_with(a))
+                    || self.reach.iter().any(|r| normalize(raw).starts_with(r)));
+            if !allowed_outside {
+                return Err(Error::invalid(format!(
+                    "Workspace directory '{}' no longer exists (it may have been moved or renamed).",
+                    self.root.display()
+                )));
+            }
+        }
+        let joined = match dealias {
             Some(p) => p,
             None => {
                 if input == "~" || home_relative.is_some() {

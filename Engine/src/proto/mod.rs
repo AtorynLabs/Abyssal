@@ -17,7 +17,7 @@ use serde_json::Value;
 /// changed field. A frontend compares it with the `protocol` its session host
 /// reports and hands itself over to the installed build on a mismatch, instead
 /// of silently skipping lines it cannot parse.
-pub const PROTOCOL: u32 = 28;
+pub const PROTOCOL: u32 = 29;
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // FRONTEND → ENGINE
@@ -472,6 +472,17 @@ pub enum Command {
         id: u64,
         req: String,
         decision: Decision,
+    },
+
+    /// Answer an outstanding [`Event::WorkspaceRequest`].
+    #[serde(rename = "workspace.reply")]
+    WorkspaceReply {
+        #[serde(default)]
+        id: u64,
+        session: i64,
+        req: String,
+        #[serde(flatten)]
+        decision: WorkspaceDecision,
     },
 
     /// Run one tool directly, with no model in the loop. Used by the CLI and by
@@ -956,6 +967,7 @@ impl Command {
             | Command::PermissionList { id, .. }
             | Command::PermissionRevoke { id, .. }
             | Command::PermissionReply { id, .. }
+            | Command::WorkspaceReply { id, .. }
             | Command::QuestionsReply { id, .. }
             | Command::ToolInvoke { id, .. }
             | Command::ToolInput { id, .. }
@@ -1312,6 +1324,21 @@ pub enum Event {
         decision: Decision,
     },
 
+    /// The engine paused right before an API call because the workspace moved
+    /// or disappeared; waits for `workspace.reply` (or cancellation).
+    #[serde(rename = "workspace_request")]
+    WorkspaceRequest {
+        session: i64,
+        req: String,
+        issue: WorkspaceIssue,
+        from: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        detected: Option<String>,
+    },
+
+    #[serde(rename = "workspace_resolved")]
+    WorkspaceResolved { session: i64, req: String },
+
     /// A pre-write snapshot was taken. `files` is how many paths it captured.
     /// The session's plan, whenever it changes.
     #[serde(rename = "tasks")]
@@ -1664,6 +1691,8 @@ impl Event {
             | Event::QuestionsResolved { session, .. }
             | Event::PermissionRequest { session, .. }
             | Event::PermissionResolved { session, .. }
+            | Event::WorkspaceRequest { session, .. }
+            | Event::WorkspaceResolved { session, .. }
             | Event::Tasks { session, .. }
             | Event::Checkpoint { session, .. }
             | Event::FileChanges { session, .. }
@@ -1688,6 +1717,29 @@ impl Event {
             Event::Ready { .. } | Event::Upgrading | Event::Ack { .. } => None,
         }
     }
+}
+
+/// What the engine observed about the session's workspace before an API call.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkspaceIssue {
+    Moved,
+    Missing,
+}
+
+/// The person's answer to [`Event::WorkspaceRequest`].
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "choice", rename_all = "snake_case")]
+pub enum WorkspaceDecision {
+    /// Relocate the session to `path` (or the detected path when omitted on
+    /// `Moved`) and continue the paused API call immediately.
+    Switch {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        path: Option<String>,
+    },
+    /// Stay on the current path without switching and stop the pending API
+    /// call cleanly. No further wizard is shown while idle.
+    Stop,
 }
 
 /// One project folder, as `storage.list` reports it.

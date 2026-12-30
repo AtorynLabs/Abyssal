@@ -157,6 +157,14 @@ pub fn run(mut d: Driver, project: String, text: String) -> Result<(), String> {
                     reply: runeengine::tools::questions::Reply::Unavailable,
                 });
             }
+            Event::WorkspaceRequest { session, req, .. } => {
+                d.engine.handle(Command::WorkspaceReply {
+                    id: 0,
+                    session,
+                    req,
+                    decision: runeengine::proto::WorkspaceDecision::Stop,
+                });
+            }
             Event::PermissionRequest { req, preview, .. } => {
                 screen.answer_boundary();
                 if rich {
