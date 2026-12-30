@@ -5673,7 +5673,18 @@ impl App {
                     }
                     self.workspace_missing_noted = false;
                     self.project = dest;
-                    self.pending_rewind_reload = true;
+                    if self.busy {
+                        // A mid-turn workspace relocation resumes the live turn
+                        // immediately; reloading SessionView across the 350ms
+                        // transition dwell would overwrite Text/Done arriving
+                        // in flight and leave the spinner stuck busy.
+                        if let Some(t) = self.transition.as_mut().filter(|t| !t.is_panel) {
+                            t.ready_view = None;
+                            t.done = true;
+                        }
+                    } else {
+                        self.pending_rewind_reload = true;
+                    }
                     self.transcript_dirty = true;
                 } else {
                     self.transition = None;
@@ -10313,6 +10324,59 @@ mod wave3_tests {
         assert_eq!(label_fresh, "Starting Rune…");
         assert_eq!(show_fresh, Duration::ZERO);
         assert_eq!(dwell_fresh, Duration::ZERO);
+    }
+
+    #[test]
+    fn workspace_switching_while_busy_keeps_live_text_and_done() {
+        let mut app = App::for_test();
+        let session = app.session.unwrap();
+        app.on_event(Event::TurnStart {
+            session,
+            turn: 2,
+            text: Some("after_move".into()),
+            notification: false,
+            media: Vec::new(),
+            at: 0,
+        });
+        assert!(app.busy);
+        app.on_event(Event::WorkspaceSwitching {
+            session,
+            active: true,
+            label: "Switching workspace".into(),
+            from: Some("/tmp/ws_two".into()),
+            to: Some("/tmp/ws_three".into()),
+        });
+        app.on_event(Event::WorkspaceSwitching {
+            session,
+            active: false,
+            label: String::new(),
+            from: Some("/tmp/ws_two".into()),
+            to: Some("/tmp/ws_three".into()),
+        });
+        assert_eq!(app.project, "/tmp/ws_three");
+        assert!(
+            !app.pending_rewind_reload,
+            "mid-turn switch must not trigger a stale SessionView reload"
+        );
+        app.on_event(Event::Text {
+            session,
+            delta: "OK_ACTIVE_IDLE".into(),
+        });
+        app.on_event(Event::Done {
+            session,
+            turn: 2,
+            stop: runeengine::proto::StopReason::End,
+        });
+        if let Some(t) = app.transition.as_mut() {
+            t.min_until = Some(Instant::now());
+        }
+        assert!(app.tick_transition(Instant::now()));
+        assert!(!app.busy);
+        assert!(app.transition.is_none());
+        assert!(app
+            .blocks
+            .iter()
+            .any(|b| matches!(b, Block::Text { text } if text.contains("OK_ACTIVE_IDLE"))));
     }
 
     #[test]
