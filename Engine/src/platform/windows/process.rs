@@ -1488,7 +1488,7 @@ mod tests {
         let text = String::from_utf16_lossy(&block);
         assert_eq!(
             text,
-            "A=1\0b=2\0PATH=C:\\other\0ABYSSAL_PROCESS_TREE=m1\0\0"
+            "A=1\0ABYSSAL_PROCESS_TREE=m1\0b=2\0PATH=C:\\other\0\0"
         );
         assert!(environment(
             &Launch::new("x").clear_env().env("BAD", "a\0b"),
