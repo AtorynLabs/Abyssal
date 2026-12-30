@@ -56,7 +56,8 @@ pub(super) struct SandboxAccount {
     pub(super) sid: Sid,
 }
 
-/// Deterministic 17-character local account name for an owner SID (`S-1-5-…`).
+/// Deterministic 20-character local account name for an owner SID (`S-1-5-…`).
+/// Matches Windows's `LM20_UNLEN` (20-char) local account name limit.
 pub(super) fn account_name_for_sid(sid_text: &str) -> String {
     let hash = sha2::Sha256::digest(format!("abyss:sandbox-account:{sid_text}").as_bytes());
     format!(
@@ -65,9 +66,9 @@ pub(super) fn account_name_for_sid(sid_text: &str) -> String {
     )
 }
 
-/// Whether `name` has the exact `abyssal-sbx-<8 lowercase hex>` shape.
+/// Whether `name` has the exact `abyssal-sbx-<8 lowercase hex>` shape (20 chars).
 pub(super) fn valid_account_name(name: &str) -> bool {
-    name.len() == 17
+    name.len() == 20
         && name
             .strip_prefix("abyssal-sbx-")
             .is_some_and(|hex| hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
@@ -79,13 +80,17 @@ pub(super) fn account_file(home: &Path) -> PathBuf {
 }
 
 /// Where this Windows user's sandbox account record, staged runner and
-/// session holds live (`%LOCALAPPDATA%\\Abyssal`, as `<this>\\sandbox\\…`): the
+/// session holds live (`%LOCALAPPDATA%\\Atoryn\\Abyssal`, as `<this>\\sandbox\\…`): the
 /// account is one per Windows user, so its record is too, whatever `ABYSSAL_HOME`
-/// a Abyssal runs with — two homes sharing the account share its password and
+/// Abyssal runs with — two homes sharing the account share its password and
 /// see each other's holds.
 pub(super) fn user_home() -> Option<PathBuf> {
     use windows_sys::Win32::UI::Shell::FOLDERID_LocalAppData;
-    Some(super::home::known_folder(&FOLDERID_LocalAppData)?.join("Abyssal"))
+    Some(
+        super::home::known_folder(&FOLDERID_LocalAppData)?
+            .join("Atoryn")
+            .join("Abyssal"),
+    )
 }
 
 /// The account found in use by this process, with [`user_home`].
@@ -635,9 +640,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn account_name_is_deterministic_17_chars_and_valid() {
+    fn account_name_is_deterministic_20_chars_and_valid() {
         let a = account_name_for_sid("S-1-5-21-111-222-333-1001");
-        assert_eq!(a.len(), 17, "{a}");
+        assert_eq!(a.len(), 20, "{a}");
         assert!(valid_account_name(&a), "{a}");
         assert_eq!(a, account_name_for_sid("S-1-5-21-111-222-333-1001"));
         assert_ne!(a, account_name_for_sid("S-1-5-21-111-222-333-1002"));

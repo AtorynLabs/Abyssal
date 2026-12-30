@@ -811,7 +811,7 @@ except Exception as gtk_err:
                 if anchor_before.as_ref().is_some_and(|w| w.active) {
                     let (ok_vis, sum_vis, cont_vis, det_vis) = h.invoke(json!({
                         "operation": "launch_chrome",
-                        "chrome_profile": "abyss-anchor-e2e",
+                        "chrome_profile": "abyssal-anchor-e2e",
                         "url": "data:text/html,<title>AnchorCheck</title><h1>ZeroSteal</h1>",
                         "headless": false
                     }));

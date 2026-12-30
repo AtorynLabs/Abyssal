@@ -649,7 +649,7 @@ fn meeting_name(path: &Path) -> io::Result<Option<String>> {
             format!("{} is not a local socket", path.display()),
         )
     })?;
-    if !name.starts_with(r"\\.\pipe\abyss-") || name.contains(['\r', '\n', '\0']) {
+    if !name.starts_with(r"\\.\pipe\abyssal-") || name.contains(['\r', '\n', '\0']) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             format!("{} names no pipe of Abyssal's", path.display()),
