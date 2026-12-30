@@ -120,6 +120,14 @@ struct ProfileRoute {
     last_tab_id: Option<String>,
 }
 
+#[derive(Debug, Clone)]
+pub struct ChromeLaunchOutcome {
+    pub report: LaunchReport,
+    pub reattached: bool,
+    pub applied_args: Vec<String>,
+    pub ignored_args: Vec<String>,
+}
+
 struct CdpBrowserSession {
     port: u16,
     browser_ws_url: Option<String>,
@@ -134,6 +142,9 @@ struct CdpBrowserSession {
     cleanup_data_dir: bool,
     user_data_dir: Option<PathBuf>,
     browser_label: Option<String>,
+    launched_headless: Option<bool>,
+    launched_guest: Option<bool>,
+    launched_args: Vec<String>,
 }
 
 impl CdpBrowserSession {
@@ -152,6 +163,9 @@ impl CdpBrowserSession {
             cleanup_data_dir: false,
             user_data_dir: None,
             browser_label: None,
+            launched_headless: None,
+            launched_guest: None,
+            launched_args: Vec::new(),
         }
     }
 }
@@ -308,6 +322,7 @@ fn set_attached_browser_ws(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn set_owned_cdp(
     port: u16,
     tab_id: Option<String>,
@@ -315,6 +330,9 @@ fn set_owned_cdp(
     data_dir: PathBuf,
     cleanup_data_dir: bool,
     browser_ws_url: Option<String>,
+    launched_headless: bool,
+    launched_guest: bool,
+    launched_args: Vec<String>,
 ) {
     let mut guard = crate::panic::lock(registry());
     guard.active_port = Some(port);
@@ -335,6 +353,234 @@ fn set_owned_cdp(
     sess.owned_data_dir = Some(data_dir.clone());
     sess.user_data_dir = Some(data_dir);
     sess.cleanup_data_dir = cleanup_data_dir;
+    sess.launched_headless = Some(launched_headless);
+    sess.launched_guest = Some(launched_guest);
+    sess.launched_args = launched_args;
+}
+
+fn session_launch_meta(port: u16) -> (Option<bool>, Option<bool>, Vec<String>, bool) {
+    let g = crate::panic::lock(registry());
+    match g.sessions.get(&port) {
+        Some(s) => (
+            s.launched_headless,
+            s.launched_guest,
+            s.launched_args.clone(),
+            s.is_user_attached || s.owned_pid().is_none(),
+        ),
+        None => (None, None, Vec::new(), true),
+    }
+}
+
+impl CdpBrowserSession {
+    fn owned_pid(&self) -> Option<u32> {
+        self.owned_port.and(self.pid)
+    }
+}
+
+fn chrome_flag_key(arg: &str) -> Option<String> {
+    let stripped = arg.strip_prefix("--").or_else(|| arg.strip_prefix('-'))?;
+    let name = stripped.split_once('=').map(|(k, _)| k).unwrap_or(stripped);
+    if name.is_empty() {
+        return None;
+    }
+    Some(name.to_ascii_lowercase().replace('_', "-"))
+}
+
+/// Validate extra Chromium CLI arguments passed to `launch_chrome`.
+/// Blocks flags owned by Rune's CDP transport and profile isolation boundary
+/// regardless of `-`/`--`, `_`/`-`, case, or `=` vs split-arg spelling.
+pub fn validate_chrome_args(raw: &[String]) -> Result<Vec<String>> {
+    let mut out = Vec::with_capacity(raw.len());
+    for entry in raw {
+        if entry.contains('\0') || entry.contains('\n') || entry.contains('\r') {
+            return Err(Error::invalid(
+                "`args` for `launch_chrome` cannot contain NUL or newline characters",
+            ));
+        }
+        let trimmed = entry.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if let Some(key) = chrome_flag_key(trimmed) {
+            let reason = match key.as_str() {
+                "remote-debugging-port" => {
+                    Some("pass `debug_port` instead of `--remote-debugging-port`")
+                }
+                "remote-debugging-address" => {
+                    Some("CDP always binds to `127.0.0.1` for local safety")
+                }
+                "remote-debugging-pipe" => {
+                    Some("Rune communicates over localhost CDP WebSocket")
+                }
+                "remote-allow-origins" => {
+                    Some("Rune manages CDP origin configuration")
+                }
+                "user-data-dir" => {
+                    Some("pass `chrome_profile` instead of `--user-data-dir` to preserve profile isolation")
+                }
+                "profile-directory" => {
+                    Some("pass `chrome_profile` instead of `--profile-directory`")
+                }
+                _ => None,
+            };
+            if let Some(why) = reason {
+                return Err(Error::invalid(format!(
+                    "`args` entry `{trimmed}` is managed by Rune: {why}"
+                )));
+            }
+        }
+        out.push(trimmed.to_string());
+    }
+    Ok(out)
+}
+
+fn requests_gpu_or_graphics_stack(extra_args: &[String]) -> bool {
+    for arg in extra_args {
+        if let Some(key) = chrome_flag_key(arg) {
+            if matches!(
+                key.as_str(),
+                "use-angle"
+                    | "use-vulkan"
+                    | "use-gl"
+                    | "enable-unsafe-webgpu"
+                    | "enable-gpu"
+                    | "enable-gpu-rasterization"
+                    | "ignore-gpu-blocklist"
+            ) {
+                return true;
+            }
+            if matches!(key.as_str(), "enable-features" | "enable-blink-features") {
+                let low = arg.to_ascii_lowercase();
+                if low.contains("vulkan") || low.contains("webgpu") {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+fn build_chrome_launch_args(
+    port: u16,
+    data_dir: &Path,
+    headless: bool,
+    guest: bool,
+    backend: super::DisplayBackend,
+    is_root: bool,
+    extra_args: &[String],
+) -> (Vec<String>, bool) {
+    let mut keys: HashSet<String> = HashSet::new();
+    let mut exact: HashSet<&str> = HashSet::new();
+    let mut effective_headless = headless;
+    let mut caller_set_headless = false;
+
+    for a in extra_args {
+        exact.insert(a.as_str());
+        if let Some(k) = chrome_flag_key(a) {
+            if k == "headless" {
+                caller_set_headless = true;
+                let val = a
+                    .split_once('=')
+                    .map(|(_, v)| v.trim().to_ascii_lowercase());
+                effective_headless = !matches!(val.as_deref(), Some("false" | "0" | "no" | "off"));
+            }
+            keys.insert(k);
+        }
+    }
+
+    let caller_wants_gpu = requests_gpu_or_graphics_stack(extra_args);
+    let display_missing = backend == super::DisplayBackend::Headless;
+    let use_headless = effective_headless || display_missing;
+
+    let mut args = vec![
+        format!("--remote-debugging-port={port}"),
+        "--remote-allow-origins=*".to_string(),
+        format!("--user-data-dir={}", data_dir.display()),
+    ];
+    for default_flag in [
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--disable-background-timer-throttling",
+        "--disable-backgrounding-occluded-windows",
+        "--disable-renderer-backgrounding",
+    ] {
+        if !exact.contains(default_flag) {
+            args.push(default_flag.to_string());
+        }
+    }
+    if !keys.contains("window-size") {
+        args.push("--window-size=1280,800".to_string());
+    }
+    if use_headless {
+        if !caller_set_headless || !effective_headless {
+            args.push("--headless=new".to_string());
+        }
+        if !caller_wants_gpu && !keys.contains("disable-gpu") {
+            args.push("--disable-gpu".to_string());
+        }
+    } else if backend.is_wayland()
+        && !keys.contains("ozone-platform")
+        && !keys.contains("ozone-platform-hint")
+    {
+        args.push("--ozone-platform-hint=auto".to_string());
+    }
+    if is_root {
+        for root_flag in ["--no-sandbox", "--disable-dev-shm-usage"] {
+            if !exact.contains(root_flag) {
+                args.push(root_flag.to_string());
+            }
+        }
+    }
+    if guest && !keys.contains("guest") {
+        args.push("--guest".to_string());
+    }
+    args.extend(extra_args.iter().cloned());
+    args.push("about:blank".to_string());
+    (args, use_headless)
+}
+
+fn append_attach_mismatch_note(
+    message: &mut String,
+    port: u16,
+    extra_args: &[String],
+    requested_headless: Option<bool>,
+    requested_guest: Option<bool>,
+) -> Vec<String> {
+    let (launched_headless, launched_guest, launched_args, user_owned) = session_launch_meta(port);
+    let mut notes: Vec<String> = Vec::new();
+    let ignored_args: Vec<String> = extra_args
+        .iter()
+        .filter(|a| !launched_args.iter().any(|existing| existing == *a))
+        .cloned()
+        .collect();
+    if !ignored_args.is_empty() {
+        notes.push(format!(
+            "requested `args` ({}) were NOT applied",
+            ignored_args.join(", ")
+        ));
+    }
+    if let (Some(req), Some(cur)) = (requested_headless, launched_headless) {
+        if req != cur {
+            notes.push(format!(
+                "requested `headless={req}` differs from running browser (`headless={cur}`)"
+            ));
+        }
+    }
+    if requested_guest == Some(true) && launched_guest == Some(false) {
+        notes.push("requested `guest=true` differs from running non-guest browser".into());
+    }
+    if !notes.is_empty() {
+        let how = if user_owned {
+            "Launch flags cannot be changed on an already-running browser window."
+        } else {
+            "Close it first (`browser_action` with `browser_do: \"close_browser\"`) and call `launch_chrome` again to launch with the new flags/mode."
+        };
+        message.push_str(&format!(
+            " Note: re-attached to an already-running browser, so {}. {how}",
+            notes.join("; ")
+        ));
+    }
+    ignored_args
 }
 
 fn browser_ws_for_port(port: u16) -> Option<(String, bool)> {
@@ -1604,6 +1850,34 @@ pub fn attach_devtools_active_port_dir_for_profile(
     url: Option<&str>,
     user_owned: bool,
 ) -> Result<LaunchReport> {
+    attach_devtools_active_port_dir_impl(
+        user_data_dir,
+        browser_label,
+        browser_executable,
+        matched_profile_dir,
+        profile_key,
+        url,
+        user_owned,
+        &[],
+        None,
+        None,
+    )
+    .map(|o| o.report)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn attach_devtools_active_port_dir_impl(
+    user_data_dir: &Path,
+    browser_label: &str,
+    browser_executable: Option<&str>,
+    matched_profile_dir: Option<&str>,
+    profile_key: Option<&str>,
+    url: Option<&str>,
+    user_owned: bool,
+    extra_args: &[String],
+    requested_headless: Option<bool>,
+    requested_guest: Option<bool>,
+) -> Result<ChromeLaunchOutcome> {
     let (port, ws_url) = probe_devtools_active_port(user_data_dir).ok_or_else(|| {
         Error::NotFound(format!(
             "no live `DevToolsActivePort` endpoint found in `{}`",
@@ -1625,7 +1899,7 @@ pub fn attach_devtools_active_port_dir_for_profile(
             let _ = take_owned_cdp_for_port(port);
         }
         Error::tool(format!(
-            "connected to {browser_label} on 127.0.0.1:{port} (`DevToolsActivePort`), but CDP session handshake was refused or timed out ({e}). If {browser_label} showed an 'Allow remote debugging' prompt, click Allow and retry."
+            "connected to {browser_label} on 127.0.0.1:{port} (`DevToolsActivePort`), but CDP session handshake was refused or timed out ({e}). If {browser_label} showed an 'Allow remote debugging' prompt, click Allow and retry; otherwise verify remote debugging is enabled in that browser's inspect page."
         ))
     })?;
 
@@ -1758,18 +2032,31 @@ pub fn attach_devtools_active_port_dir_for_profile(
                                     Duration::from_secs(6),
                                 )?;
                             }
-                            return Ok(LaunchReport {
-                                message: format!(
-                                    "Attached directly to live {browser_label} profile `{pdir}` on 127.0.0.1:{port} (tab `{}`). Logged-in accounts and tabs are isolated via background CDP.",
-                                    st.id
-                                ),
-                                pid: None,
-                                resolved: browser_label.to_string(),
-                                window_handle: None,
-                                window_title: (!st.title.is_empty()).then_some(st.title),
-                                cdp_port: Some(port),
-                                tab_id: Some(st.id),
-                                workspace: None,
+                            let mut message = format!(
+                                "Attached directly to live {browser_label} profile `{pdir}` on 127.0.0.1:{port} (tab `{}`). Logged-in accounts and tabs are isolated via background CDP.",
+                                st.id
+                            );
+                            let ignored_args = append_attach_mismatch_note(
+                                &mut message,
+                                port,
+                                extra_args,
+                                requested_headless,
+                                requested_guest,
+                            );
+                            return Ok(ChromeLaunchOutcome {
+                                report: LaunchReport {
+                                    message,
+                                    pid: None,
+                                    resolved: browser_label.to_string(),
+                                    window_handle: None,
+                                    window_title: (!st.title.is_empty()).then_some(st.title),
+                                    cdp_port: Some(port),
+                                    tab_id: Some(st.id),
+                                    workspace: None,
+                                },
+                                reattached: true,
+                                applied_args: Vec::new(),
+                                ignored_args,
                             });
                         }
                     }
@@ -1845,19 +2132,32 @@ pub fn attach_devtools_active_port_dir_for_profile(
             set_active_cdp(port, Some(tid.clone()), None);
         }
 
-        return Ok(LaunchReport {
-            message: format!(
-                "Attached directly to live {browser_label} session on 127.0.0.1:{port} ({} profile tab(s), active tab `{}`). Logged-in accounts and open tabs are ready via background CDP (0% cursor/focus interruption).",
-                profile_tabs.len().max(usize::from(active_tab_id.is_some())),
-                active_tab_id.as_deref().unwrap_or("none"),
-            ),
-            pid: None,
-            resolved: browser_label.to_string(),
-            window_handle: None,
-            window_title: active_title,
-            cdp_port: Some(port),
-            tab_id: active_tab_id,
-            workspace: None,
+        let mut message = format!(
+            "Attached directly to live {browser_label} session on 127.0.0.1:{port} ({} profile tab(s), active tab `{}`). Logged-in accounts and open tabs are ready via background CDP (0% cursor/focus interruption).",
+            profile_tabs.len().max(usize::from(active_tab_id.is_some())),
+            active_tab_id.as_deref().unwrap_or("none"),
+        );
+        let ignored_args = append_attach_mismatch_note(
+            &mut message,
+            port,
+            extra_args,
+            requested_headless,
+            requested_guest,
+        );
+        return Ok(ChromeLaunchOutcome {
+            report: LaunchReport {
+                message,
+                pid: None,
+                resolved: browser_label.to_string(),
+                window_handle: None,
+                window_title: active_title,
+                cdp_port: Some(port),
+                tab_id: active_tab_id,
+                workspace: None,
+            },
+            reattached: true,
+            applied_args: Vec::new(),
+            ignored_args,
         });
     }
 
@@ -1892,19 +2192,32 @@ pub fn attach_devtools_active_port_dir_for_profile(
         set_active_cdp(port, Some(tid.clone()), None);
     }
 
-    Ok(LaunchReport {
-        message: format!(
-            "Attached directly to live {browser_label} session on 127.0.0.1:{port} ({} open tab(s), active tab `{}`). Logged-in accounts and open tabs are ready via background CDP (0% cursor/focus interruption).",
-            tabs.len().max(usize::from(active_tab_id.is_some())),
-            active_tab_id.as_deref().unwrap_or("none"),
-        ),
-        pid: None,
-        resolved: browser_label.to_string(),
-        window_handle: None,
-        window_title: active_title,
-        cdp_port: Some(port),
-        tab_id: active_tab_id,
-        workspace: None,
+    let mut message = format!(
+        "Attached directly to live {browser_label} session on 127.0.0.1:{port} ({} open tab(s), active tab `{}`). Logged-in accounts and open tabs are ready via background CDP (0% cursor/focus interruption).",
+        tabs.len().max(usize::from(active_tab_id.is_some())),
+        active_tab_id.as_deref().unwrap_or("none"),
+    );
+    let ignored_args = append_attach_mismatch_note(
+        &mut message,
+        port,
+        extra_args,
+        requested_headless,
+        requested_guest,
+    );
+    Ok(ChromeLaunchOutcome {
+        report: LaunchReport {
+            message,
+            pid: None,
+            resolved: browser_label.to_string(),
+            window_handle: None,
+            window_title: active_title,
+            cdp_port: Some(port),
+            tab_id: active_tab_id,
+            workspace: None,
+        },
+        reattached: true,
+        applied_args: Vec::new(),
+        ignored_args,
     })
 }
 
@@ -2092,6 +2405,33 @@ pub fn launch_chrome_with_browser(
     debug_port: Option<u16>,
     headless: bool,
 ) -> Result<LaunchReport> {
+    launch_chrome_with_browser_args(
+        browser_hint,
+        profile,
+        guest,
+        url,
+        debug_port,
+        headless,
+        &[],
+        Some(headless),
+        guest.then_some(true),
+    )
+    .map(|o| o.report)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn launch_chrome_with_browser_args(
+    browser_hint: Option<&str>,
+    profile: Option<&str>,
+    guest: bool,
+    url: Option<&str>,
+    debug_port: Option<u16>,
+    headless: bool,
+    raw_extra_args: &[String],
+    requested_headless: Option<bool>,
+    requested_guest: Option<bool>,
+) -> Result<ChromeLaunchOutcome> {
+    let extra_args = validate_chrome_args(raw_extra_args)?;
     let browsers = discover_browsers();
     if browsers.is_empty() && browser_hint.is_none() && debug_port.is_none() {
         return Err(Error::NotFound(
@@ -2216,18 +2556,31 @@ pub fn launch_chrome_with_browser(
             let resolved_name = select_browser(browser_hint, &browsers)
                 .map(|b| b.executable)
                 .unwrap_or_else(|| "browser".to_string());
-            return Ok(LaunchReport {
-                message: format!(
-                    "Connected to active browser CDP session on 127.0.0.1:{port} (tab `{}`). All browser operations run in the background without moving your cursor.",
-                    tab_id.as_deref().unwrap_or("default")
-                ),
-                pid: None,
-                resolved: resolved_name,
-                window_handle: None,
-                window_title: active_title,
-                cdp_port: Some(port),
-                tab_id,
-                workspace: None,
+            let mut message = format!(
+                "Connected to active browser CDP session on 127.0.0.1:{port} (tab `{}`). All browser operations run in the background without moving your cursor.",
+                tab_id.as_deref().unwrap_or("default")
+            );
+            let ignored_args = append_attach_mismatch_note(
+                &mut message,
+                port,
+                &extra_args,
+                requested_headless,
+                requested_guest,
+            );
+            return Ok(ChromeLaunchOutcome {
+                report: LaunchReport {
+                    message,
+                    pid: None,
+                    resolved: resolved_name,
+                    window_handle: None,
+                    window_title: active_title,
+                    cdp_port: Some(port),
+                    tab_id,
+                    workspace: None,
+                },
+                reattached: true,
+                applied_args: Vec::new(),
+                ignored_args,
             });
         }
     }
@@ -2318,18 +2671,31 @@ pub fn launch_chrome_with_browser(
                             chosen_tab.map(|t| t.id)
                         };
                         set_active_cdp(existing_port, final_tab_id.clone(), None);
-                        return Ok(LaunchReport {
-                            message: format!(
-                                "Re-attached to running persistent AI profile `{raw_prof}` on 127.0.0.1:{existing_port} (tab `{}`). All browser operations run in the background without moving your cursor.",
-                                final_tab_id.as_deref().unwrap_or("default")
-                            ),
-                            pid: None,
-                            resolved: dir.display().to_string(),
-                            window_handle: None,
-                            window_title: active_title,
-                            cdp_port: Some(existing_port),
-                            tab_id: final_tab_id,
-                            workspace: None,
+                        let mut message = format!(
+                            "Re-attached to running persistent AI profile `{raw_prof}` on 127.0.0.1:{existing_port} (tab `{}`). All browser operations run in the background without moving your cursor.",
+                            final_tab_id.as_deref().unwrap_or("default")
+                        );
+                        let ignored_args = append_attach_mismatch_note(
+                            &mut message,
+                            existing_port,
+                            &extra_args,
+                            requested_headless,
+                            requested_guest,
+                        );
+                        return Ok(ChromeLaunchOutcome {
+                            report: LaunchReport {
+                                message,
+                                pid: None,
+                                resolved: dir.display().to_string(),
+                                window_handle: None,
+                                window_title: active_title,
+                                cdp_port: Some(existing_port),
+                                tab_id: final_tab_id,
+                                workspace: None,
+                            },
+                            reattached: true,
+                            applied_args: Vec::new(),
+                            ignored_args,
                         });
                     }
 
@@ -2359,7 +2725,7 @@ pub fn launch_chrome_with_browser(
                     for b in &candidate_browsers {
                         if let Some(ref udir) = b.user_data_dir {
                             if probe_devtools_active_port(udir).is_some() {
-                                return attach_devtools_active_port_dir_for_profile(
+                                return attach_devtools_active_port_dir_impl(
                                     udir,
                                     b.display_name,
                                     Some(&b.executable),
@@ -2367,6 +2733,9 @@ pub fn launch_chrome_with_browser(
                                     Some(raw_prof),
                                     url,
                                     true,
+                                    &extra_args,
+                                    requested_headless,
+                                    requested_guest,
                                 );
                             }
                         }
@@ -2379,7 +2748,7 @@ pub fn launch_chrome_with_browser(
                 if let Some((owner_browser, matched_cp)) = matched {
                     if let Some(ref udir) = owner_browser.user_data_dir {
                         if probe_devtools_active_port(udir).is_some() {
-                            return attach_devtools_active_port_dir_for_profile(
+                            return attach_devtools_active_port_dir_impl(
                                 udir,
                                 owner_browser.display_name,
                                 Some(&owner_browser.executable),
@@ -2387,6 +2756,9 @@ pub fn launch_chrome_with_browser(
                                 Some(raw_prof),
                                 url,
                                 true,
+                                &extra_args,
+                                requested_headless,
+                                requested_guest,
                             );
                         }
                     }
@@ -2429,40 +2801,24 @@ pub fn launch_chrome_with_browser(
         Some(dir) => (dir, false),
         None => (short_cdp_profile_dir_for(&bin, port), true),
     };
-    let data_dir_arg = format!("--user-data-dir={}", data_dir.display());
-    let mut args = vec![
-        format!("--remote-debugging-port={port}"),
-        "--remote-allow-origins=*".to_string(),
-        data_dir_arg.clone(),
-        "--no-first-run".to_string(),
-        "--no-default-browser-check".to_string(),
-        "--disable-background-timer-throttling".to_string(),
-        "--disable-backgrounding-occluded-windows".to_string(),
-        "--disable-renderer-backgrounding".to_string(),
-        "--window-size=1280,800".to_string(),
-    ];
     let backend = super::display_backend();
-    let display_missing = backend == super::DisplayBackend::Headless;
-    let use_headless = headless || display_missing;
-    if use_headless {
-        args.push("--headless=new".to_string());
-        args.push("--disable-gpu".to_string());
-    } else if backend.is_wayland() {
-        args.push("--ozone-platform-hint=auto".to_string());
-    }
     #[cfg(unix)]
-    if unsafe { libc::geteuid() } == 0 {
-        args.push("--no-sandbox".to_string());
-        args.push("--disable-dev-shm-usage".to_string());
-    }
-    if guest {
-        args.push("--guest".to_string());
-    }
+    let is_root = unsafe { libc::geteuid() } == 0;
+    #[cfg(not(unix))]
+    let is_root = false;
+    let (args, use_headless) = build_chrome_launch_args(
+        port,
+        &data_dir,
+        headless,
+        guest,
+        backend,
+        is_root,
+        &extra_args,
+    );
     let initial_url = url
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or("about:blank");
-    args.push("about:blank".to_string());
 
     let screen_locked = !use_headless && super::is_screen_locked();
     let focus_guard = (!use_headless && !screen_locked).then(capture_focus_guard);
@@ -2526,6 +2882,9 @@ pub fn launch_chrome_with_browser(
         data_dir.clone(),
         cleanup_dir,
         discovered_bws,
+        use_headless,
+        guest,
+        extra_args.clone(),
     );
     if let Some(ref rprof) = rune_profile_raw {
         let rich_tab = if has_browser_ws(port) {
@@ -2638,15 +2997,23 @@ pub fn launch_chrome_with_browser(
     if let Some(ref w) = new_win {
         message.push_str(&format!(" Window handle `{}`.", w.handle));
     }
-    Ok(LaunchReport {
-        message,
-        pid: Some(pid),
-        resolved: bin,
-        window_handle: new_win.as_ref().map(|w| w.handle.clone()),
-        window_title: new_win.as_ref().map(|w| w.title.clone()),
-        cdp_port: Some(port),
-        tab_id,
-        workspace,
+    if !extra_args.is_empty() {
+        message.push_str(&format!(" Applied args: {}.", extra_args.join(" ")));
+    }
+    Ok(ChromeLaunchOutcome {
+        report: LaunchReport {
+            message,
+            pid: Some(pid),
+            resolved: bin,
+            window_handle: new_win.as_ref().map(|w| w.handle.clone()),
+            window_title: new_win.as_ref().map(|w| w.title.clone()),
+            cdp_port: Some(port),
+            tab_id,
+            workspace,
+        },
+        reattached: false,
+        applied_args: extra_args,
+        ignored_args: Vec::new(),
     })
 }
 
@@ -2732,6 +3099,89 @@ pub fn browser_tabs_for_profile(
     Ok(filter_tabs_for_profile(port, tabs, profile))
 }
 
+const TAB_LABEL_PREFIXES: &[&str] = &["tab_id:", "tab_id ", "tab:", "tab ", "target:", "target "];
+
+fn format_tab_list(tabs: &[BrowserTab], max: usize) -> String {
+    tabs.iter()
+        .take(max)
+        .map(|t| {
+            let label = if t.title.trim().is_empty() {
+                t.url.as_str()
+            } else {
+                t.title.as_str()
+            };
+            format!("tab `{}` ({label})", t.id)
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+fn resolve_tab_in(
+    tabs: &[BrowserTab],
+    explicit_tab: &str,
+    prof_clean: Option<&str>,
+    port: u16,
+) -> Result<BrowserTab> {
+    let raw = explicit_tab.trim();
+    if let Some(found) = tabs.iter().find(|t| t.id.eq_ignore_ascii_case(raw)) {
+        return Ok(found.clone());
+    }
+    let norm = super::normalize_id_token(raw, TAB_LABEL_PREFIXES);
+    if !norm.is_empty() {
+        if let Some(found) = tabs.iter().find(|t| t.id.eq_ignore_ascii_case(&norm)) {
+            return Ok(found.clone());
+        }
+        if let Some(q_hex) = super::compact_hex_token(&norm, 6) {
+            let exact: Vec<&BrowserTab> = tabs
+                .iter()
+                .filter(|t| super::compact_hex_token(&t.id, 6).as_deref() == Some(q_hex.as_str()))
+                .collect();
+            if exact.len() == 1 {
+                return Ok(exact[0].clone());
+            } else if exact.len() > 1 {
+                return Err(Error::invalid(format!(
+                    "ambiguous `tab_id` `{raw}` matches {} tabs: {}. Pass a longer or full tab ID.",
+                    exact.len(),
+                    format_tab_list(&exact.into_iter().cloned().collect::<Vec<_>>(), 8)
+                )));
+            }
+            let pref: Vec<&BrowserTab> = tabs
+                .iter()
+                .filter(|t| {
+                    super::compact_hex_token(&t.id, 6).is_some_and(|ch| ch.starts_with(&q_hex))
+                })
+                .collect();
+            if pref.len() == 1 {
+                return Ok(pref[0].clone());
+            } else if pref.len() > 1 {
+                return Err(Error::invalid(format!(
+                    "ambiguous `tab_id` prefix `{raw}` matches {} tabs: {}. Pass a longer or full tab ID.",
+                    pref.len(),
+                    format_tab_list(&pref.into_iter().cloned().collect::<Vec<_>>(), 8)
+                )));
+            }
+        }
+        let q = norm.to_ascii_lowercase();
+        if let Some(found) = tabs
+            .iter()
+            .find(|t| t.url.to_ascii_lowercase().contains(&q))
+            .or_else(|| {
+                tabs.iter()
+                    .find(|t| t.title.to_ascii_lowercase().contains(&q))
+            })
+        {
+            return Ok(found.clone());
+        }
+    }
+    let avail = format_tab_list(tabs, 8);
+    Err(Error::NotFound(match prof_clean {
+        Some(pk) => {
+            format!("tab `{raw}` was not found for profile `{pk}` on 127.0.0.1:{port}. Available tabs: {avail}")
+        }
+        None => format!("tab `{raw}` was not found on 127.0.0.1:{port}. Available tabs: {avail}"),
+    }))
+}
+
 fn resolve_tab_for_profile(
     port: u16,
     tab_id: Option<&str>,
@@ -2751,36 +3201,19 @@ fn resolve_tab_for_profile(
 
     let explicit_tab = tab_id.map(str::trim).filter(|s| !s.is_empty());
     if let Some(w) = explicit_tab {
-        let q = w.to_ascii_lowercase();
-        if let Some(found) = tabs
-            .iter()
-            .find(|t| t.id.eq_ignore_ascii_case(w))
-            .or_else(|| {
-                tabs.iter()
-                    .find(|t| t.url.to_ascii_lowercase().contains(&q))
-            })
-            .or_else(|| {
-                tabs.iter()
-                    .find(|t| t.title.to_ascii_lowercase().contains(&q))
-            })
-        {
-            set_active_cdp(port, Some(found.id.clone()), None);
-            if let Some(pk) = prof_clean {
-                record_profile_route(
-                    pk,
-                    port,
-                    None,
-                    None,
-                    found.browser_context_id.clone(),
-                    Some(found.id.clone()),
-                );
-            }
-            return Ok(found.clone());
+        let found = resolve_tab_in(&tabs, w, prof_clean, port)?;
+        set_active_cdp(port, Some(found.id.clone()), None);
+        if let Some(pk) = prof_clean {
+            record_profile_route(
+                pk,
+                port,
+                None,
+                None,
+                found.browser_context_id.clone(),
+                Some(found.id.clone()),
+            );
         }
-        return Err(Error::NotFound(match prof_clean {
-            Some(pk) => format!("tab `{w}` was not found for profile `{pk}` on 127.0.0.1:{port}"),
-            None => format!("tab `{w}` was not found on 127.0.0.1:{port}"),
-        }));
+        return Ok(found);
     }
 
     let stored_last = {
@@ -3234,6 +3667,27 @@ pub fn browser_action(
 /// Perform a DOM / input action inside a browser tab scoped to an optional
 /// `chrome_profile` over CDP without moving the user's cursor or stealing focus.
 #[allow(clippy::too_many_arguments)]
+fn normalize_browser_do(raw: &str) -> String {
+    let mut s = String::with_capacity(raw.len());
+    let mut prev_us = false;
+    for ch in raw.trim().chars() {
+        if ch.is_ascii_whitespace() || ch == '-' || ch == '_' {
+            if !prev_us && !s.is_empty() {
+                s.push('_');
+                prev_us = true;
+            }
+        } else {
+            s.push(ch.to_ascii_lowercase());
+            prev_us = false;
+        }
+    }
+    while s.ends_with('_') {
+        s.pop();
+    }
+    s
+}
+
+#[allow(clippy::too_many_arguments)]
 pub fn browser_action_for_profile(
     cdp_port: Option<u16>,
     tab_id: Option<&str>,
@@ -3247,7 +3701,30 @@ pub fn browser_action_for_profile(
     end_coords: Option<(i32, i32)>,
     scroll_delta: Option<i32>,
 ) -> Result<BrowserActionReport> {
-    let kind = action.trim().to_ascii_lowercase();
+    let kind = normalize_browser_do(action);
+    match kind.as_str() {
+        "screenshot" | "browser_screenshot" => {
+            return Err(Error::invalid(
+                "use `operation: \"browser_screenshot\"` instead of `browser_action` with `browser_do: \"screenshot\"`",
+            ));
+        }
+        "navigate" | "browser_navigate" | "goto" => {
+            return Err(Error::invalid(
+                "use `operation: \"browser_navigate\"` (with `url`) instead of `browser_action`",
+            ));
+        }
+        "snapshot" | "browser_snapshot" => {
+            return Err(Error::invalid(
+                "use `operation: \"browser_snapshot\"` instead of `browser_action`",
+            ));
+        }
+        "tabs" | "browser_tabs" | "list_tabs" => {
+            return Err(Error::invalid(
+                "use `operation: \"browser_tabs\"` instead of `browser_action`",
+            ));
+        }
+        _ => {}
+    }
     if !matches!(
         kind.as_str(),
         "click"
@@ -3260,6 +3737,7 @@ pub fn browser_action_for_profile(
             | "type"
             | "press"
             | "key_press"
+            | "keypress"
             | "select"
             | "scroll"
             | "eval"
@@ -3269,9 +3747,14 @@ pub fn browser_action_for_profile(
             | "close_browser"
     ) {
         return Err(Error::invalid(format!(
-            "unknown `browser_action` kind `{kind}` (expected `click`, `double_click`, `right_click`, `move`, `drag`, `fill`, `type`, `press`, `select`, `scroll`, `eval`, `new_tab`, `close_tab`, `activate_tab`, or `close_browser`)"
+            "unknown `browser_action` kind `{kind}` (expected `click`, `double_click`, `right_click`, `move`, `hover`, `drag`, `fill`, `type`, `press`, `key_press`, `select`, `scroll`, `eval`, `new_tab`, `close_tab`, `activate_tab`, or `close_browser`)"
         )));
     }
+    let kind = if kind == "keypress" {
+        "press".to_string()
+    } else {
+        kind
+    };
 
     let port = resolve_cdp_port_for_profile(cdp_port, profile)?;
     let prof_clean = profile.map(str::trim).filter(|s| !s.is_empty());
@@ -5595,5 +6078,209 @@ mod tests {
         let _ = take_owned_cdp_for_port(port);
         drop(listener);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn chrome_args_validation_blocks_managed_flags_in_all_spellings() {
+        for bad in [
+            "--user-data-dir=/tmp/x",
+            "--user-data-dir",
+            "-user_data_dir=/tmp/x",
+            "--USER-DATA-DIR=/tmp/x",
+            "--profile-directory=Profile 1",
+            "--remote-debugging-port=9222",
+            "--remote-debugging-address=0.0.0.0",
+            "--remote-debugging-pipe",
+            "--remote-allow-origins=*",
+            "--lang=en\n--bad",
+            "--lang=en\0x",
+        ] {
+            assert!(
+                validate_chrome_args(&[bad.to_string()]).is_err(),
+                "reserved/unsafe arg `{bad}` must be rejected"
+            );
+        }
+
+        let clean = validate_chrome_args(&[
+            "  ".into(),
+            "--window-size=1440,900".into(),
+            "--enable-unsafe-webgpu".into(),
+            "--use-angle=vulkan".into(),
+            "--lang=fr-FR".into(),
+        ])
+        .unwrap();
+        assert_eq!(
+            clean,
+            vec![
+                "--window-size=1440,900",
+                "--enable-unsafe-webgpu",
+                "--use-angle=vulkan",
+                "--lang=fr-FR",
+            ]
+        );
+    }
+
+    #[test]
+    fn chrome_launch_args_merge_custom_flags_and_avoid_conflicting_defaults() {
+        let extra = vec![
+            "--window-size=1333,777".into(),
+            "--lang=fr-FR".into(),
+            "--enable-unsafe-webgpu".into(),
+            "--use-angle=swiftshader".into(),
+            "--no-first-run".into(),
+        ];
+        let (built, eff_headless) = build_chrome_launch_args(
+            45678,
+            Path::new("/tmp/rune-prof"),
+            true,
+            false,
+            super::super::DisplayBackend::LinuxWaylandKde,
+            false,
+            &extra,
+        );
+        assert!(eff_headless);
+        assert!(built.contains(&"--window-size=1333,777".to_string()));
+        assert!(!built.contains(&"--window-size=1280,800".to_string()));
+        assert!(built.contains(&"--lang=fr-FR".to_string()));
+        assert!(built.contains(&"--enable-unsafe-webgpu".to_string()));
+        assert!(built.contains(&"--use-angle=swiftshader".to_string()));
+        assert!(
+            !built.contains(&"--disable-gpu".to_string()),
+            "must not inject conflicting --disable-gpu when caller asks for WebGPU/ANGLE: {built:?}"
+        );
+        assert_eq!(
+            built
+                .iter()
+                .filter(|a| a.as_str() == "--no-first-run")
+                .count(),
+            1
+        );
+        assert_eq!(built.last().map(String::as_str), Some("about:blank"));
+
+        // Plain headless still includes --disable-gpu.
+        let (plain, _) = build_chrome_launch_args(
+            45679,
+            Path::new("/tmp/rune-prof"),
+            true,
+            false,
+            super::super::DisplayBackend::LinuxWaylandKde,
+            false,
+            &[],
+        );
+        assert!(plain.contains(&"--disable-gpu".to_string()));
+        assert!(plain.contains(&"--window-size=1280,800".to_string()));
+
+        // Caller passing --headless=new promotes effective_headless even when headless=false.
+        let (promo, promo_h) = build_chrome_launch_args(
+            45680,
+            Path::new("/tmp/rune-prof"),
+            false,
+            false,
+            super::super::DisplayBackend::LinuxWaylandKde,
+            false,
+            &["--headless=new".into()],
+        );
+        assert!(promo_h);
+        assert_eq!(
+            promo.iter().filter(|a| a.starts_with("--headless")).count(),
+            1
+        );
+    }
+
+    #[test]
+    fn reattach_mismatch_note_reports_ignored_args_and_mode_differences() {
+        let port = 59123;
+        set_owned_cdp(
+            port,
+            Some("TAB1".into()),
+            42,
+            PathBuf::from("/tmp/rune-note-test"),
+            false,
+            None,
+            true,
+            false,
+            vec!["--lang=fr-FR".into()],
+        );
+        let mut msg = "Re-attached.".to_string();
+        let ignored = append_attach_mismatch_note(
+            &mut msg,
+            port,
+            &["--lang=fr-FR".into(), "--use-angle=vulkan".into()],
+            Some(false),
+            Some(true),
+        );
+        assert_eq!(ignored, vec!["--use-angle=vulkan".to_string()]);
+        assert!(msg.contains("--use-angle=vulkan"), "{msg}");
+        assert!(msg.contains("headless=false"), "{msg}");
+        assert!(msg.contains("guest=true"), "{msg}");
+        assert!(msg.contains("close_browser"), "{msg}");
+        let _ = take_owned_cdp_for_port(port);
+    }
+
+    #[test]
+    fn tab_id_matching_normalizes_wrappers_case_and_unique_prefixes() {
+        let tabs = vec![
+            BrowserTab {
+                id: "1EDA1849E20BC6B40F295473CB978F14".into(),
+                title: "First".into(),
+                url: "https://example.com/1".into(),
+                ws_url: String::new(),
+                browser_context_id: None,
+            },
+            BrowserTab {
+                id: "1EDA1899990000000000000000000000".into(),
+                title: "Second".into(),
+                url: "https://example.com/2".into(),
+                ws_url: String::new(),
+                browser_context_id: None,
+            },
+        ];
+        for q in [
+            "1EDA1849E20BC6B40F295473CB978F14",
+            "`1eda1849e20bc6b40f295473cb978f14`",
+            "\"1eda1849e20bc6b40f295473cb978f14\"",
+            "tab: 1eda1849e20bc6b40f295473cb978f14",
+            "tab 1EDA1849E2",
+            "1eda1849e2",
+            "1EDA1849",
+        ] {
+            let t = resolve_tab_in(&tabs, q, None, 9222)
+                .unwrap_or_else(|e| panic!("expected tab match for `{q}`: {e}"));
+            assert_eq!(t.id, "1EDA1849E20BC6B40F295473CB978F14");
+        }
+        let amb = resolve_tab_in(&tabs, "1EDA18", None, 9222)
+            .unwrap_err()
+            .to_string();
+        assert!(amb.contains("ambiguous"), "{amb}");
+        let nf = resolve_tab_in(&tabs, "DEADBEEF", Some("rune-x"), 9222)
+            .unwrap_err()
+            .to_string();
+        assert!(nf.contains("Available tabs:"), "{nf}");
+    }
+
+    #[test]
+    fn browser_do_normalizes_separators_and_redirects_sibling_operations() {
+        assert_eq!(normalize_browser_do(" double-click "), "double_click");
+        assert_eq!(normalize_browser_do("Right Click"), "right_click");
+        assert_eq!(normalize_browser_do("key-press"), "key_press");
+        assert_eq!(normalize_browser_do("new tab"), "new_tab");
+        assert_eq!(normalize_browser_do("CLOSE-BROWSER"), "close_browser");
+
+        let err = browser_action_for_profile(
+            None,
+            None,
+            None,
+            "screenshot",
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains("browser_screenshot"), "{err}");
     }
 }

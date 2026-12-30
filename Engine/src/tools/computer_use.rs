@@ -201,7 +201,7 @@ impl Tool for ComputerUse {
                             "browser_action",
                             "browser_screenshot"
                         ],
-                        "description": "Discovery: `status`, `list_apps` (filter via `app`), `list_windows`, `inspect_tree`. Browser CDP (background): `list_chrome_profiles`, `launch_chrome`, `browser_tabs`, `browser_navigate`, `browser_snapshot`, `browser_action`, `browser_screenshot`. Desktop GUI: `launch_app`, `screenshot`, `focus_window`, `click`/`double_click`/`right_click`/`middle_click`/`drag`/`move`/`scroll`/`type_text`/`key_press`, `wait`, `batch`."
+                        "description": "Required; keep `action` as a short label. Discovery: `status`, `list_apps` (filter via `app`), `list_windows`, `inspect_tree`. Browser CDP: `list_chrome_profiles`, `launch_chrome`, `browser_tabs`, `browser_navigate`, `browser_snapshot`, `browser_action`, `browser_screenshot`. Desktop: `launch_app`, `screenshot`, `focus_window`, `click`/`double_click`/`right_click`/`middle_click`/`drag`/`move`/`scroll`/`type_text`/`key_press`, `wait`, `batch`."
                     },
                     "window_handle": {
                         "type": "string",
@@ -305,7 +305,7 @@ impl Tool for ComputerUse {
                     "args": {
                         "type": "array",
                         "items": {"type": "string"},
-                        "description": "Extra CLI arguments for `launch_app`."
+                        "description": "Extra CLI args for `launch_app` or `launch_chrome` (use `debug_port`/`chrome_profile` for CDP/profile flags)."
                     },
                     "chrome_profile": {
                         "type": "string",
@@ -340,10 +340,12 @@ impl Tool for ComputerUse {
                             "double_click",
                             "right_click",
                             "move",
+                            "hover",
                             "drag",
                             "fill",
                             "type",
                             "press",
+                            "key_press",
                             "select",
                             "scroll",
                             "eval",
@@ -498,7 +500,12 @@ impl Tool for ComputerUse {
             "browser_snapshot" => "computer_use browser_snapshot".to_string(),
             "browser_screenshot" => "computer_use browser_screenshot".to_string(),
             "browser_action" => {
-                let sub = field_opt_str(args, "browser_do").unwrap_or("click");
+                let Some(sub) = field_opt_str(args, "browser_do")
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                else {
+                    return "computer_use browser_action (missing browser_do)".to_string();
+                };
                 let tgt = if sub == "drag" {
                     let from = coords_of(args)
                         .map(|(x, y)| format!("{x},{y}"))
@@ -673,26 +680,93 @@ impl ComputerUse {
             steps.push((op, step));
         }
 
-        let mut done: Vec<String> = Vec::new();
+        let mut done_entries: Vec<(usize, String, String, String, String, bool)> = Vec::new();
         let mut step_records: Vec<Value> = Vec::with_capacity(steps.len());
         let mut failure: Option<(usize, String, String)> = None;
         let mut last_shot: Option<Outcome> = None;
-        for (index, (op, step)) in steps.iter().enumerate() {
-            match self.execute(cfg, ctx, op, step, humanize) {
+        let mut last_shot_index: Option<usize> = None;
+        let mut dynamic_tab: Option<String> = None;
+        for (index, (op, raw_step)) in steps.iter().enumerate() {
+            let mut step = raw_step.clone();
+            let raw_had_explicit_tab = actions
+                .get(index)
+                .and_then(|a| a.get("tab_id"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .is_some_and(|s| !s.is_empty());
+            if !raw_had_explicit_tab {
+                if let Some(ref dt) = dynamic_tab {
+                    if let Some(obj) = step.as_object_mut() {
+                        obj.insert("tab_id".into(), json!(dt));
+                    }
+                }
+            }
+            match self.execute(cfg, ctx, op, &step, humanize) {
                 Ok(outcome) => {
-                    let label = format!("{}. {}: {}", index + 1, op, outcome.summary);
-                    done.push(label);
-                    step_records.push(json!({
+                    let is_shot = matches!(op.as_str(), "screenshot" | "browser_screenshot");
+                    if op == "browser_action" {
+                        let sub = step
+                            .get("browser_do")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .trim()
+                            .to_ascii_lowercase()
+                            .replace(['-', ' '], "_");
+                        if matches!(sub.as_str(), "new_tab" | "activate_tab") {
+                            if let Some(tid) = outcome
+                                .detail
+                                .as_ref()
+                                .and_then(|d| d.get("tab_id"))
+                                .and_then(Value::as_str)
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                            {
+                                dynamic_tab = Some(tid.to_string());
+                                running_tab = Some(tid.to_string());
+                            }
+                        } else if sub == "close_tab" {
+                            dynamic_tab = None;
+                        }
+                    }
+                    let extra_out = batch_extra_output(op, &outcome.summary, &outcome.content);
+                    let mut rec = json!({
                         "operation": op,
                         "ok": true,
                         "summary": outcome.summary,
-                    }));
-                    if matches!(op.as_str(), "screenshot" | "browser_screenshot") {
+                    });
+                    if let Some(ref text) = extra_out {
+                        if let Some(obj) = rec.as_object_mut() {
+                            let bounded = if text.len() <= 4096 {
+                                text.clone()
+                            } else {
+                                let end = text
+                                    .char_indices()
+                                    .take_while(|(i, _)| *i <= 4096)
+                                    .last()
+                                    .map(|(i, c)| i + c.len_utf8())
+                                    .unwrap_or(0);
+                                format!("{}...", &text[..end])
+                            };
+                            obj.insert("output".into(), json!(bounded));
+                        }
+                    }
+                    done_entries.push((
+                        index,
+                        op.clone(),
+                        outcome.summary.clone(),
+                        outcome.content.clone(),
+                        extra_out.unwrap_or_default(),
+                        is_shot,
+                    ));
+                    step_records.push(rec);
+                    if is_shot {
                         last_shot = Some(outcome);
+                        last_shot_index = Some(index);
                     } else if !matches!(op.as_str(), "wait") {
                         // A mutating step ran after an earlier screenshot, so if
                         // `capture_after` is true we should capture fresh state at the end.
                         last_shot = None;
+                        last_shot_index = None;
                     }
                 }
                 Err(error) => {
@@ -707,6 +781,13 @@ impl ComputerUse {
                 }
             }
         }
+        let done: Vec<String> = done_entries
+            .iter()
+            .map(|(index, op, summary, _, extra, is_shot)| {
+                let merged_shot = *is_shot && last_shot_index == Some(*index) && failure.is_none();
+                format_batch_step_line(*index, op, summary, extra, merged_shot)
+            })
+            .collect();
 
         let last_op = steps.last().map(|(op, _)| op.as_str()).unwrap_or("");
         let capture_wanted = field_bool(args, "capture_after", false)
@@ -1369,7 +1450,8 @@ impl ComputerUse {
             }
             "list_chrome_profiles" => {
                 let profiles = cu::list_chrome_profiles();
-                let mut lines = Vec::with_capacity(profiles.len() + 1);
+                let any_live = profiles.iter().any(|p| p.live_attach_ready);
+                let mut lines = Vec::with_capacity(profiles.len() + 2);
                 lines.push(format!("Browser profiles ({}):", profiles.len()));
                 for p in &profiles {
                     let email_str = p
@@ -1381,6 +1463,12 @@ impl ComputerUse {
                         "- [{} | {}] \"{}\"{} (live_attach_ready={})",
                         p.browser, p.directory, p.name, email_str, p.live_attach_ready
                     ));
+                }
+                if any_live {
+                    lines.push(
+                        "Note: `live_attach_ready=true` means a `DevToolsActivePort` endpoint is listening; the browser may still prompt you to click 'Allow remote debugging' on first attach (otherwise handshake returns 403)."
+                            .to_string(),
+                    );
                 }
                 let payload = json!({ "profiles": profiles });
                 Ok(self.bounded_outcome(
@@ -1394,27 +1482,42 @@ impl ComputerUse {
             "launch_chrome" => {
                 let browser_hint = field_opt_str(args, "app");
                 let profile = field_opt_str(args, "chrome_profile");
-                let guest = field_bool(args, "guest", false);
+                let requested_guest = args.get("guest").and_then(Value::as_bool);
+                let guest = requested_guest.unwrap_or(false);
                 let url = field_opt_str(args, "url");
-                let headless = field_bool(args, "headless", false);
-                let mut report = cu::launch_chrome_with_browser(
+                let requested_headless = args.get("headless").and_then(Value::as_bool);
+                let headless = requested_headless.unwrap_or(false);
+                let extra_args = extract_string_args(args);
+                let mut launched = cu::launch_chrome_with_browser_args(
                     browser_hint,
                     profile,
                     guest,
                     url,
                     cdp_port,
                     headless,
+                    &extra_args,
+                    requested_headless,
+                    requested_guest,
                 )?;
                 if !ctx.vision_capable {
-                    report.message.push_str(
+                    launched.report.message.push_str(
                         " (Image modality is off on this model; use `browser_snapshot` + `browser_action` instead of `browser_screenshot`.)",
                     );
                 }
+                let summary = if launched.reattached {
+                    if !launched.ignored_args.is_empty() {
+                        "re-attached browser (CDP, args ignored)".into()
+                    } else {
+                        "re-attached browser (CDP)".into()
+                    }
+                } else {
+                    "launched browser (CDP)".into()
+                };
                 Ok(self.bounded_outcome(
                     cfg,
                     ctx,
-                    "launched browser (CDP)".into(),
-                    report.message,
+                    summary,
+                    launched.report.message,
                     json!({
                         "operation": "launch_chrome",
                         "app": browser_hint,
@@ -1422,12 +1525,15 @@ impl ComputerUse {
                         "headless": headless,
                         "chrome_profile": profile,
                         "url": url,
-                        "debug_port": report.cdp_port,
-                        "tab_id": report.tab_id,
-                        "pid": report.pid,
-                        "window_handle": report.window_handle,
-                        "window_title": report.window_title,
-                        "workspace": report.workspace,
+                        "debug_port": launched.report.cdp_port,
+                        "tab_id": launched.report.tab_id,
+                        "pid": launched.report.pid,
+                        "window_handle": launched.report.window_handle,
+                        "window_title": launched.report.window_title,
+                        "workspace": launched.report.workspace,
+                        "reattached": launched.reattached,
+                        "applied_args": launched.applied_args,
+                        "ignored_args": launched.ignored_args,
                         "delivery": "cdp_background",
                     }),
                 ))
@@ -1539,14 +1645,21 @@ impl ComputerUse {
                 Ok(self.bounded_outcome(cfg, ctx, summary_label, lines.join("\n"), payload))
             }
             "browser_action" => {
-                let sub = field_opt_str(args, "browser_do").unwrap_or("click");
+                let sub = require_browser_do(args)?;
                 let element_index = args
                     .get("element_index")
                     .and_then(Value::as_u64)
                     .map(|n| n as usize);
                 let selector = field_opt_str(args, "selector")
                     .or_else(|| field_opt_str(args, "target_element"));
-                let text = field_opt_str(args, "text");
+                let norm_sub = sub.trim().to_ascii_lowercase().replace(['-', ' '], "_");
+                let text = field_opt_str(args, "text").or_else(|| {
+                    if norm_sub == "new_tab" {
+                        field_opt_str(args, "url")
+                    } else {
+                        None
+                    }
+                });
                 let key = field_opt_str(args, "key");
                 let coords = coords_of(args).map(|(x, y)| (x as i32, y as i32));
                 let end_coords = match (
@@ -1598,6 +1711,16 @@ impl ComputerUse {
                         format!("{} ({chars} chars)", report.action)
                     }
                     "scroll" => format!("scroll {}", scroll_delta.unwrap_or(3)),
+                    "eval" => {
+                        let val_preview = report
+                            .summary
+                            .strip_prefix("Evaluated JavaScript in tab: ")
+                            .unwrap_or(&report.summary);
+                        format!("browser eval: {}", preview_text(val_preview, 60))
+                    }
+                    "new_tab" | "activate_tab" | "close_tab" if !report.tab_id.is_empty() => {
+                        format!("browser {} {}", report.action, report.tab_id)
+                    }
                     _ => format!("browser {}", report.action),
                 };
                 Ok(self.bounded_outcome(cfg, ctx, concise, report.summary, payload))
@@ -1608,6 +1731,109 @@ impl ComputerUse {
             ))),
         }
     }
+}
+
+fn extract_string_args(args: &Value) -> Vec<String> {
+    args.get("args")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn require_browser_do(args: &Value) -> Result<&str> {
+    if let Some(sub) = field_opt_str(args, "browser_do")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return Ok(sub);
+    }
+    let has_text = field_opt_str(args, "text")
+        .map(str::trim)
+        .is_some_and(|s| !s.is_empty());
+    let has_target = args.get("element_index").is_some()
+        || field_opt_str(args, "selector")
+            .or_else(|| field_opt_str(args, "target_element"))
+            .map(str::trim)
+            .is_some_and(|s| !s.is_empty())
+        || coords_of(args).is_some();
+    let has_end = args.get("end_x").is_some() || args.get("end_y").is_some();
+    let has_key = field_opt_str(args, "key")
+        .map(str::trim)
+        .is_some_and(|s| !s.is_empty());
+    let has_scroll = args.get("scroll_delta").is_some();
+    let has_url = field_opt_str(args, "url")
+        .map(str::trim)
+        .is_some_and(|s| !s.is_empty());
+
+    let hint = if has_end {
+        " Did you mean `browser_do: \"drag\"`?"
+    } else if has_key {
+        " Did you mean `browser_do: \"press\"`?"
+    } else if has_scroll {
+        " Did you mean `browser_do: \"scroll\"`?"
+    } else if has_url && !has_target {
+        " Did you mean `browser_do: \"new_tab\"` (or `operation: \"browser_navigate\"`)?"
+    } else if has_text && !has_target {
+        " Did you mean `browser_do: \"eval\"`?"
+    } else if has_text && has_target {
+        " Did you mean `browser_do: \"fill\"`, `\"type\"`, or `\"select\"`?"
+    } else if has_target {
+        " Did you mean `browser_do: \"click\"`, `\"double_click\"`, `\"right_click\"`, or `\"move\"`/`\"hover\"`?"
+    } else {
+        ""
+    };
+    Err(Error::invalid(format!(
+        "`browser_action` requires `browser_do` (never defaults to `click`). Valid values: `click`, `double_click`, `right_click`, `move`, `hover`, `drag`, `fill`, `type`, `press`, `key_press`, `select`, `scroll`, `eval`, `new_tab`, `close_tab`, `activate_tab`, `close_browser`.{hint}"
+    )))
+}
+
+fn batch_extra_output(op: &str, summary: &str, content: &str) -> Option<String> {
+    let body = content.trim();
+    if body.is_empty() || op == "wait" {
+        return None;
+    }
+    let norm = |s: &str| s.trim().trim_end_matches('.').to_ascii_lowercase();
+    if norm(body) == norm(summary) {
+        return None;
+    }
+    // For browser eval, summary already holds only a truncated preview; keep full body when longer.
+    if op == "browser_action" && summary.starts_with("browser eval: ") {
+        let full_val = body
+            .strip_prefix("Evaluated JavaScript in tab: ")
+            .unwrap_or(body);
+        if full_val.chars().count() <= 60
+            && summary
+                .strip_prefix("browser eval: ")
+                .is_some_and(|p| p == preview_text(full_val, 60))
+        {
+            return None;
+        }
+    }
+    Some(body.to_string())
+}
+
+fn format_batch_step_line(
+    index: usize,
+    op: &str,
+    summary: &str,
+    extra: &str,
+    is_merged_trailing_shot: bool,
+) -> String {
+    let header = format!("{}. {}: {}", index + 1, op, summary);
+    if is_merged_trailing_shot || extra.is_empty() {
+        return header;
+    }
+    let indented = extra
+        .lines()
+        .map(|l| format!("   {l}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    format!("{header}\n{indented}")
 }
 
 fn merge_shot_into_outcome(mut outcome: Outcome, shot: Outcome) -> Outcome {
@@ -2123,5 +2349,140 @@ mod tests {
             "end_y": 240
         }));
         assert!(drag_preview.contains("10,20 -> 300,240"), "{drag_preview}");
+    }
+
+    #[test]
+    fn browser_action_requires_browser_do_instead_of_silently_clicking() {
+        let eval_err = require_browser_do(&json!({
+            "operation": "browser_action",
+            "text": "7+8"
+        }))
+        .unwrap_err()
+        .to_string();
+        assert!(eval_err.contains("browser_do"), "{eval_err}");
+        assert!(eval_err.contains("eval"), "{eval_err}");
+
+        let sel_err = require_browser_do(&json!({
+            "operation": "browser_action",
+            "selector": "#btn"
+        }))
+        .unwrap_err()
+        .to_string();
+        assert!(sel_err.contains("never defaults to `click`"), "{sel_err}");
+        assert!(sel_err.contains("move"), "{sel_err}");
+
+        let drag_err = require_browser_do(&json!({
+            "operation": "browser_action",
+            "x": 1, "y": 2, "end_x": 10, "end_y": 20
+        }))
+        .unwrap_err()
+        .to_string();
+        assert!(drag_err.contains("drag"), "{drag_err}");
+
+        let fill_err = require_browser_do(&json!({
+            "operation": "browser_action",
+            "selector": "#inp",
+            "text": "hello"
+        }))
+        .unwrap_err()
+        .to_string();
+        assert!(fill_err.contains("fill"), "{fill_err}");
+
+        let url_err = require_browser_do(&json!({
+            "operation": "browser_action",
+            "url": "https://example.com"
+        }))
+        .unwrap_err()
+        .to_string();
+        assert!(url_err.contains("new_tab"), "{url_err}");
+
+        let prev = tool().preview(&json!({
+            "operation": "browser_action",
+            "selector": "#btn"
+        }));
+        assert!(prev.contains("missing browser_do"), "{prev}");
+
+        for bdo in ["hover", "key_press"] {
+            tool()
+                .validate(&json!({
+                    "action": "test alias",
+                    "operation": "browser_action",
+                    "browser_do": bdo
+                }))
+                .unwrap_or_else(|e| panic!("browser_do `{bdo}` must pass schema validation: {e}"));
+        }
+    }
+
+    #[test]
+    fn batch_step_formatting_preserves_rich_outputs_without_duplicating_trailing_shots() {
+        let eval_extra = batch_extra_output(
+            "browser_action",
+            "browser eval: {\"calc\":15,\"lang\":\"fr-FR\",\"w\":1333,\"h\":777,\"extra\":\"abcdef...",
+            "Evaluated JavaScript in tab: {\"calc\":15,\"lang\":\"fr-FR\",\"w\":1333,\"h\":777,\"extra\":\"abcdefghijklmnopqrstuvwxyz\"}",
+        )
+        .expect("long eval output must be preserved");
+        let line = format_batch_step_line(
+            0,
+            "browser_action",
+            "browser eval: preview",
+            &eval_extra,
+            false,
+        );
+        assert!(line.contains("abcdefghijklmnopqrstuvwxyz"), "{line}");
+
+        let snap_extra = batch_extra_output(
+            "browser_snapshot",
+            "2 interactive element(s) on `Test`",
+            "Page: \"Test\"\n  #1 <button> \"ClickMe\"",
+        )
+        .expect("snapshot body must be preserved");
+        let snap_line = format_batch_step_line(
+            1,
+            "browser_snapshot",
+            "2 interactive element(s) on `Test`",
+            &snap_extra,
+            false,
+        );
+        assert!(snap_line.contains("#1 <button> \"ClickMe\""), "{snap_line}");
+
+        let shot_extra = batch_extra_output(
+            "browser_screenshot",
+            "captured 1280x720 of Test",
+            "Saved screenshot of Test to /tmp/shot.png",
+        )
+        .unwrap();
+        let mid_shot = format_batch_step_line(
+            2,
+            "browser_screenshot",
+            "captured 1280x720",
+            &shot_extra,
+            false,
+        );
+        assert!(mid_shot.contains("/tmp/shot.png"), "{mid_shot}");
+        let tail_shot = format_batch_step_line(
+            2,
+            "browser_screenshot",
+            "captured 1280x720",
+            &shot_extra,
+            true,
+        );
+        assert!(
+            !tail_shot.contains("/tmp/shot.png"),
+            "trailing merged shot must not duplicate body: {tail_shot}"
+        );
+
+        assert!(batch_extra_output("wait", "waited 1000 ms", "Waited 1000 ms.").is_none());
+    }
+
+    #[test]
+    fn extract_string_args_keeps_only_string_entries() {
+        assert_eq!(
+            extract_string_args(&json!({
+                "operation": "launch_chrome",
+                "args": ["--lang=fr-FR", "--enable-unsafe-webgpu"]
+            })),
+            vec!["--lang=fr-FR", "--enable-unsafe-webgpu"]
+        );
+        assert!(extract_string_args(&json!({"operation": "launch_chrome"})).is_empty());
     }
 }

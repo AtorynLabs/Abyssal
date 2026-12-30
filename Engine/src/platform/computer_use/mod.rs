@@ -37,10 +37,10 @@ pub use apps::{launch_app, list_installed_apps, split_app_command, InstalledApp,
 pub use cdp::{
     active_cdp_port, attach_devtools_active_port_dir, browser_action, browser_close,
     browser_navigate, browser_screenshot, browser_snapshot, browser_tabs, discover_browsers,
-    find_chrome_binary, launch_chrome, launch_chrome_with_browser, list_chrome_profiles,
-    probe_devtools_active_port, spawn_headless_devtools_active_port_for_test, validate_debug_port,
-    BrowserActionReport, BrowserElement, BrowserInstall, BrowserSnapshot, BrowserTab,
-    ChromeProfile,
+    find_chrome_binary, launch_chrome, launch_chrome_with_browser, launch_chrome_with_browser_args,
+    list_chrome_profiles, probe_devtools_active_port, spawn_headless_devtools_active_port_for_test,
+    validate_chrome_args, validate_debug_port, BrowserActionReport, BrowserElement, BrowserInstall,
+    BrowserSnapshot, BrowserTab, ChromeLaunchOutcome, ChromeProfile,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -614,27 +614,6 @@ pub fn map_image_point(handle: Option<&str>, px: i32, py: i32) -> (i32, i32) {
     project_with_transform(&tf, px, py).unwrap_or((px, py))
 }
 
-pub(crate) fn available_windows_hint() -> String {
-    let windows = list_windows_cached().unwrap_or_default();
-    if windows.is_empty() {
-        return "No windows are open (or window enumeration is unavailable on this compositor)."
-            .to_string();
-    }
-    let listed: Vec<String> = windows
-        .iter()
-        .take(12)
-        .map(|w| {
-            let title = if w.title.trim().is_empty() {
-                w.app.clone()
-            } else {
-                format!("{} - {}", w.app, w.title)
-            };
-            format!("handle `{}` ({})", w.handle, title)
-        })
-        .collect();
-    format!("Available windows: {}.", listed.join("; "))
-}
-
 const WINDOW_CACHE_TTL: Duration = Duration::from_millis(400);
 static WINDOW_CACHE: Mutex<Option<(Instant, Vec<WindowInfo>)>> = Mutex::new(None);
 
@@ -653,32 +632,285 @@ pub fn list_windows_cached() -> Result<Vec<WindowInfo>> {
     Ok(windows)
 }
 
-pub fn find_matching_window(handle: Option<&str>) -> Option<WindowInfo> {
-    let h = handle.map(str::trim).filter(|s| !s.is_empty())?;
-    let q = h.to_ascii_lowercase();
-    let windows = list_windows_cached().ok()?;
+const WINDOW_LABEL_PREFIXES: &[&str] = &[
+    "window_handle:",
+    "window_handle ",
+    "handle:",
+    "handle ",
+    "window:",
+    "window ",
+    "win:",
+    "win ",
+    "hwnd:",
+    "hwnd ",
+];
+
+/// Strip wrapping whitespace, quotes, backticks, braces, matched outer brackets,
+/// and optional human-copied labels (e.g. ``handle `{uuid}` `` -> `uuid`).
+/// Preserves internal parentheses such as `Episode (12)`.
+pub(crate) fn normalize_id_token(raw: &str, label_prefixes: &[&str]) -> String {
+    let mut s = raw.trim();
+    loop {
+        let before = s;
+        s = s
+            .trim_matches(|c: char| c.is_whitespace() || matches!(c, '`' | '"' | '\'' | '{' | '}'));
+        for (open, close) in [('(', ')'), ('[', ']'), ('<', '>')] {
+            if s.len() >= 2 && s.starts_with(open) && s.ends_with(close) {
+                s = &s[open.len_utf8()..s.len() - close.len_utf8()];
+                break;
+            }
+        }
+        let lower = s.to_ascii_lowercase();
+        for prefix in label_prefixes {
+            if lower.starts_with(prefix) && s.len() > prefix.len() {
+                s = &s[prefix.len()..];
+                break;
+            }
+        }
+        if s == before {
+            break;
+        }
+    }
+    s.to_string()
+}
+
+/// Extract a lowercase compact hex token (removing `-` and ASCII whitespace) when
+/// the input consists strictly of hex digits and meets `min_len`.
+pub(crate) fn compact_hex_token(raw: &str, min_len: usize) -> Option<String> {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        if ch == '-' || ch.is_ascii_whitespace() {
+            continue;
+        }
+        if !ch.is_ascii_hexdigit() {
+            return None;
+        }
+        out.push(ch.to_ascii_lowercase());
+    }
+    (out.len() >= min_len).then_some(out)
+}
+
+/// Parse an X11/Win32/numeric handle as `(value, is_hex)`.
+/// Returns `None` for UUIDs (too long / hyphenated) or arbitrary text.
+fn parse_numeric_handle(raw: &str) -> Option<(u128, bool)> {
+    let s = raw.trim();
+    if s.is_empty() {
+        return None;
+    }
+    if let Some(hex) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
+        if !hex.is_empty() && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return u128::from_str_radix(hex, 16).ok().map(|v| (v, true));
+        }
+        return None;
+    }
+    if s.bytes().all(|b| b.is_ascii_digit()) {
+        return s.parse::<u128>().ok().map(|v| (v, false));
+    }
+    if s.bytes().all(|b| b.is_ascii_hexdigit()) && s.bytes().any(|b| b.is_ascii_alphabetic()) {
+        return u128::from_str_radix(s, 16).ok().map(|v| (v, true));
+    }
+    None
+}
+
+fn is_prefix_matchable_window_handle(raw_handle: &str) -> bool {
+    let norm = normalize_id_token(raw_handle, &[]);
+    if norm.contains('-') && compact_hex_token(&norm, 12).is_some() {
+        return true;
+    }
+    if norm.starts_with("0x") || norm.starts_with("0X") {
+        return norm.len() >= 8;
+    }
+    compact_hex_token(&norm, 12).is_some() && norm.bytes().any(|b| b.is_ascii_alphabetic())
+}
+
+enum WindowMatch {
+    Found(WindowInfo),
+    Ambiguous(Vec<WindowInfo>),
+    NotFound,
+}
+
+fn format_window_list(windows: &[WindowInfo], max: usize) -> String {
     windows
         .iter()
-        .find(|w| w.handle == h)
-        .or_else(|| {
-            // Match by `pid:<N>` or numeric PID string
-            let pid_str = h.strip_prefix("pid:").unwrap_or(h);
-            pid_str
-                .parse::<u32>()
-                .ok()
-                .and_then(|pid| windows.iter().find(|w| w.pid == Some(pid)))
-        })
-        .or_else(|| {
-            windows
+        .take(max)
+        .map(|w| format!("handle `{}` ({} - {})", w.handle, w.app, w.title))
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+fn resolve_matching_window_in(windows: &[WindowInfo], handle: &str) -> WindowMatch {
+    let raw = handle.trim();
+    if raw.is_empty() {
+        return WindowMatch::NotFound;
+    }
+
+    // 1. Explicit `pid:<N>` always targets PID directly.
+    if let Some(pid_part) = raw
+        .strip_prefix("pid:")
+        .or_else(|| raw.strip_prefix("PID:"))
+        .map(str::trim)
+    {
+        if let Ok(pid) = pid_part.parse::<u32>() {
+            let matches: Vec<WindowInfo> = windows
                 .iter()
-                .find(|w| w.title.to_ascii_lowercase().contains(&q))
-        })
-        .or_else(|| {
-            windows
-                .iter()
-                .find(|w| w.app.to_ascii_lowercase().contains(&q))
+                .filter(|w| w.pid == Some(pid))
+                .cloned()
+                .collect();
+            return match matches.as_slice() {
+                [] => WindowMatch::NotFound,
+                [one] => WindowMatch::Found(one.clone()),
+                _ => {
+                    if let Some(act) = matches.iter().find(|w| w.active) {
+                        WindowMatch::Found(act.clone())
+                    } else {
+                        WindowMatch::Found(matches[0].clone())
+                    }
+                }
+            };
+        }
+    }
+
+    // 2. Exact raw handle match.
+    if let Some(w) = windows.iter().find(|w| w.handle == raw) {
+        return WindowMatch::Found(w.clone());
+    }
+
+    let norm_q = normalize_id_token(raw, WINDOW_LABEL_PREFIXES);
+    if norm_q.is_empty() {
+        return WindowMatch::NotFound;
+    }
+
+    // 3. Normalized case-insensitive handle equality (braces, quotes, backticks, case, label).
+    let norm_hits: Vec<WindowInfo> = windows
+        .iter()
+        .filter(|w| {
+            normalize_id_token(&w.handle, WINDOW_LABEL_PREFIXES).eq_ignore_ascii_case(&norm_q)
         })
         .cloned()
+        .collect();
+    if norm_hits.len() == 1 {
+        return WindowMatch::Found(norm_hits[0].clone());
+    } else if norm_hits.len() > 1 {
+        return WindowMatch::Ambiguous(norm_hits);
+    }
+
+    // 4. Canonical numeric/hex window handle equality (0x0400000a == 0x40000A == 40000a == decimal).
+    if let Some((q_val, q_hex)) = parse_numeric_handle(&norm_q) {
+        let num_hits: Vec<WindowInfo> = windows
+            .iter()
+            .filter(|w| {
+                let wn = normalize_id_token(&w.handle, WINDOW_LABEL_PREFIXES);
+                match parse_numeric_handle(&wn) {
+                    Some((w_val, true)) => {
+                        if w_val == q_val {
+                            return true;
+                        }
+                        // Also allow bare all-digit hex when window handle is hex.
+                        if !q_hex && norm_q.bytes().all(|b| b.is_ascii_hexdigit()) {
+                            return u128::from_str_radix(&norm_q, 16).ok() == Some(w_val);
+                        }
+                        false
+                    }
+                    Some((w_val, false)) => w_val == q_val,
+                    None => false,
+                }
+            })
+            .cloned()
+            .collect();
+        if num_hits.len() == 1 {
+            return WindowMatch::Found(num_hits[0].clone());
+        } else if num_hits.len() > 1 {
+            return WindowMatch::Ambiguous(num_hits);
+        }
+    }
+
+    // 5. Compact hex UUID equality (hyphenated vs unhyphenated) & unambiguous prefix match.
+    if let Some(q_hex) = compact_hex_token(&norm_q, 6) {
+        let compact_exact: Vec<WindowInfo> = windows
+            .iter()
+            .filter(|w| {
+                let wn = normalize_id_token(&w.handle, WINDOW_LABEL_PREFIXES);
+                compact_hex_token(&wn, 6).as_deref() == Some(q_hex.as_str())
+            })
+            .cloned()
+            .collect();
+        if compact_exact.len() == 1 {
+            return WindowMatch::Found(compact_exact[0].clone());
+        } else if compact_exact.len() > 1 {
+            return WindowMatch::Ambiguous(compact_exact);
+        }
+
+        let compact_prefix: Vec<WindowInfo> = windows
+            .iter()
+            .filter(|w| {
+                is_prefix_matchable_window_handle(&w.handle)
+                    && compact_hex_token(&normalize_id_token(&w.handle, WINDOW_LABEL_PREFIXES), 6)
+                        .is_some_and(|ch| ch.starts_with(&q_hex))
+            })
+            .cloned()
+            .collect();
+        if compact_prefix.len() == 1 {
+            return WindowMatch::Found(compact_prefix[0].clone());
+        } else if compact_prefix.len() > 1 {
+            return WindowMatch::Ambiguous(compact_prefix);
+        }
+    }
+
+    // 6. Bare decimal PID fallback (only after window-handle forms did not match).
+    if let Ok(pid) = norm_q.parse::<u32>() {
+        if let Some(w) = windows.iter().find(|w| w.pid == Some(pid)) {
+            return WindowMatch::Found(w.clone());
+        }
+    }
+
+    // 7. Title or app substring fallback (using normalized token so `` `Minecraft` `` works).
+    let q_low = norm_q.to_ascii_lowercase();
+    if let Some(w) = windows
+        .iter()
+        .find(|w| w.title.to_ascii_lowercase().contains(&q_low))
+    {
+        return WindowMatch::Found(w.clone());
+    }
+    if let Some(w) = windows
+        .iter()
+        .find(|w| w.app.to_ascii_lowercase().contains(&q_low))
+    {
+        return WindowMatch::Found(w.clone());
+    }
+    WindowMatch::NotFound
+}
+
+pub fn find_matching_window(handle: Option<&str>) -> Option<WindowInfo> {
+    let h = handle.map(str::trim).filter(|s| !s.is_empty())?;
+    let windows = list_windows_cached().ok()?;
+    match resolve_matching_window_in(&windows, h) {
+        WindowMatch::Found(w) => Some(w),
+        WindowMatch::Ambiguous(_) | WindowMatch::NotFound => None,
+    }
+}
+
+fn resolve_matching_window(handle: &str) -> Result<WindowInfo> {
+    let wanted = handle.trim();
+    if wanted.is_empty() {
+        return Err(Error::invalid("`window_handle` cannot be empty"));
+    }
+    let windows = list_windows_cached().unwrap_or_default();
+    match resolve_matching_window_in(&windows, wanted) {
+        WindowMatch::Found(w) => Ok(w),
+        WindowMatch::Ambiguous(matches) => Err(Error::invalid(format!(
+            "ambiguous `window_handle` `{wanted}` matches {} windows: {}. Pass a longer or full handle.",
+            matches.len(),
+            format_window_list(&matches, 8)
+        ))),
+        WindowMatch::NotFound => Err(Error::NotFound(format!(
+            "no window matches `{wanted}`. {}",
+            if windows.is_empty() {
+                "No open windows were reported.".to_string()
+            } else {
+                format!("Available windows: {}", format_window_list(&windows, 12))
+            }
+        ))),
+    }
 }
 
 pub fn list_windows() -> Result<Vec<WindowInfo>> {
@@ -693,16 +925,7 @@ pub fn list_windows() -> Result<Vec<WindowInfo>> {
 
 pub fn focus_window(handle: &str) -> Result<WindowInfo> {
     let backend = require_display()?;
-    let wanted = handle.trim();
-    if wanted.is_empty() {
-        return Err(Error::invalid("`window_handle` cannot be empty"));
-    }
-    let win = find_matching_window(Some(wanted)).ok_or_else(|| {
-        Error::NotFound(format!(
-            "no window matches `{wanted}`. {}",
-            available_windows_hint()
-        ))
-    })?;
+    let win = resolve_matching_window(handle)?;
     match backend {
         DisplayBackend::Windows => windows::focus_window(&win)?,
         DisplayBackend::MacOs => macos::focus_window(&win)?,
@@ -842,14 +1065,10 @@ pub fn capture_window_png(handle: Option<&str>, out_path: &Path) -> Result<Captu
         std::fs::create_dir_all(parent)?;
     }
     let wanted = handle.map(str::trim).filter(|s| !s.is_empty());
-    let win = find_matching_window(wanted);
-    if wanted.is_some() && win.is_none() {
-        return Err(Error::NotFound(format!(
-            "no window matches `{}`. {}",
-            wanted.unwrap_or_default(),
-            available_windows_hint()
-        )));
-    }
+    let win = match wanted {
+        Some(w) => Some(resolve_matching_window(w)?),
+        None => None,
+    };
     let (orig, focus_changed, delivery) = match backend {
         DisplayBackend::Windows => windows::capture_png(win.as_ref(), out_path)?,
         DisplayBackend::MacOs => macos::capture_png(win.as_ref(), out_path)?,
@@ -1976,6 +2195,146 @@ window.addEventListener('mouseup',()=>{down=false;});\
         }
         if let Some(p) = win.pid {
             let _ = run_cmd("kill", &[&p.to_string()]);
+        }
+    }
+
+    #[test]
+    fn window_handle_matching_normalizes_delimiters_case_numeric_and_unique_prefixes() {
+        let windows = vec![
+            WindowInfo {
+                handle: "{58b918fe-ac25-42fe-a728-635789ebf585}".into(),
+                title: "Minecraft* 26.3".into(),
+                app: "com.mojang.minecraft".into(),
+                pid: Some(73631),
+                x: 0,
+                y: 0,
+                width: 1366,
+                height: 768,
+                active: false,
+            },
+            WindowInfo {
+                handle: "{58b91999-aaaa-42fe-a728-000000000001}".into(),
+                title: "Episode (12) Sub Indo".into(),
+                app: "google-chrome".into(),
+                pid: Some(4930),
+                x: 10,
+                y: 20,
+                width: 1280,
+                height: 720,
+                active: true,
+            },
+            WindowInfo {
+                handle: "0x0400000a".into(),
+                title: "X11 Calc".into(),
+                app: "xcalc".into(),
+                pid: Some(555),
+                x: 0,
+                y: 0,
+                width: 400,
+                height: 500,
+                active: false,
+            },
+            WindowInfo {
+                handle: "123456".into(),
+                title: "macOS Notes".into(),
+                app: "Notes".into(),
+                pid: Some(777),
+                x: 0,
+                y: 0,
+                width: 600,
+                height: 400,
+                active: false,
+            },
+        ];
+
+        // KWin UUID variants: bare, uppercase, backtick/quote/bracket-wrapped, hyphenless, labeled, unique prefix.
+        for query in [
+            "{58b918fe-ac25-42fe-a728-635789ebf585}",
+            "58b918fe-ac25-42fe-a728-635789ebf585",
+            "58B918FE-AC25-42FE-A728-635789EBF585",
+            "`{58B918FE-AC25-42FE-A728-635789EBF585}`",
+            "\"58b918fe-ac25-42fe-a728-635789ebf585\"",
+            "handle {58b918fe-ac25-42fe-a728-635789ebf585}",
+            "window: 58b918fe-ac25-42fe-a728-635789ebf585",
+            "58b918feac2542fea728635789ebf585",
+            "58b918fe",
+            "58B918F",
+        ] {
+            match resolve_matching_window_in(&windows, query) {
+                WindowMatch::Found(w) => {
+                    assert_eq!(
+                        w.handle, "{58b918fe-ac25-42fe-a728-635789ebf585}",
+                        "{query}"
+                    )
+                }
+                _ => panic!("expected KWin window match for `{query}`"),
+            }
+        }
+
+        // Ambiguous prefix must NEVER pick a window arbitrarily.
+        match resolve_matching_window_in(&windows, "58b918") {
+            WindowMatch::Found(w) => assert_eq!(w.pid, Some(73631)),
+            _ => panic!("58b918 is unique to first window"),
+        }
+        match resolve_matching_window_in(&windows, "58b919") {
+            WindowMatch::Found(w) => assert_eq!(w.pid, Some(4930)),
+            _ => panic!("58b919 is unique to second window"),
+        }
+        // Ambiguous 6-char? Add a sibling sharing `58b918` to confirm ambiguity rejection.
+        let mut dup = windows.clone();
+        dup.push(WindowInfo {
+            handle: "{58b91800-0000-0000-0000-000000000000}".into(),
+            title: "Other".into(),
+            app: "other".into(),
+            pid: Some(999),
+            x: 0,
+            y: 0,
+            width: 100,
+            height: 100,
+            active: false,
+        });
+        assert!(matches!(
+            resolve_matching_window_in(&dup, "58b918"),
+            WindowMatch::Ambiguous(list) if list.len() == 2
+        ));
+
+        // X11/Win32 hex & decimal equivalence (`0x0400000a` == 67108874).
+        for query in [
+            "0x0400000a",
+            "0x400000A",
+            "0X400000a",
+            "400000a",
+            "67108874",
+            "`0x400000a`",
+        ] {
+            match resolve_matching_window_in(&windows, query) {
+                WindowMatch::Found(w) => assert_eq!(w.handle, "0x0400000a", "{query}"),
+                _ => panic!("expected hex/numeric match for `{query}`"),
+            }
+        }
+
+        // Decimal handle matches both decimal and hex form.
+        for query in ["123456", "0x1e240", "hwnd: 123456"] {
+            match resolve_matching_window_in(&windows, query) {
+                WindowMatch::Found(w) => assert_eq!(w.handle, "123456", "{query}"),
+                _ => panic!("expected decimal handle match for `{query}`"),
+            }
+        }
+
+        // Explicit pid:<N> and bare PID fallback.
+        for query in ["pid:73631", "PID: 73631", "73631"] {
+            match resolve_matching_window_in(&windows, query) {
+                WindowMatch::Found(w) => assert_eq!(w.pid, Some(73631), "{query}"),
+                _ => panic!("expected PID match for `{query}`"),
+            }
+        }
+
+        // Titles with internal parentheses stay intact.
+        for query in ["Episode (12)", "`Episode (12)`"] {
+            match resolve_matching_window_in(&windows, query) {
+                WindowMatch::Found(w) => assert_eq!(w.pid, Some(4930), "{query}"),
+                _ => panic!("expected title match for `{query}`"),
+            }
         }
     }
 }
