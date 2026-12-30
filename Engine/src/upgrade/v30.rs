@@ -1,10 +1,10 @@
-//! Retire the values that became Rune's own constants (owner, 2026-11-08).
+//! Retire the values that became Abyssal's own constants (owner, 2026-11-08).
 //!
 //! A person may have set one of them while the program still let them:
 //! `ui.escape_timeout`, `terminal.rows`, `storage.busy_timeout` and the rest of
 //! [`crate::settings::configuration::FIXED`]. From this format on, the value is
 //! the program's own and nothing may write it, so the file is cleaned of it
-//! here instead of being refused: nobody is locked out of Rune by a value they
+//! here instead of being refused: nobody is locked out of Abyssal by a value they
 //! can no longer set. Only those keys are touched — every other choice, its
 //! comment and the file's order stay exactly as the person left them.
 use super::Plan;
@@ -18,7 +18,7 @@ pub(super) fn apply(settings: &Path, backup: &Path, plan: &mut Plan) -> Result<(
 pub(super) fn config(text: &str) -> Result<String> {
     let mut document: toml_edit::DocumentMut = text
         .parse()
-        .map_err(|e| Error::invalid(format!("rune.toml: {e}")))?;
+        .map_err(|e| Error::invalid(format!("abyssal.toml: {e}")))?;
     let mut removed = false;
     for key in crate::settings::configuration::FIXED {
         removed |= crate::settings::configuration::remove_key(&mut document, key);
@@ -96,7 +96,7 @@ mod tests {
         let home = super::super::tests::temp("fixed-values-v30");
         super::super::write_marker(&home, 29).unwrap();
         std::fs::write(
-            home.join("rune.toml"),
+            home.join("abyssal.toml"),
             "[ui]\nescape_timeout = \"900ms\"\ntheme = \"violet\"\n",
         )
         .unwrap();

@@ -1,7 +1,7 @@
 //! Schema-driven MCP input with the existing editor, theme and form broker.
 use super::{ansi, draw::Sink, input::Key, App};
 use crate::driver::Driver;
-use runeengine::{capabilities::input::Reply, Command};
+use abyssalengine::{capabilities::input::Reply, Command};
 use serde_json::{json, Value};
 
 pub struct Form {
@@ -80,7 +80,7 @@ impl Form {
             action: "accept".into(),
             content: Some(value),
         };
-        use runeengine::perm::broker::Response;
+        use abyssalengine::perm::broker::Response;
         if !reply.valid(&self.request) {
             return Err("Complete required fields and check the allowed values".into());
         }

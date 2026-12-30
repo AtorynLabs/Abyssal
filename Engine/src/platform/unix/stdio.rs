@@ -16,7 +16,7 @@ pub struct InputWaker {
 }
 
 impl InputWaker {
-    /// A pipe, both ends closing on exec like every descriptor Rune opens.
+    /// A pipe, both ends closing on exec like every descriptor Abyssal opens.
     pub fn new() -> io::Result<InputWaker> {
         let (read, write) = super::super::os::nonblocking_pipe()?;
         Ok(InputWaker { read, write })

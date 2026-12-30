@@ -1,8 +1,8 @@
 //! Adding, testing and inspecting providers — the operations behind
-//! `rune -provider …` and the settings panel.
+//! `abyss -provider …` and the settings panel.
 //!
 //! These live here rather than in the frontend for the reason every decision in
-//! this engine lives here: `RuneCli` and a later GUI must not each grow their
+//! this engine lives here: `AbyssalCli` and a later GUI must not each grow their
 //! own idea of what a valid provider is. A frontend collects a name and a key;
 //! everything that follows — which host the key implies, whether it works,
 //! which models exist — happens once, in this file.
@@ -243,7 +243,7 @@ pub fn credentials(secrets: &super::secrets::Secrets) -> Value {
 }
 
 /// Set the unreadable credential store aside with its master key and start a
-/// new one — the person's explicit choice, never Rune's.
+/// new one — the person's explicit choice, never Abyssal's.
 pub fn new_credential_store(settings: &Shared) -> Result<Value> {
     let home = panic::lock(settings).home.clone();
     if home.as_os_str().is_empty() {
@@ -259,7 +259,7 @@ pub fn new_credential_store(settings: &Shared) -> Result<Value> {
 /// Add a provider, after proving it works.
 ///
 /// `preset_name` picks a known endpoint; `base_url` overrides or replaces it for
-/// anything OpenAI-compatible that Rune has never heard of.
+/// anything OpenAI-compatible that Abyssal has never heard of.
 /// The wire a custom endpoint was told it speaks, applied to the connection its
 /// preset built.
 ///
@@ -709,7 +709,7 @@ pub fn configure_model(
     }
     // The wire field this model's reasoning is asked for in, where the person
     // named one (Alt+C › Thinking format). It is the answer for an endpoint
-    // whose shape no catalogue describes, so a word Rune cannot send is
+    // whose shape no catalogue describes, so a word Abyssal cannot send is
     // refused here — before a request carries it into a 400 that names
     // nothing — and `auto` is stored as what it means: no opinion, which is
     // the absent field (owner, 2026-11-16).
@@ -1806,7 +1806,7 @@ pub fn dryrun(settings: &Shared, name: &str, model: Option<&str>) -> Result<Valu
         .or_else(|| config.default_model().map(|m| m.id.clone()))
         .ok_or_else(|| {
             Error::invalid(format!(
-                "no model to show — pass one, or run `rune -provider models {name}` first"
+                "no model to show — pass one, or run `abyss -provider models {name}` first"
             ))
         })?;
 
@@ -2309,11 +2309,11 @@ mod tests {
     /// A configuration with a real directory behind it, so writing a key
     /// actually happens and the rollback path can be reached.
     fn on_disk(tag: &str) -> Shared {
-        let dir = std::env::temp_dir().join(format!("rune-manage-{tag}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("abyss-manage-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         Arc::new(Mutex::new(
-            Settings::load(&dir, &dir.join("rune.db")).unwrap(),
+            Settings::load(&dir, &dir.join("abyssal.db")).unwrap(),
         ))
     }
 
@@ -2440,7 +2440,7 @@ mod tests {
             panic::lock(&s).secrets.get("tavily"),
             Some("old-fixture-key")
         );
-        assert!(std::fs::read_to_string(home.join("rune.toml"))
+        assert!(std::fs::read_to_string(home.join("abyssal.toml"))
             .unwrap()
             .contains("name = \"exa\""));
         let _ = std::fs::remove_dir_all(home);
@@ -2844,7 +2844,7 @@ mod tests {
     /// (`capabilities.reasoning_effort`, `capabilities.default_reasoning_effort`)
     /// and its inputs flat (`input_modalities`). Every published shape is one
     /// the reader must name — no catalogue shape is anybody's monopoly, and
-    /// Rune serves people on endpoints the maintainer never touches
+    /// Abyssal serves people on endpoints the maintainer never touches
     /// (owner, 2026-11-09).
     #[test]
     fn an_xai_row_declares_efforts_a_default_and_its_inputs() {

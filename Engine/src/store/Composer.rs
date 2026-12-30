@@ -246,7 +246,7 @@ mod tests {
         let mut state = Composer {
             text: "é🙂".into(),
             cursor: 3,
-            attachments: vec!["/nonexistent-rune-composer-fixture".into()],
+            attachments: vec!["/nonexistent-abyss-composer-fixture".into()],
             ..Default::default()
         };
         assert!(state.restore(Path::new("/tmp")));

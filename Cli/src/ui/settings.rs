@@ -7,8 +7,8 @@ use super::draw::{thousands, Hit, Sink};
 use super::input::Key;
 use super::{panels, theme, App, Awaiting, Panel};
 use crate::driver::Driver;
-use runeengine::settings::services::Service;
-use runeengine::Command;
+use abyssalengine::settings::services::Service;
+use abyssalengine::Command;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::time::Instant;
@@ -504,17 +504,26 @@ impl Editor {
     pub fn is_duration(&self) -> bool {
         match &self.field {
             Field::Timeout(_) => true,
-            Field::Global(k) => runeengine::settings::configuration::FIELDS.iter().any(|f| {
-                f.key == k && matches!(f.kind, runeengine::settings::configuration::Kind::Duration)
-            }),
+            Field::Global(k) => abyssalengine::settings::configuration::FIELDS
+                .iter()
+                .any(|f| {
+                    f.key == k
+                        && matches!(
+                            f.kind,
+                            abyssalengine::settings::configuration::Kind::Duration
+                        )
+                }),
             _ => false,
         }
     }
     pub fn is_size(&self) -> bool {
         match &self.field {
-            Field::Global(k) => runeengine::settings::configuration::FIELDS.iter().any(|f| {
-                f.key == k && matches!(f.kind, runeengine::settings::configuration::Kind::Size)
-            }),
+            Field::Global(k) => abyssalengine::settings::configuration::FIELDS
+                .iter()
+                .any(|f| {
+                    f.key == k
+                        && matches!(f.kind, abyssalengine::settings::configuration::Kind::Size)
+                }),
             _ => false,
         }
     }
@@ -524,13 +533,15 @@ impl Editor {
         }
         match &self.field {
             Field::Global(key) => {
-                if let Some(field_def) = runeengine::settings::configuration::FIELDS
+                if let Some(field_def) = abyssalengine::settings::configuration::FIELDS
                     .iter()
                     .find(|f| f.key == key)
                 {
                     match field_def.kind {
-                        runeengine::settings::configuration::Kind::Count(..) => c.is_ascii_digit(),
-                        runeengine::settings::configuration::Kind::Duration => {
+                        abyssalengine::settings::configuration::Kind::Count(..) => {
+                            c.is_ascii_digit()
+                        }
+                        abyssalengine::settings::configuration::Kind::Duration => {
                             c.is_ascii_digit()
                                 || matches!(
                                     c,
@@ -564,7 +575,7 @@ impl Editor {
                                         | 'K'
                                 )
                         }
-                        runeengine::settings::configuration::Kind::Size => {
+                        abyssalengine::settings::configuration::Kind::Size => {
                             c.is_ascii_digit()
                                 || matches!(
                                     c,
@@ -592,10 +603,10 @@ impl Editor {
                                         | 'L'
                                 )
                         }
-                        runeengine::settings::configuration::Kind::Money => {
+                        abyssalengine::settings::configuration::Kind::Money => {
                             c.is_ascii_digit() || matches!(c, '.' | '$')
                         }
-                        runeengine::settings::configuration::Kind::Bool => false,
+                        abyssalengine::settings::configuration::Kind::Bool => false,
                         _ => true,
                     }
                 } else if key.ends_with("_chars")
@@ -815,7 +826,7 @@ fn aux_thinking_choices(app: &App, role: &str) -> Vec<String> {
         .cloned()
         .collect();
     if !levels.is_empty() {
-        runeengine::settings::providers::sort_efforts(&mut levels);
+        abyssalengine::settings::providers::sort_efforts(&mut levels);
         if !m.thinking_required && options.iter().any(|x| x == "off") {
             levels.insert(0, "off".to_string());
         }
@@ -943,18 +954,18 @@ impl Editor {
                     } else {
                         8
                     }
-                } else if let Some(f) = runeengine::settings::configuration::FIELDS
+                } else if let Some(f) = abyssalengine::settings::configuration::FIELDS
                     .iter()
                     .find(|f| f.key == k)
                 {
                     match f.kind {
-                        runeengine::settings::configuration::Kind::Count(_, hi) => {
+                        abyssalengine::settings::configuration::Kind::Count(_, hi) => {
                             hi.to_string().len() + 1
                         }
-                        runeengine::settings::configuration::Kind::Duration => 24,
-                        runeengine::settings::configuration::Kind::Size => 16,
-                        runeengine::settings::configuration::Kind::Model => 64,
-                        runeengine::settings::configuration::Kind::Bool => 5,
+                        abyssalengine::settings::configuration::Kind::Duration => 24,
+                        abyssalengine::settings::configuration::Kind::Size => 16,
+                        abyssalengine::settings::configuration::Kind::Model => 64,
+                        abyssalengine::settings::configuration::Kind::Bool => 5,
                         _ => 128,
                     }
                 } else {
@@ -1295,7 +1306,7 @@ fn model_setup_rows(app: &App, draft: &ProviderDraft) -> Vec<Row> {
             "Connection name",
             format!("[ {} ↵ ]", draft.name),
         )
-        .help("Local account name saved in rune.toml. It does not change the adapter identity."),
+        .help("Local account name saved in abyssal.toml. It does not change the adapter identity."),
     ];
     // Only the custom preset has to be told which wire it speaks; every other
     // preset knows its own (owner, 2026-11-07: "compatible" was a word nobody
@@ -1314,7 +1325,7 @@ fn model_setup_rows(app: &App, draft: &ProviderDraft) -> Vec<Row> {
                         .unwrap_or(FORMAT_CHOICES[0])
                 ),
             )
-            .help("Which wire this endpoint speaks. OpenAI-compatible: POST /chat/completions with an Authorization: Bearer token. Anthropic-compatible: POST /v1/messages with an x-api-key header. The base URL stays the endpoint's own; Rune does not guess the format from the address."),
+            .help("Which wire this endpoint speaks. OpenAI-compatible: POST /chat/completions with an Authorization: Bearer token. Anthropic-compatible: POST /v1/messages with an x-api-key header. The base URL stays the endpoint's own; Abyssal does not guess the format from the address."),
         );
     }
     let base_url_conflict = (!url.trim().is_empty())
@@ -1339,9 +1350,9 @@ fn model_setup_rows(app: &App, draft: &ProviderDraft) -> Vec<Row> {
     };
     rows.extend([
         Row::new(Kind::Edit(Field::SetupUrl), "API base URL", if url.is_empty() { "[ Required ↵ ]".into() } else { format!("[ {url} ↵ ]") }).help(endpoint_help).note(url_note),
-        Row::new(Kind::Edit(Field::SetupKeyName), "Key name", if draft.key_name.trim().is_empty() { "[ Name this key ↵ ]".to_string() } else { format!("[ {} ↵ ]", draft.key_name) }).help("Every key carries its own label, so a ring can be told apart at a glance. Rune does not invent one."),
+        Row::new(Kind::Edit(Field::SetupKeyName), "Key name", if draft.key_name.trim().is_empty() { "[ Name this key ↵ ]".to_string() } else { format!("[ {} ↵ ]", draft.key_name) }).help("Every key carries its own label, so a ring can be told apart at a glance. Abyssal does not invent one."),
         Row::new(Kind::Edit(Field::SetupKey), "API key", if draft.key.is_empty() { "[ Set API key ↵ ]".into() } else { "••••••••  [ edit ↵ ]".into() }).help(hint),
-        Row::new(Kind::ConnectModel, "Connect", "Connect →".into()).help("Check account access and save the connection. This contacts your endpoint; it does not prove every model or capability. Non-secret choices go to rune.toml; credentials stay in the vault."),
+        Row::new(Kind::ConnectModel, "Connect", "Connect →".into()).help("Check account access and save the connection. This contacts your endpoint; it does not prove every model or capability. Non-secret choices go to abyssal.toml; credentials stay in the vault."),
     ]);
     rows
 }
@@ -1497,11 +1508,11 @@ fn provider_api<'a>(app: &'a App, provider: &str) -> &'a str {
         .unwrap_or("compatible")
 }
 
-/// The switch describes Rune's request, never a promise about the router's
+/// The switch describes Abyssal's request, never a promise about the router's
 /// executor or upstream. Both settings surfaces show the same qualification.
 fn router_off_hint(
     api: &str,
-    model: Option<&runeengine::settings::providers::ModelInfo>,
+    model: Option<&abyssalengine::settings::providers::ModelInfo>,
 ) -> Option<(&'static str, &'static str)> {
     if api != "9router" {
         return None;
@@ -1554,7 +1565,7 @@ fn model_config_rows(app: &App, provider: &str, model: &str) -> Vec<Row> {
             Some(c) => format!("{} tokens (ceiling {})", thousands(n), thousands(c)),
             None => format!("{} tokens", thousands(n)),
         },
-        None => "Rune default (20% of context, max 128k)".into(),
+        None => "Abyssal default (20% of context, max 128k)".into(),
     };
 
     let (in_val, out_val, cached_val, tier_summary, busy_summary) =
@@ -1608,7 +1619,7 @@ fn model_config_rows(app: &App, provider: &str, model: &str) -> Vec<Row> {
             "Max output tokens",
             max_val,
         )
-        .help("The ceiling a request sends, and the room the context budget reserves for the answer: context window minus this number is what the history may use. Empty means Rune's default, 20% of the context window and never more than 128k. A provider that refuses the value makes Rune lower it to the limit the provider names."),
+        .help("The ceiling a request sends, and the room the context budget reserves for the answer: context window minus this number is what the history may use. Empty means Abyssal's default, 20% of the context window and never more than 128k. A provider that refuses the value makes Abyssal lower it to the limit the provider names."),
         Row::new(
             Kind::Edit(Field::ModelInputPrice {
                 provider: provider.into(),
@@ -2111,7 +2122,7 @@ fn knob_choices(app: &App, key: &str) -> Option<Vec<String>> {
                 }
             }
         }
-        runeengine::settings::providers::sort_efforts(&mut list);
+        abyssalengine::settings::providers::sort_efforts(&mut list);
         if list.is_empty() {
             return None;
         }
@@ -2327,7 +2338,7 @@ fn sampling_rows(app: &App) -> Vec<Row> {
     out.push(Row::new(
         Kind::Fact,
         "AUXILIARY MODELS — SENSITIVE AREA",
-        "Every session (rune.toml) · Injudicious changes impact performance, safety, and memory"
+        "Every session (abyssal.toml) · Injudicious changes impact performance, safety, and memory"
             .into(),
     ));
     out.push(Row::new(
@@ -2345,7 +2356,7 @@ fn sampling_rows(app: &App) -> Vec<Row> {
         "title.",
         "sanitizer.",
     ] {
-        for field in runeengine::settings::configuration::FIELDS
+        for field in abyssalengine::settings::configuration::FIELDS
             .iter()
             .filter(|f| f.key.starts_with(prefix))
         {
@@ -2903,7 +2914,7 @@ fn provider_rows(app: &App) -> Vec<Row> {
             .filter(|s| !s.is_empty())
             .map(String::from)
             .or_else(|| {
-                runeengine::settings::providers::preset(name).map(|pr| pr.build("").base_url)
+                abyssalengine::settings::providers::preset(name).map(|pr| pr.build("").base_url)
             })
             .unwrap_or_else(|| "Standard API".to_string());
         let models_cnt = p["models"].as_array().map(|a| a.len()).unwrap_or(0);
@@ -3315,9 +3326,9 @@ struct ServiceState {
     api: String,
     base_url: Option<String>,
     fetch_url: Option<String>,
-    search: Option<runeengine::proto::ServiceUse>,
-    fetch: Option<runeengine::proto::ServiceUse>,
-    routes: runeengine::proto::ServiceRoutes,
+    search: Option<abyssalengine::proto::ServiceUse>,
+    fetch: Option<abyssalengine::proto::ServiceUse>,
+    routes: abyssalengine::proto::ServiceRoutes,
     zone: Option<String>,
 }
 
@@ -3332,7 +3343,7 @@ impl ServiceState {
         let used = |svc: Service| {
             s.map(|s| &s[service_name(svc)])
                 .filter(|u| !u.is_null())
-                .map(|u| runeengine::proto::ServiceUse {
+                .map(|u| abyssalengine::proto::ServiceUse {
                     route: u["route"].as_str().map(String::from),
                 })
         };
@@ -3345,7 +3356,7 @@ impl ServiceState {
             fetch_url: text("fetch_url_set"),
             search: used(Service::Search),
             fetch: used(Service::Fetch),
-            routes: runeengine::proto::ServiceRoutes {
+            routes: abyssalengine::proto::ServiceRoutes {
                 search: kept_routes(app, name, Service::Search),
                 fetch: kept_routes(app, name, Service::Fetch),
             },
@@ -3353,7 +3364,7 @@ impl ServiceState {
         }
     }
 
-    fn uses(&mut self, service: Service) -> &mut Option<runeengine::proto::ServiceUse> {
+    fn uses(&mut self, service: Service) -> &mut Option<abyssalengine::proto::ServiceUse> {
         match service {
             Service::Search => &mut self.search,
             Service::Fetch => &mut self.fetch,
@@ -3685,7 +3696,7 @@ fn screen_rows(app: &App) -> Vec<Row> {
         out.push(
             Row::new(Kind::Shortcut(def.id.into()), def.title, chord)
                 .note(desc)
-                .help("Press Enter to rebind via key capture (min 2 keys, conflict-checked). Overrides save to [shortcuts] in rune.toml."),
+                .help("Press Enter to rebind via key capture (min 2 keys, conflict-checked). Overrides save to [shortcuts] in abyssal.toml."),
         );
     }
     if custom_count > 0 {
@@ -3695,7 +3706,7 @@ fn screen_rows(app: &App) -> Vec<Row> {
                 "Reset all shortcuts",
                 format!("[ Reset {custom_count} custom ↵ ]"),
             )
-            .help("Restore all shortcuts to Rune defaults and remove [shortcuts] overrides from rune.toml."),
+            .help("Restore all shortcuts to Abyssal defaults and remove [shortcuts] overrides from abyssal.toml."),
         );
     }
     let scroll_lines = ui_scroll_lines_value(app);
@@ -3743,7 +3754,7 @@ fn screen_rows(app: &App) -> Vec<Row> {
 }
 
 fn tool_config_row(app: &App, key: &str, label: &str, note: &str) -> Option<Row> {
-    let field = runeengine::settings::configuration::FIELDS
+    let field = abyssalengine::settings::configuration::FIELDS
         .iter()
         .find(|f| f.key == key)?;
     let value = field
@@ -3781,7 +3792,7 @@ fn tool_config_row(app: &App, key: &str, label: &str, note: &str) -> Option<Row>
 fn pin_default(service: Service) -> &'static str {
     match service {
         Service::Search => "Default — the first switched on",
-        Service::Fetch => "Default — Rune's built-in reader",
+        Service::Fetch => "Default — Abyssal's built-in reader",
     }
 }
 
@@ -3806,7 +3817,7 @@ fn web_provider_row(app: &App, service: Service) -> Row {
         (None, Service::Search) => format!("First added · {now}"),
         (None, Service::Fetch) => "Built-in reader".into(),
     };
-    let help = runeengine::settings::configuration::FIELDS
+    let help = abyssalengine::settings::configuration::FIELDS
         .iter()
         .find(|f| f.key == key)
         .map(|f| f.help)
@@ -4153,7 +4164,7 @@ fn credentials_unavailable(app: &App) -> Option<&str> {
     (app.providers["credentials"]["state"] == "unavailable").then(|| {
         app.providers["credentials"]["note"]
             .as_str()
-            .unwrap_or("Rune's credential store cannot be opened")
+            .unwrap_or("Abyssal's credential store cannot be opened")
     })
 }
 
@@ -4247,23 +4258,23 @@ fn safe(text: &str) -> String {
 fn field_guidance(app: &App, field: &Field) -> Option<String> {
     match field {
         Field::Global(key) => {
-            let field_kind = runeengine::settings::configuration::FIELDS
+            let field_kind = abyssalengine::settings::configuration::FIELDS
                 .iter()
                 .find(|f| f.key == key)
                 .map(|f| f.kind);
 
             if let Some(kind) = field_kind {
                 match kind {
-                    runeengine::settings::configuration::Kind::Bool => {
+                    abyssalengine::settings::configuration::Kind::Bool => {
                         Some("Space / ← → to toggle · Enter to apply.".into())
                     }
-                    runeengine::settings::configuration::Kind::Duration => {
+                    abyssalengine::settings::configuration::Kind::Duration => {
                         Some("Units: m, s, ms (or menit, detik) · Supports mixed e.g. '3m 24s 99ms' · Empty or 'auto' inherits default.".into())
                     }
-                    runeengine::settings::configuration::Kind::Size => {
+                    abyssalengine::settings::configuration::Kind::Size => {
                         Some("Units: KiB, MiB, B · Supports mixed e.g. '1MiB 512KiB' · Plain number defaults to KiB.".into())
                     }
-                    runeengine::settings::configuration::Kind::Count(min, max) => {
+                    abyssalengine::settings::configuration::Kind::Count(min, max) => {
                         Some(format!("Range: {min} – {max} (raw integer count)."))
                     }
                     _ => {
@@ -4302,7 +4313,7 @@ fn field_guidance(app: &App, field: &Field) -> Option<String> {
             }
         }
         Field::Key(_) => Some("Give this key a label to distinguish its quota, project, or role (e.g. Work, Testing, Personal).".into()),
-        Field::KeyValue { .. } => Some("The raw API secret key is stored encrypted in ~/.rune/secrets.vault (mode 0600); the master key lives in ~/.rune/master.key.".into()),
+        Field::KeyValue { .. } => Some("The raw API secret key is stored encrypted in ~/.atoryn/abyssal/secrets.vault (mode 0600); the master key lives in ~/.atoryn/abyssal/master.key.".into()),
         Field::Timeout(_) => Some("Timeout in seconds (e.g. 30, 60, 120) or mixed (e.g. 3m 20s) · 'auto' inherits default.".into()),
         Field::BaseUrl(_) | Field::ServiceUrl(..) | Field::SetupUrl => Some("https:// for any host; plain http:// only for this machine (or a keyless server of your own). Saved only after a request there succeeds.".into()),
         Field::ServiceRouteText(..) => Some("Type the provider route. The field starts empty; a real request must succeed before it is kept.".into()),
@@ -4409,14 +4420,15 @@ fn duration_breakdown_line(text: &str, is_inherited: bool, default_val: Option<&
         } else if default_val.is_some_and(|value| value.eq_ignore_ascii_case("unlimited")) {
             format!("{TEXT}{BOLD}UNLIMITED{RESET} {MUTED}(Default · No timeout){RESET}")
         } else if let Some(def) =
-            default_val.and_then(runeengine::settings::configuration::parse_duration_sum)
+            default_val.and_then(abyssalengine::settings::configuration::parse_duration_sum)
         {
             let (main_str, sec_str) = format_duration_summary(def);
             format!("{TEXT}{BOLD}{main_str}{RESET} {MUTED}(Default · {sec_str}){RESET}")
         } else {
             format!("{MUTED}0s{RESET}")
         }
-    } else if let Some(total_ms) = runeengine::settings::configuration::parse_duration_sum(trimmed)
+    } else if let Some(total_ms) =
+        abyssalengine::settings::configuration::parse_duration_sum(trimmed)
     {
         let (main_str, sec_str) = format_duration_summary(total_ms);
         format!("{TEXT}{BOLD}{main_str}{RESET} {MUTED}({sec_str}){RESET}")
@@ -4463,14 +4475,17 @@ fn size_breakdown_line(text: &str, default_val: Option<&str>, max_bytes: Option<
         || trimmed.eq_ignore_ascii_case("auto")
         || trimmed.eq_ignore_ascii_case("inherit")
     {
-        if let Some(def) = default_val.and_then(runeengine::settings::configuration::parse_size_sum)
+        if let Some(def) =
+            default_val.and_then(abyssalengine::settings::configuration::parse_size_sum)
         {
             let (main_str, bytes_str) = format_size_summary(def);
             format!("{TEXT}{BOLD}{main_str}{RESET} {MUTED}(Default · {bytes_str}){RESET}")
         } else {
             format!("{MUTED}0B{RESET}")
         }
-    } else if let Some(total_bytes) = runeengine::settings::configuration::parse_size_sum(trimmed) {
+    } else if let Some(total_bytes) =
+        abyssalengine::settings::configuration::parse_size_sum(trimmed)
+    {
         if let Some(max) = max_bytes {
             if total_bytes > max {
                 let max_mib = max / (1024 * 1024);
@@ -4591,7 +4606,7 @@ fn layout(
     if width >= 48 && ((page == &Page::Overview && height >= 32) || height >= 40) {
         for (i, pixels) in super::banner::logo(app.theme).into_iter().enumerate() {
             let text = match i {
-                2 => format!("{ACCENT}{BOLD}Rune CLI{RESET}  {MUTED}/ SETTINGS{RESET}"),
+                2 => format!("{ACCENT}{BOLD}Abyssal CLI{RESET}  {MUTED}/ SETTINGS{RESET}"),
                 3 => format!("{TEXT}Workspace preferences{RESET}"),
                 4 => format!("{MUTED}Your session. Your connections. Your terminal.{RESET}"),
                 _ => String::new(),
@@ -4600,7 +4615,7 @@ fn layout(
         }
     } else {
         head.push(format!(
-            "  {ACCENT}{BOLD}Rune CLI{RESET} {MUTED}/ SETTINGS{RESET}"
+            "  {ACCENT}{BOLD}Abyssal CLI{RESET} {MUTED}/ SETTINGS{RESET}"
         ));
     }
     if width < 54 || height < 16 {
@@ -4741,7 +4756,7 @@ fn layout(
                 }
             }
             // The knobs are this session's; the AUXILIARY rows below them are
-            // `rune.toml`'s and hold for every session — the header says which.
+            // `abyssal.toml`'s and hold for every session — the header says which.
             Page::Generation if height >= 20 => head.push(format!(
                 "  {MUTED}Knobs: this session  ·  {TEXT}{}{RESET}{MUTED}  ·  Auxiliary rows: every session{RESET}",
                 safe(app.model())
@@ -4884,7 +4899,7 @@ fn layout(
             }
         } else if let Some(valid) = &cap.detected {
             msg_lines.push(center_line(&format!(
-                "{OK}Valid combination ({}). Press Enter to save to rune.toml.{RESET}",
+                "{OK}Valid combination ({}). Press Enter to save to abyssal.toml.{RESET}",
                 safe(valid)
             )));
         } else {
@@ -5018,7 +5033,7 @@ fn layout(
                 if e.is_duration() {
                     let is_inherited = match &e.field {
                         Field::Timeout(_) => true,
-                        Field::Global(key) => runeengine::settings::configuration::FIELDS
+                        Field::Global(key) => abyssalengine::settings::configuration::FIELDS
                             .iter()
                             .find(|f| f.key == key)
                             .map(|f| f.default.trim_matches('"') == "null")
@@ -5026,7 +5041,7 @@ fn layout(
                         _ => false,
                     };
                     let default_val = match &e.field {
-                        Field::Global(key) => runeengine::settings::configuration::FIELDS
+                        Field::Global(key) => abyssalengine::settings::configuration::FIELDS
                             .iter()
                             .find(|f| f.key == key)
                             .map(|f| f.default.trim_matches('"'))
@@ -5036,7 +5051,7 @@ fn layout(
                     body.push(duration_breakdown_line(&e.text, is_inherited, default_val));
                 } else if e.is_size() {
                     let default_val = match &e.field {
-                        Field::Global(key) => runeengine::settings::configuration::FIELDS
+                        Field::Global(key) => abyssalengine::settings::configuration::FIELDS
                             .iter()
                             .find(|f| f.key == key)
                             .map(|f| f.default.trim_matches('"'))
@@ -5976,7 +5991,7 @@ fn key_inner(app: &mut App, key: &Key, keyboard: bool, d: &mut Driver) -> bool {
                         match super::shortcuts::save_override(&cap.id, Some(chord)) {
                             Ok(()) => notice(
                                 app,
-                                &format!("{} bound to {chord} (saved to rune.toml).", cap.title),
+                                &format!("{} bound to {chord} (saved to abyssal.toml).", cap.title),
                                 Tone::Good,
                             ),
                             Err(err) => {
@@ -7268,12 +7283,12 @@ pub fn open(app: &mut App, row: &Row, d: &mut Driver) {
             web_ui::select(app, d, *svc, target.clone());
         }
         Kind::RouteAdd(name, svc) => {
-            if kept_routes(app, name, *svc).len() >= runeengine::settings::services::MAX_ROUTES {
+            if kept_routes(app, name, *svc).len() >= abyssalengine::settings::services::MAX_ROUTES {
                 notice(
                     app,
                     &format!(
                         "{name} keeps at most {} routes for {}. Remove one first (Delete on its row).",
-                        runeengine::settings::services::MAX_ROUTES,
+                        abyssalengine::settings::services::MAX_ROUTES,
                         service_name(*svc)
                     ),
                     Tone::Warning,
@@ -7300,7 +7315,7 @@ pub fn open(app: &mut App, row: &Row, d: &mut Driver) {
                 ask_options(app, d, name, &state.api, None, None, field);
                 return;
             }
-            *state.uses(*svc) = Some(runeengine::proto::ServiceUse::default());
+            *state.uses(*svc) = Some(abyssalengine::proto::ServiceUse::default());
             let (name, svc) = (name.clone(), *svc);
             state.send(
                 app,
@@ -7546,7 +7561,7 @@ fn next_editor_id() -> u64 {
 /// told apart from a real choice (owner, 2026-11-09: an untouched Enter never
 /// writes an Off the catalogue never stated).
 fn model_reasoning_default(
-    info: &runeengine::settings::providers::ModelInfo,
+    info: &abyssalengine::settings::providers::ModelInfo,
     api: &str,
 ) -> Option<String> {
     let choices = info.reasoning_choices(api);
@@ -7590,7 +7605,7 @@ fn model_reasoning_default(
 /// The value the model modalities editor opens on: what the endpoint
 /// published, else the text default. What the person stored is what the model
 /// carries — the editor shows it back.
-fn model_modalities_default(info: &runeengine::settings::providers::ModelInfo) -> String {
+fn model_modalities_default(info: &abyssalengine::settings::providers::ModelInfo) -> String {
     if info.modalities.is_empty() {
         "text".into()
     } else {
@@ -7648,9 +7663,12 @@ fn open_editor(app: &mut App, field: Field, row: &Row) {
             let value = key
                 .split('.')
                 .fold(&app.settings["configuration"], |v, k| &v[k]);
-            let is_bool_field = runeengine::settings::configuration::FIELDS.iter().any(|f| {
-                f.key == key && matches!(f.kind, runeengine::settings::configuration::Kind::Bool)
-            });
+            let is_bool_field = abyssalengine::settings::configuration::FIELDS
+                .iter()
+                .any(|f| {
+                    f.key == key
+                        && matches!(f.kind, abyssalengine::settings::configuration::Kind::Bool)
+                });
             if key == "compact.confirm" {
                 choices = vec!["overflow".into(), "always".into(), "never".into()];
             } else if key.ends_with(".thinking") {
@@ -7667,7 +7685,7 @@ fn open_editor(app: &mut App, field: Field, row: &Row) {
             } else if value.is_boolean() || is_bool_field {
                 choices = vec!["true".into(), "false".into()];
             } else if key.ends_with(".excluded_tools") || key.ends_with(".context_tools") {
-                choices = runeengine::tools::Registry::default()
+                choices = abyssalengine::tools::Registry::default()
                     .names()
                     .into_iter()
                     .map(String::from)
@@ -7680,7 +7698,7 @@ fn open_editor(app: &mut App, field: Field, row: &Row) {
                 aux_thinking_current(app, role, value, &choices)
             } else if value.is_null() {
                 if is_bool_field {
-                    runeengine::settings::configuration::FIELDS
+                    abyssalengine::settings::configuration::FIELDS
                         .iter()
                         .find(|f| f.key == key)
                         .map(|f| f.default.trim_matches('"'))
@@ -7722,7 +7740,7 @@ fn open_editor(app: &mut App, field: Field, row: &Row) {
             }
         }
         Field::Knob(key) => {
-            clearable = runeengine::settings::ModelSettings::clearable(key);
+            clearable = abyssalengine::settings::ModelSettings::clearable(key);
             if let Some(k) = app.settings["knobs"]
                 .as_array()
                 .into_iter()
@@ -7963,7 +7981,7 @@ fn open_editor(app: &mut App, field: Field, row: &Row) {
                 notice(app, "Model metadata unavailable.", Tone::Warning);
                 return;
             };
-            choices = runeengine::settings::providers::CUSTOM_REASONING_PRESETS
+            choices = abyssalengine::settings::providers::CUSTOM_REASONING_PRESETS
                 .iter()
                 .map(|s| s.to_string())
                 .collect();
@@ -7989,7 +8007,7 @@ fn open_editor(app: &mut App, field: Field, row: &Row) {
                 notice(app, "Model metadata unavailable.", Tone::Warning);
                 return;
             };
-            choices = runeengine::settings::providers::INPUT_MODALITIES
+            choices = abyssalengine::settings::providers::INPUT_MODALITIES
                 .iter()
                 .map(|s| s.to_string())
                 .collect();
@@ -8003,7 +8021,8 @@ fn open_editor(app: &mut App, field: Field, row: &Row) {
             "Enter a memorable name for this key (e.g. Personal, Work, Testing) ↵".into()
         }
         Field::KeyValue { .. } => {
-            "Enter the API secret key (stored encrypted in ~/.rune/secrets.vault) ↵".into()
+            "Enter the API secret key (stored encrypted in ~/.atoryn/abyssal/secrets.vault) ↵"
+                .into()
         }
         Field::RemoveKey(..) => {
             "Select 'Remove key' and press Enter to confirm. Esc keeps this key.".into()
@@ -8240,12 +8259,12 @@ fn save_editor(app: &mut App, d: &mut Driver) {
                         }
                     }
                 }
-            } else if let Some(f) = runeengine::settings::configuration::FIELDS
+            } else if let Some(f) = abyssalengine::settings::configuration::FIELDS
                 .iter()
                 .find(|f| f.key == key)
             {
                 match f.kind {
-                    runeengine::settings::configuration::Kind::Count(lo, hi) => {
+                    abyssalengine::settings::configuration::Kind::Count(lo, hi) => {
                         let trimmed = text.trim();
                         if !trimmed.is_empty()
                             && !trimmed.eq_ignore_ascii_case("null")
@@ -8266,7 +8285,7 @@ fn save_editor(app: &mut App, d: &mut Driver) {
                             }
                         }
                     }
-                    runeengine::settings::configuration::Kind::Duration => {
+                    abyssalengine::settings::configuration::Kind::Duration => {
                         let trimmed = text.trim();
                         if !trimmed.is_empty()
                             && !trimmed.eq_ignore_ascii_case("null")
@@ -8274,7 +8293,7 @@ fn save_editor(app: &mut App, d: &mut Driver) {
                             && !trimmed.eq_ignore_ascii_case("inherit")
                         {
                             if let Err(error) =
-                                runeengine::settings::configuration::Configuration::parse_value(
+                                abyssalengine::settings::configuration::Configuration::parse_value(
                                     key, trimmed,
                                 )
                             {
@@ -8283,7 +8302,7 @@ fn save_editor(app: &mut App, d: &mut Driver) {
                             }
                         }
                     }
-                    runeengine::settings::configuration::Kind::Size => {
+                    abyssalengine::settings::configuration::Kind::Size => {
                         let trimmed = text.trim();
                         if !trimmed.is_empty()
                             && !trimmed.eq_ignore_ascii_case("null")
@@ -8297,7 +8316,7 @@ fn save_editor(app: &mut App, d: &mut Driver) {
                             } else {
                                 1024 * 1024 * 1024
                             };
-                            match runeengine::settings::configuration::parse_size_sum(trimmed) {
+                            match abyssalengine::settings::configuration::parse_size_sum(trimmed) {
                                 Some(b) if b > 0 && b <= max => {}
                                 Some(_) => {
                                     notice(
@@ -8320,7 +8339,7 @@ fn save_editor(app: &mut App, d: &mut Driver) {
                             }
                         }
                     }
-                    runeengine::settings::configuration::Kind::Model => {
+                    abyssalengine::settings::configuration::Kind::Model => {
                         let trimmed = text.trim();
                         if !trimmed.is_empty()
                             && !trimmed.eq_ignore_ascii_case("null")
@@ -8402,7 +8421,7 @@ fn save_editor(app: &mut App, d: &mut Driver) {
         Field::Knob(key) => apply(app, &key, &text, d),
         Field::Global(key) => {
             let trimmed = text.trim();
-            let field_def = runeengine::settings::configuration::FIELDS
+            let field_def = abyssalengine::settings::configuration::FIELDS
                 .iter()
                 .find(|f| f.key == key);
             let field_kind = field_def.map(|f| f.kind);
@@ -8446,7 +8465,7 @@ fn save_editor(app: &mut App, d: &mut Driver) {
                 "null".to_string()
             } else if matches!(
                 field_kind,
-                Some(runeengine::settings::configuration::Kind::Bool)
+                Some(abyssalengine::settings::configuration::Kind::Bool)
             ) || trimmed == "true"
                 || trimmed == "false"
             {
@@ -8476,18 +8495,19 @@ fn save_editor(app: &mut App, d: &mut Driver) {
                 }
             } else if matches!(
                 field_kind,
-                Some(runeengine::settings::configuration::Kind::Duration)
+                Some(abyssalengine::settings::configuration::Kind::Duration)
             ) || (field_kind.is_none() && key.ends_with(".timeout"))
             {
-                match runeengine::settings::configuration::Configuration::parse_value(&key, trimmed)
-                {
+                match abyssalengine::settings::configuration::Configuration::parse_value(
+                    &key, trimmed,
+                ) {
                     Ok(value) => value.to_string(),
                     Err(error) => {
                         notice(app, &error.to_string(), Tone::Warning);
                         return;
                     }
                 }
-            } else if let Some(runeengine::settings::configuration::Kind::Count(min, max)) =
+            } else if let Some(abyssalengine::settings::configuration::Kind::Count(min, max)) =
                 field_kind
             {
                 match trimmed.parse::<u64>() {
@@ -8503,10 +8523,11 @@ fn save_editor(app: &mut App, d: &mut Driver) {
                 }
             } else if matches!(
                 field_kind,
-                Some(runeengine::settings::configuration::Kind::Size)
+                Some(abyssalengine::settings::configuration::Kind::Size)
             ) || key.ends_with("_size")
             {
-                if let Some(bytes) = runeengine::settings::configuration::parse_size_sum(trimmed) {
+                if let Some(bytes) = abyssalengine::settings::configuration::parse_size_sum(trimmed)
+                {
                     if bytes % (1024 * 1024) == 0 && bytes > 0 {
                         format!("\"{}MiB\"", bytes / (1024 * 1024))
                     } else if bytes % 1024 == 0 && bytes > 0 {
@@ -8542,7 +8563,7 @@ fn save_editor(app: &mut App, d: &mut Driver) {
                 title: format!("API key / {name} ({key_name})"),
                 field: Field::KeyValue { name, key_name },
                 help:
-                    "Enter the API key secret string (stored encrypted in ~/.rune/secrets.vault) ↵"
+                    "Enter the API key secret string (stored encrypted in ~/.atoryn/abyssal/secrets.vault) ↵"
                         .into(),
                 cursor: 0,
                 editing: super::editing::State::default(),
@@ -8576,7 +8597,8 @@ fn save_editor(app: &mut App, d: &mut Driver) {
         Field::Timeout(name) => {
             let seconds = if text.is_empty() {
                 None
-            } else if let Some(ms) = runeengine::settings::configuration::parse_duration_sum(&text)
+            } else if let Some(ms) =
+                abyssalengine::settings::configuration::parse_duration_sum(&text)
             {
                 let secs = (ms / 1000).max(1);
                 if !(5..=3600).contains(&secs) {
@@ -8685,7 +8707,7 @@ fn save_editor(app: &mut App, d: &mut Driver) {
             // Kept in the spelling the gateway's doors take, as the engine
             // keeps it: `exa/search` copied from its list is `exa`.
             let Some(route) =
-                runeengine::web::adapter(&state.api).and_then(|a| a.route(svc, &text))
+                abyssalengine::web::adapter(&state.api).and_then(|a| a.route(svc, &text))
             else {
                 notice(app, "A route cannot be empty.", Tone::Warning);
                 return;
@@ -8714,7 +8736,7 @@ fn save_editor(app: &mut App, d: &mut Driver) {
             let mut state = ServiceState::of(app, &name);
             state.zone = Some(text.clone());
             if state.search.is_none() {
-                state.search = Some(runeengine::proto::ServiceUse::default());
+                state.search = Some(abyssalengine::proto::ServiceUse::default());
             }
             state.send(
                 app,
@@ -8854,7 +8876,7 @@ fn save_editor(app: &mut App, d: &mut Driver) {
             let mut info =
                 previous
                     .clone()
-                    .unwrap_or_else(|| runeengine::settings::providers::ModelInfo {
+                    .unwrap_or_else(|| abyssalengine::settings::providers::ModelInfo {
                         id: model.clone(),
                         ..Default::default()
                     });
@@ -9167,7 +9189,7 @@ fn save_editor(app: &mut App, d: &mut Driver) {
                     let new_val = text.trim();
                     if !new_val.is_empty() && new_val != "+ Add new..." {
                         let mut list = info.custom_reasoning.clone().unwrap_or_else(|| {
-                            runeengine::settings::providers::CUSTOM_REASONING_PRESETS
+                            abyssalengine::settings::providers::CUSTOM_REASONING_PRESETS
                                 .iter()
                                 .map(|s| s.to_string())
                                 .collect()
@@ -9192,7 +9214,8 @@ fn save_editor(app: &mut App, d: &mut Driver) {
                     let unknown: Vec<&String> = selected
                         .iter()
                         .filter(|v| {
-                            !runeengine::settings::providers::INPUT_MODALITIES.contains(&v.as_str())
+                            !abyssalengine::settings::providers::INPUT_MODALITIES
+                                .contains(&v.as_str())
                         })
                         .collect();
                     if selected.is_empty() || !unknown.is_empty() {
@@ -9200,7 +9223,7 @@ fn save_editor(app: &mut App, d: &mut Driver) {
                             app,
                             &format!(
                                 "Choose at least one input kind: {}.",
-                                runeengine::settings::providers::INPUT_MODALITIES.join(", ")
+                                abyssalengine::settings::providers::INPUT_MODALITIES.join(", ")
                             ),
                             Tone::Warning,
                         );
@@ -9491,8 +9514,8 @@ pub(crate) fn flush_deferred(app: &mut App, d: &mut Driver, force: bool) -> bool
         flushed = true;
         #[cfg(not(test))]
         {
-            let saved = runeengine::store::Db::home_dir().and_then(|home| {
-                runeengine::settings::configuration::Configuration::edit(
+            let saved = abyssalengine::store::Db::home_dir().and_then(|home| {
+                abyssalengine::settings::configuration::Configuration::edit(
                     &home,
                     Some(&item.key),
                     Some(item.value.clone()),
@@ -9953,7 +9976,7 @@ mod tests {
 
     #[test]
     fn product_help_covers_every_settings_page_and_rendered_global_control() {
-        use runeengine::capabilities::product::document;
+        use abyssalengine::capabilities::product::document;
         let matrix: Value = serde_json::from_str(include_str!(
             "../../../Engine/src/Capabilities/product_coverage.json"
         ))
@@ -10003,7 +10026,7 @@ mod tests {
         app.providers["providers"] = json!([{
             "name": "mimo", "needs_key": true, "has_key": false, "keys": 0, "ready": 0,
             "models": [], "key_state": "missing",
-            "key_note": "Key missing: Rune's credential store (secrets.vault) is not in its home, so `mimo` has no key"
+            "key_note": "Key missing: Abyssal's credential store (secrets.vault) is not in its home, so `mimo` has no key"
         }]);
         app.providers["credentials"] = json!({ "state": "absent" });
         app.preferences.navigate(Page::Connections);
@@ -10031,7 +10054,7 @@ mod tests {
             "Key missing · not in the credential store"
         );
 
-        let note = "Rune's credential store is there but its master.key is missing — restore master.key from a backup, or start a new credential store";
+        let note = "Abyssal's credential store is there but its master.key is missing — restore master.key from a backup, or start a new credential store";
         app.providers["credentials"] =
             json!({ "state": "unavailable", "cause": "key_missing", "note": note });
         app.providers["providers"][0]["key_state"] = json!("unavailable");
@@ -11052,7 +11075,8 @@ mod tests {
 
     /// The engine's own vendor catalogue and status, with `services` listed.
     fn with_services(app: &mut App, services: Value) {
-        let web = runeengine::settings::connections::list(&runeengine::settings::Settings::empty());
+        let web =
+            abyssalengine::settings::connections::list(&abyssalengine::settings::Settings::empty());
         app.providers["adapters"] = web["adapters"].clone();
         app.providers["web"] = web["web"].clone();
         app.providers["services"] = services;
@@ -12087,11 +12111,11 @@ mod tests {
         else {
             panic!()
         };
-        let model_info = runeengine::settings::providers::ModelInfo {
+        let model_info = abyssalengine::settings::providers::ModelInfo {
             id: id.clone(),
             context: Some(1_000_000),
             max_output: Some(8192),
-            price: Some(runeengine::settings::providers::Price {
+            price: Some(abyssalengine::settings::providers::Price {
                 input: 0.15,
                 cached: 0.075,
                 output: 0.60,
@@ -12155,7 +12179,7 @@ mod tests {
         let mut app = App::for_test();
         app.panel = Panel::Settings;
         app.preferences.navigate(Page::Overview);
-        app.note("Updated Rune engine is active; session reconnected.");
+        app.note("Updated Abyssal engine is active; session reconnected.");
         let (sink, _) = render_interactive(&mut app, 100, 30);
         let text = sink
             .lines
@@ -12164,7 +12188,7 @@ mod tests {
             .collect::<Vec<_>>()
             .join("\n");
         assert!(
-            text.contains("Updated Rune engine is active; session reconnected."),
+            text.contains("Updated Abyssal engine is active; session reconnected."),
             "the carried status is visible on the page: {text}"
         );
     }
@@ -12757,7 +12781,7 @@ mod tests {
         let mut app = app();
         let mut d = super::super::test_driver("preferences-classifier-context-tools");
         app.settings["configuration"] =
-            runeengine::settings::configuration::Configuration::default().redacted();
+            abyssalengine::settings::configuration::Configuration::default().redacted();
         app.preferences.navigate(Page::Generation);
         settle(&mut app);
         let rs = rows(&app);
@@ -14025,7 +14049,7 @@ mod tests {
         // Active sub-agent guard: while a worker runs on bzl/gpt-5.4, neither
         // disabling nor removing is allowed — and it is a warning, not a red
         // error: the state blocks the action, nothing failed.
-        app.sub_agents.push(runeengine::proto::SubAgentSummary {
+        app.sub_agents.push(abyssalengine::proto::SubAgentSummary {
             id: "sa_1".into(),
             name: "auditor".into(),
             model: "9router:bzl/gpt-5.4".into(),

@@ -1,9 +1,9 @@
-# Codemagic CI for Rune's macOS arm64 gate.
+# Codemagic CI for Abyssal's macOS arm64 gate.
 #
 # Manual only (Start new build in the Codemagic UI): the free plan gives 250
 # Mac-mini M2 minutes a month, so this workflow is for releases, not every
 # push. Linux, Windows and the quality gate stay on GitHub-hosted runners in
-# .github/workflows/rune-ci.yml.
+# .github/workflows/abyssal-ci.yml.
 #
 # The steps mirror the `macos` job there: clippy, workspace tests, the PTY
 # fixtures in a real terminal, and the release builds for arm64 (native) and
@@ -22,8 +22,8 @@ workflows:
       - name: Prepare isolated test directories
         script: |
           set -e
-          mkdir -p target/test-tmp "$HOME/rune-ci-home"
-          echo "RUNE_HOME=$HOME/rune-ci-home" >> "$CM_ENV"
+          mkdir -p target/test-tmp "$HOME/abyssal-ci-home"
+          echo "ABYSSAL_HOME=$HOME/abyssal-ci-home" >> "$CM_ENV"
       - name: Install Rust tooling
         script: |
           set -e
@@ -49,10 +49,10 @@ workflows:
           set -e
           export PATH="$HOME/.cargo/bin:$PATH"
           echo "default python3: $(command -v python3) ($(python3 --version 2>&1))"
-          # Rune's MCP sandbox grants reads of /usr, /Library, /opt — not of
+          # Abyssal's MCP sandbox grants reads of /usr, /Library, /opt — not of
           # $HOME, where Codemagic's default python3 (pyenv) and the venv
           # live: the fixture's interpreter must be a Python under an allowed
-          # root, and 3.11+ for tomllib (RuneModelConnectionsPTY). Homebrew's
+          # root, and 3.11+ for tomllib (AbyssalModelConnectionsPTY). Homebrew's
           # python at /opt/homebrew is both. A venv made from /usr/bin/python3
           # reports its own path as _base_executable (CLT stub), which the
           # sandbox refuses too.
@@ -68,21 +68,21 @@ workflows:
           "$py" -m venv "$HOME/pty"
           "$HOME/pty/bin/python" -c 'import sys; print("base:", getattr(sys, "_base_executable", None) or sys.executable)'
           "$HOME/pty/bin/python" -m pip install --quiet psutil==7.0.0
-          cargo build --locked -p runecli
-          "$HOME/pty/bin/python" -I Cli/tests/RunPTY.py target/debug/rune
+          cargo build --locked -p abyssalcli
+          "$HOME/pty/bin/python" -I Cli/tests/RunPTY.py target/debug/abyss
       - name: Build release (arm64, x64)
         script: |
           set -e
           export PATH="$HOME/.cargo/bin:$PATH"
-          cargo build --release --locked -p runecli
-          cargo build --release --locked -p runecli --target x86_64-apple-darwin
+          cargo build --release --locked -p abyssalcli
+          cargo build --release --locked -p abyssalcli --target x86_64-apple-darwin
       - name: Run the release builds
         script: |
           set -e
           export PATH="$HOME/.cargo/bin:$PATH"
           /usr/bin/pgrep -q oahd || sudo softwareupdate --install-rosetta --agree-to-license
           sha=$(git rev-parse --short=7 HEAD)
-          for args in "target/release/rune" "arch -x86_64 target/x86_64-apple-darwin/release/rune"; do
+          for args in "target/release/abyss" "arch -x86_64 target/x86_64-apple-darwin/release/abyss"; do
             got=$($args --version | head -n 1)
             echo "$got"
             case "$got" in
@@ -91,5 +91,5 @@ workflows:
             esac
           done
     artifacts:
-      - target/release/rune
-      - target/x86_64-apple-darwin/release/rune
+      - target/release/abyss
+      - target/x86_64-apple-darwin/release/abyss

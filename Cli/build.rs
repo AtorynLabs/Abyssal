@@ -1,4 +1,4 @@
-//! Embed build target and short git commit for `rune -version`.
+//! Embed build target and short git commit for `abyss -version`.
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -12,7 +12,7 @@ fn valid_commit(s: &str) -> Option<String> {
 }
 
 fn git_commit() -> String {
-    if let Ok(commit) = std::env::var("RUNE_GIT_COMMIT") {
+    if let Ok(commit) = std::env::var("ABYSSAL_GIT_COMMIT") {
         if let Some(commit) = valid_commit(&commit) {
             return commit;
         }
@@ -49,9 +49,9 @@ fn git_commit() -> String {
 }
 
 fn main() {
-    println!("cargo:rerun-if-env-changed=RUNE_GIT_COMMIT");
+    println!("cargo:rerun-if-env-changed=ABYSSAL_GIT_COMMIT");
     let target = std::env::var("TARGET").unwrap_or_else(|_| "local".to_string());
     let commit = git_commit();
-    println!("cargo:rustc-env=RUNE_BUILD_TARGET={target}");
-    println!("cargo:rustc-env=RUNE_GIT_COMMIT={commit}");
+    println!("cargo:rustc-env=ABYSSAL_BUILD_TARGET={target}");
+    println!("cargo:rustc-env=ABYSSAL_GIT_COMMIT={commit}");
 }

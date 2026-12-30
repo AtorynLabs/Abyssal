@@ -78,7 +78,7 @@ pub struct Handed(pub(in crate::platform) RawFd);
 impl Handed {
     /// Whether it stays open across this process's next `exec`. Taken over
     /// (or taken back from a handover that did not happen), it closes on
-    /// exec again, like every descriptor Rune opens.
+    /// exec again, like every descriptor Abyssal opens.
     pub fn keep_across_exec(self, keep: bool) -> io::Result<()> {
         close_on_exec(self.0, !keep)
     }
@@ -371,7 +371,7 @@ mod tests {
     use super::*;
 
     fn scratch(tag: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("rune-files-{tag}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("abyss-files-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir.canonicalize().unwrap()

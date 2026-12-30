@@ -6,7 +6,7 @@
 //! arguments are written once, and then nothing produces the stop token — the
 //! next thousands of bytes are `}"}"}"...`. Left alone that is not merely ugly:
 //! it is paid for token by token, it fills the transcript with bytes nobody
-//! wrote on purpose, and one 134,018-byte row of it took Rune's screen down
+//! wrote on purpose, and one 134,018-byte row of it took Abyssal's screen down
 //! (session 698, 2026-11-02: 66,818 repeats of `}"`).
 //!
 //! # What is detected, and what is deliberately left alone

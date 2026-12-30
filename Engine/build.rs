@@ -32,7 +32,7 @@ fn main() {
     let root = manifest
         .parent()
         .unwrap()
-        .join(".rune/skills/rune-settings-guide");
+        .join(".abyssal/skills/abyssal-settings-guide");
     let mut files = Vec::new();
     collect(&root, &root, &mut files);
     files.sort();

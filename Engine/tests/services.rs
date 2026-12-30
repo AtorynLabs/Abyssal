@@ -11,9 +11,9 @@ use std::net::TcpListener;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use runeengine::engine::{Config, Engine};
-use runeengine::proto::{Command, Decision, Event, LogEntry, ServiceRoutes, ServiceUse};
-use runeengine::provider::scripted::Scripted;
+use abyssalengine::engine::{Config, Engine};
+use abyssalengine::proto::{Command, Decision, Event, LogEntry, ServiceRoutes, ServiceUse};
+use abyssalengine::provider::scripted::Scripted;
 use serde_json::{json, Value};
 
 struct Harness {
@@ -33,8 +33,8 @@ impl Drop for Harness {
 
 fn harness(name: &str, responses: Value) -> Harness {
     let base = std::env::temp_dir()
-        .join("rune-test")
-        .join(format!("rune-services-{}-{name}", std::process::id()));
+        .join("abyssal-test")
+        .join(format!("abyss-services-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let project = base.join("project");
     std::fs::create_dir_all(&project).unwrap();
@@ -45,7 +45,7 @@ fn harness(name: &str, responses: Value) -> Harness {
         ("retry.initial_delay", json!("1s")),
         ("retry.max_attempts", json!(1)),
     ] {
-        runeengine::settings::configuration::Configuration::edit(
+        abyssalengine::settings::configuration::Configuration::edit(
             &data,
             Some(key),
             Some(value),
@@ -59,7 +59,7 @@ fn harness(name: &str, responses: Value) -> Harness {
             .unwrap()
             .keeping(8),
     );
-    let cfg = Config::at(base.join("rune.db"), data.clone(), model.clone()).unwrap();
+    let cfg = Config::at(base.join("abyssal.db"), data.clone(), model.clone()).unwrap();
     let (mut engine, events) = Engine::start(cfg).unwrap();
     let session = engine.open(project.to_str().unwrap()).unwrap().id();
     Harness {
@@ -186,8 +186,8 @@ impl Harness {
         })
     }
 
-    fn rune_toml(&self) -> String {
-        std::fs::read_to_string(self.data.join("rune.toml")).unwrap_or_default()
+    fn abyssal_toml(&self) -> String {
+        std::fs::read_to_string(self.data.join("abyssal.toml")).unwrap_or_default()
     }
 }
 
@@ -350,7 +350,7 @@ fn account_access_saves_without_request_and_tools_prove_exact_gateway_targets() 
         router.asked.lock().unwrap().is_empty(),
         "saving access sends no request"
     );
-    assert!(!h.rune_toml().contains("fixture-key"));
+    assert!(!h.abyssal_toml().contains("fixture-key"));
     assert!(saved["registry"]["web"]["search"]
         .as_str()
         .unwrap()
@@ -365,7 +365,7 @@ fn account_access_saves_without_request_and_tools_prove_exact_gateway_targets() 
     );
     assert!(asked.iter().all(|r| r.starts_with("POST /v1/search")));
     assert!(
-        !h.rune_toml().contains("[web_search]"),
+        !h.abyssal_toml().contains("[web_search]"),
         "adding keeps, not selects"
     );
     let selected = h
@@ -380,7 +380,7 @@ fn account_access_saves_without_request_and_tools_prove_exact_gateway_targets() 
         body_of(router.asked.lock().unwrap().last().unwrap())["model"],
         "exa"
     );
-    let previous = h.rune_toml();
+    let previous = h.abyssal_toml();
     assert!(h
         .ask(Command::ServiceSelect {
             id: 23,
@@ -388,7 +388,7 @@ fn account_access_saves_without_request_and_tools_prove_exact_gateway_targets() 
             target: Some("9router:missing".into()),
         })
         .is_err());
-    assert_eq!(h.rune_toml(), previous);
+    assert_eq!(h.abyssal_toml(), previous);
     let events = h.prompt("search");
     assert!(result(&events, "s1").0);
     assert_eq!(
@@ -398,7 +398,7 @@ fn account_access_saves_without_request_and_tools_prove_exact_gateway_targets() 
     assert!(status_sent(&h).contains("web search: 9router (exa)"));
     h.router(24, &base, None, None, Some((&[], &[]))).unwrap();
     assert!(
-        h.rune_toml().contains("name = \"9router\""),
+        h.abyssal_toml().contains("name = \"9router\""),
         "last provider removed keeps account"
     );
 }
@@ -420,7 +420,7 @@ fn a_failed_selection_keeps_the_previous_pin_and_sends_only_the_requested_target
     )
     .unwrap();
     // A raw file choice is permitted, but the Settings selection must prove it.
-    runeengine::settings::configuration::Configuration::edit(
+    abyssalengine::settings::configuration::Configuration::edit(
         &h.data,
         Some("web_search.provider"),
         Some(json!("9router:ag")),
@@ -428,7 +428,7 @@ fn a_failed_selection_keeps_the_previous_pin_and_sends_only_the_requested_target
         None,
     )
     .unwrap();
-    let before = h.rune_toml();
+    let before = h.abyssal_toml();
     assert!(h
         .ask(Command::ServiceSelect {
             id: 31,
@@ -436,7 +436,7 @@ fn a_failed_selection_keeps_the_previous_pin_and_sends_only_the_requested_target
             target: Some("9router:exa".into()),
         })
         .is_err());
-    assert_eq!(h.rune_toml(), before);
+    assert_eq!(h.abyssal_toml(), before);
     assert_eq!(
         body_of(vendor.asked.lock().unwrap().last().unwrap())["model"],
         "exa"
@@ -514,12 +514,12 @@ fn a_search_connection_is_proven_before_it_is_saved_and_then_serves_the_model() 
         assert!(asked[0]
             .to_ascii_lowercase()
             .contains("authorization: bearer tvly-test"));
-        assert!(asked[0].contains("rune connection check"));
+        assert!(asked[0].contains("abyss connection check"));
     }
     assert!(
-        h.rune_toml().contains("[[services.list]]"),
+        h.abyssal_toml().contains("[[services.list]]"),
         "{}",
-        h.rune_toml()
+        h.abyssal_toml()
     );
 
     let events = h.prompt("search for landlock");
@@ -558,7 +558,11 @@ fn a_refused_check_saves_nothing_and_puts_the_ring_back() {
         error.contains("401") || error.contains("API key"),
         "{error}"
     );
-    assert!(!h.rune_toml().contains("services"), "{}", h.rune_toml());
+    assert!(
+        !h.abyssal_toml().contains("services"),
+        "{}",
+        h.abyssal_toml()
+    );
     assert!(
         h.ask(Command::ProviderKeys {
             id: 11,
@@ -690,7 +694,7 @@ fn fetch_through_a_connection_refuses_private_pages_first_and_logs_what_it_read(
     );
     h.save(10, "tavily", &tavily.url, false, true, "tvly-test")
         .unwrap();
-    runeengine::settings::configuration::Configuration::edit(
+    abyssalengine::settings::configuration::Configuration::edit(
         &h.data,
         Some("web_fetch.provider"),
         Some(json!("tavily")),
@@ -737,7 +741,7 @@ fn a_pinned_connection_that_is_removed_is_unavailable_not_replaced() {
         .unwrap();
     h.save(11, "exa", &exa.url, true, false, "exa-test")
         .unwrap();
-    runeengine::settings::configuration::Configuration::edit(
+    abyssalengine::settings::configuration::Configuration::edit(
         &h.data,
         Some("web_search.provider"),
         Some(json!("tavily")),
@@ -790,7 +794,7 @@ fn a_gateway_lists_routes_as_its_doors_take_them_and_a_copied_spelling_is_kept_a
     assert!(asked[0].starts_with("GET /v1/models/web"), "{}", asked[0]);
     assert!(asked[1].starts_with("POST /v1/search"), "{}", asked[1]);
     assert_eq!(body_of(&asked[1])["model"], "exa", "{}", asked[1]);
-    let toml = h.rune_toml();
+    let toml = h.abyssal_toml();
     assert!(
         toml.contains("route = \"exa\"") && toml.contains("search = [\"exa\"]"),
         "kept as the router takes it: {toml}"
@@ -824,7 +828,7 @@ fn routes_added_are_kept_to_switch_back_to_and_each_step_is_proven_once() {
         "ag",
         "a route the router serves without listing is proven like any other"
     );
-    let toml = h.rune_toml();
+    let toml = h.abyssal_toml();
     assert!(
         toml.contains("route = \"exa\"") && toml.contains("search = [\"exa\", \"ag\"]"),
         "{toml}"
@@ -844,13 +848,13 @@ fn routes_added_are_kept_to_switch_back_to_and_each_step_is_proven_once() {
         refused.contains("through nope") && refused.contains("Unknown provider: nope"),
         "{refused}"
     );
-    assert!(!h.rune_toml().contains("nope"), "{}", h.rune_toml());
+    assert!(!h.abyssal_toml().contains("nope"), "{}", h.abyssal_toml());
 
     // Using a kept route is a step of its own, proven again.
     let switched = h.router(13, &base, Some("ag"), None, None).unwrap();
     assert_eq!(switched["checked"][0]["route"], "ag", "{switched}");
     assert_eq!(count(&router), 4);
-    let toml = h.rune_toml();
+    let toml = h.abyssal_toml();
     assert!(
         toml.contains("route = \"ag\"") && toml.contains("search = [\"exa\", \"ag\"]"),
         "the route used before is still kept: {toml}"
@@ -865,7 +869,11 @@ fn routes_added_are_kept_to_switch_back_to_and_each_step_is_proven_once() {
         "{removed}"
     );
     assert_eq!(count(&router), 4);
-    assert!(!h.rune_toml().contains("\"exa\""), "{}", h.rune_toml());
+    assert!(
+        !h.abyssal_toml().contains("\"exa\""),
+        "{}",
+        h.abyssal_toml()
+    );
 
     // The model searches through the route in use.
     let events = h.prompt("search");
@@ -884,7 +892,7 @@ fn routes_added_are_kept_to_switch_back_to_and_each_step_is_proven_once() {
 
     // Switched off, the kept routes stay the person's.
     h.router(15, &base, None, None, None).unwrap();
-    let toml = h.rune_toml();
+    let toml = h.abyssal_toml();
     assert!(
         toml.contains("search = [\"ag\"]") && !toml.contains("[services.list.search]"),
         "{toml}"
@@ -913,7 +921,7 @@ fn a_fetch_connection_switched_on_reads_nothing_until_tools_names_it() {
         "switched on is not chosen: {}",
         status_sent(&h)
     );
-    runeengine::settings::configuration::Configuration::edit(
+    abyssalengine::settings::configuration::Configuration::edit(
         &h.data,
         Some("web_fetch.provider"),
         Some(json!("9router:rawhtml")),
@@ -929,7 +937,7 @@ fn a_fetch_connection_switched_on_reads_nothing_until_tools_names_it() {
     assert!(
         content.contains("Hello **world** from the page.")
             || content.contains("Hello world from the page."),
-        "a page the vendor handed back as HTML is read by Rune's own parser: {content}"
+        "a page the vendor handed back as HTML is read by Abyssal's own parser: {content}"
     );
     assert!(
         !content.contains("<p>") && !content.contains("<b>"),
@@ -957,7 +965,7 @@ fn a_key_is_never_saved_for_plain_http_to_another_machine() {
         )
         .unwrap_err();
     assert!(error.contains("plain http://"), "{error}");
-    assert!(!h.rune_toml().contains("services"));
+    assert!(!h.abyssal_toml().contains("services"));
 }
 
 #[test]
@@ -991,7 +999,7 @@ fn a_model_connections_address_is_proven_before_it_changes() {
         .unwrap_err();
     assert!(!error.is_empty());
     assert!(
-        !h.rune_toml().contains(&dead),
+        !h.abyssal_toml().contains(&dead),
         "a refused address is not saved"
     );
     let moved = h

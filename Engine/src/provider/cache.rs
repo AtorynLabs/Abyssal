@@ -1,7 +1,7 @@
 //! Prompt-cache breakpoints, for the endpoints that cache only where asked.
 //!
 //! Anthropic's Messages API (and the gateways that pass its blocks through)
-//! caches nothing without a `cache_control` marker. Rune keeps every request an
+//! caches nothing without a `cache_control` marker. Abyssal keeps every request an
 //! append-only extension of the previous one (`session::context`), so two
 //! markers are enough: the end of the system prompt, which covers the tools and
 //! the system text, and the last block of the newest message, which the next

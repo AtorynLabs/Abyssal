@@ -1,6 +1,6 @@
-//! At-rest encryption for credentials, with the master key stored in ~/.rune/master.key.
+//! At-rest encryption for credentials, with the master key stored in ~/.atoryn/abyssal/master.key.
 //!
-//! Rune's API keys used to sit in `~/.rune/secrets.json` as plaintext JSON — readable by
+//! Abyssal's API keys used to sit in `~/.atoryn/abyssal/secrets.json` as plaintext JSON — readable by
 //! anything that could open the file. This vault moves them into `secrets.vault` as opaque
 //! binary blobs: each payload is AES-256-GCM-encrypted with a per-record random nonce,
 //! and the 32-byte master key lives in `master.key` (mode 0600), never in plaintext JSON.
@@ -19,8 +19,14 @@ use rand::RngCore;
 
 use crate::error::{Error, Result};
 
-/// Master key filename stored inside Rune's home directory.
+/// Master key filename stored inside Abyssal's home directory.
 const KEY_FILE: &str = "master.key";
+
+/// Authenticated additional data bound to every sealed vault record.
+/// `LEGACY_AAD` remains readable so Rune `secrets.vault` files migrated with
+/// their original `master.key` open intact without losing credentials.
+const AAD: &[u8] = b"abyss-secret";
+const LEGACY_AAD: &[u8] = b"rune-secret";
 
 /// AES-256 key length in bytes, and GCM standard nonce length.
 const KEY_LEN: usize = 32;
@@ -93,7 +99,7 @@ impl Vault {
                 nonce,
                 Payload {
                     msg: plaintext,
-                    aad: b"rune-secret",
+                    aad: AAD,
                 },
             )
             .map_err(|_| Error::invalid("encryption failed"))?;
@@ -112,7 +118,22 @@ impl Vault {
         let (nonce_bytes, ciphertext) = blob.split_at(NONCE_LEN);
         let nonce = Nonce::from_slice(nonce_bytes);
         self.cipher
-            .decrypt(nonce, Payload { msg: ciphertext, aad: b"rune-secret" })
+            .decrypt(
+                nonce,
+                Payload {
+                    msg: ciphertext,
+                    aad: AAD,
+                },
+            )
+            .or_else(|_| {
+                self.cipher.decrypt(
+                    nonce,
+                    Payload {
+                        msg: ciphertext,
+                        aad: LEGACY_AAD,
+                    },
+                )
+            })
             .map_err(|_| Error::invalid("could not decrypt the stored credential — wrong key, or the data was tampered with"))
     }
 }
@@ -198,8 +219,42 @@ mod tests {
     }
 
     #[test]
+    fn legacy_rune_sealed_payload_opens_with_same_key() {
+        let key = [7u8; KEY_LEN];
+        let cipher = Aes256Gcm::new_from_slice(&key).unwrap();
+        let nonce_bytes = [3u8; NONCE_LEN];
+        let ct = cipher
+            .encrypt(
+                Nonce::from_slice(&nonce_bytes),
+                Payload {
+                    msg: br#"{"TokenHarbor":"sk-legacy-ok"}"#,
+                    aad: LEGACY_AAD,
+                },
+            )
+            .unwrap();
+        let mut blob = Vec::with_capacity(NONCE_LEN + ct.len());
+        blob.extend_from_slice(&nonce_bytes);
+        blob.extend_from_slice(&ct);
+
+        let v = fixed_vault();
+        assert_eq!(
+            v.open_sealed(&blob).unwrap(),
+            br#"{"TokenHarbor":"sk-legacy-ok"}"#
+        );
+
+        let mut tampered = blob.clone();
+        *tampered.last_mut().unwrap() ^= 0x01;
+        assert!(v.open_sealed(&tampered).is_err());
+
+        let wrong = Vault {
+            cipher: Aes256Gcm::new_from_slice(&[9u8; KEY_LEN]).unwrap(),
+        };
+        assert!(wrong.open_sealed(&blob).is_err());
+    }
+
+    #[test]
     fn master_key_generation_and_reload() {
-        let dir = std::env::temp_dir().join(format!("rune-vault-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("abyss-vault-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
 

@@ -3,7 +3,7 @@
 //! The compiled bundle is the authority. A copy on disk that differs from it
 //! in any way — an edit, a lost file, an editor's swap file, a file manager's
 //! note — is replaced whole by a fresh copy, so official help is always this
-//! build's own text and a damaged copy never stops Rune (owner, 2026-10-16:
+//! build's own text and a damaged copy never stops Abyssal (owner, 2026-10-16:
 //! a changed package once refused every start). Each content revision lives
 //! in its own folder, so builds coexist during a live handover; a revision no
 //! running process holds is removed, so nothing piles up.
@@ -12,8 +12,8 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 include!(concat!(env!("OUT_DIR"), "/product_help.rs"));
-pub const NAME: &str = "rune-settings-guide";
-pub const ID: &str = "rune-settings-guide:builtin";
+pub const NAME: &str = "abyssal-settings-guide";
+pub const ID: &str = "abyssal-settings-guide:builtin";
 const DIRECTORY: &str = "product-skills";
 /// Held exclusively while a revision is published, taken or removed.
 const LOCK: &str = ".lock";
@@ -136,7 +136,9 @@ fn intact(root: &Path) -> bool {
 /// else took its name.
 fn parent(home: &Path) -> Result<PathBuf> {
     if home.as_os_str().is_empty() {
-        return Err(Error::invalid("Official help needs an explicit Rune home"));
+        return Err(Error::invalid(
+            "Official help needs an explicit Abyssal home",
+        ));
     }
     std::fs::create_dir_all(home)?;
     let parent = crate::platform::canonical(home)?.join(DIRECTORY);

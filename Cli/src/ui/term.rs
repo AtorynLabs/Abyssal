@@ -10,7 +10,7 @@
 //!
 //! A split view — transcript on the left, the selected step's detail on the
 //! right — cannot be drawn inline: the right column would have to be re-drawn
-//! next to scrollback the program no longer owns. So Rune takes the whole screen
+//! next to scrollback the program no longer owns. So Abyssal takes the whole screen
 //! and keeps its own scrollback, and gives the terminal back exactly as it found
 //! it on the way out. The cost is honest and known: the conversation is not left
 //! in the terminal's buffer afterwards, so the last lines are re-printed on exit.
@@ -25,10 +25,12 @@
 use std::io::Write;
 use std::sync::atomic::{AtomicU16, Ordering};
 
-use runeengine::platform::{self, ConsoleMode, Typed};
+use abyssalengine::platform::{self, ConsoleMode, Typed};
 
 static COLS: AtomicU16 = AtomicU16::new(80);
 static ROWS: AtomicU16 = AtomicU16::new(24);
+#[cfg(not(test))]
+static EMOJI_PROBED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// How long the terminal is given to answer the background-colour query.
 /// Long enough for a slow ssh hop, short enough that a terminal which will never
@@ -74,22 +76,26 @@ impl Term {
         // the user typed while the terminal was thinking comes back with it and
         // is handed to the key decoder rather than eaten.
         if !super::theme::is_installed() {
-            let (background, typed) = super::theme::probe(
-                super::runtime_configuration().number("ui.color_probe_timeout") as i32,
-            );
-            super::theme::install(
-                background
-                    .or_else(super::theme::from_env)
-                    .unwrap_or(FALLBACK_BG),
-            );
-            super::input::feed(typed);
+            if super::input::reader_started() {
+                super::theme::install(super::theme::from_env().unwrap_or(FALLBACK_BG));
+            } else {
+                let (background, typed) = super::theme::probe(
+                    super::runtime_configuration().number("ui.color_probe_timeout") as i32,
+                );
+                super::theme::install(
+                    background
+                        .or_else(super::theme::from_env)
+                        .unwrap_or(FALLBACK_BG),
+                );
+                super::input::feed(typed);
+            }
         }
 
         let mut out = std::io::stdout();
         // Alternate screen, cursor hidden, bracketed paste, auto-wrap off.
         out.write_all(b"\x1b[?1049h\x1b[?25l\x1b[?2004h\x1b[?7l")?;
         #[cfg(not(test))]
-        if runeengine::platform::OS != runeengine::platform::Os::Windows
+        if abyssalengine::platform::OS != abyssalengine::platform::Os::Windows
             && is_tty()
             && std::env::var("TERM").unwrap_or_default() != "dumb"
         {
@@ -97,10 +103,12 @@ impl Term {
             // press/repeat/release) so held Esc/Ctrl+C/Enter are distinguishable
             // from deliberate double-taps without guessing.
             out.write_all(b"\x1b[>3u")?;
-            let (vs16_widens, modern_wide, typed) = probe_emoji_widths(&mut out);
-            super::ansi::set_emoji_widths(vs16_widens, modern_wide);
-            if !typed.is_empty() {
-                super::input::feed(typed);
+            if !super::input::reader_started() && !EMOJI_PROBED.swap(true, Ordering::AcqRel) {
+                let (vs16_widens, modern_wide, typed) = probe_emoji_widths(&mut out);
+                super::ansi::set_emoji_widths(vs16_widens, modern_wide);
+                if !typed.is_empty() {
+                    super::input::feed(typed);
+                }
             }
         }
         out.flush()?;
@@ -145,7 +153,7 @@ pub fn query_size() -> (usize, usize) {
 ///
 /// **On** is `?1002h` (press, release, and motion while a button is held) and
 /// `?1006h` (coordinates beyond column 223). Motion without a pressed button is
-/// not requested. Rune owns drag selection in this state, so a drag can select
+/// not requested. Abyssal owns drag selection in this state, so a drag can select
 /// while an ordinary click still opens a step.
 ///
 /// **Off** is `?1007h`, alternate scroll, which asks the terminal to send arrow
@@ -156,7 +164,7 @@ pub fn query_size() -> (usize, usize) {
 /// takes effect in the session that made it rather than the next one.
 pub fn set_mouse(on: bool) {
     // The console window of Windows is told by its own mode, not by these.
-    runeengine::platform::console_mouse(on);
+    abyssalengine::platform::console_mouse(on);
     let mut out = std::io::stdout();
     let _ = out.write_all(if on {
         b"\x1b[?1007l\x1b[?1000l\x1b[?1002h\x1b[?1006h" as &[u8]
@@ -195,9 +203,9 @@ pub fn copy(text: &str) {
         COPIED.with(|copies| copies.borrow_mut().push(text.to_owned()));
     }
     #[cfg(not(test))]
-    runeengine::platform::set_clipboard(text);
+    abyssalengine::platform::set_clipboard(text);
     #[cfg(not(test))]
-    let encoded = runeengine::media::base64(text.as_bytes());
+    let encoded = abyssalengine::media::base64(text.as_bytes());
     #[cfg(not(test))]
     let mut out = std::io::stdout();
     #[cfg(not(test))]
@@ -257,7 +265,7 @@ pub fn guard_panics() {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let main = std::thread::current().name() == Some("main");
-        if ends_the_process(runeengine::panic::contained(), main) {
+        if ends_the_process(abyssalengine::panic::contained(), main) {
             let mut out = std::io::stdout();
             let _ = out.write_all(RELEASE);
             let _ = out.flush();
@@ -270,7 +278,7 @@ pub fn guard_panics() {
 }
 
 /// Keep the person's typing out of a screen the program redraws in place
-/// (`rune -p`, the spinners, `-doctor`): echo off for as long as this lives,
+/// (`abyss -p`, the spinners, `-doctor`): echo off for as long as this lives,
 /// everything else the shell's own. Typed keys stay in the buffer, and Ctrl-C
 /// still interrupts. Restoring is the `Drop`, so a panic gives the shell its
 /// echo back.
@@ -322,7 +330,7 @@ pub fn enter_or_report(mouse: bool) -> Result<Term, String> {
     Term::enter(mouse).map_err(|e| format!("could not take the terminal: {e}"))
 }
 
-/// Hold a finished one-shot screen (`rune -p`) until the person lets it go.
+/// Hold a finished one-shot screen (`abyss -p`) until the person lets it go.
 ///
 /// Raw mode without the alternate screen: the answer above stays exactly where
 /// it is, only the keys stop echoing. `q`, `esc` or `ctrl-c` ends the wait;

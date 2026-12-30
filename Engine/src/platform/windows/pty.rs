@@ -103,7 +103,7 @@ impl Drop for PseudoConsole {
     }
 }
 
-/// What the console has shown and Rune has not read yet: filled by the
+/// What the console has shown and Abyssal has not read yet: filled by the
 /// reader thread, read by [`Pty::read_timeout`].
 struct Shown {
     state: Mutex<ShownState>,
@@ -122,7 +122,7 @@ struct ShownState {
 /// too — as a Unix pty's buffer holds a writer back.
 const SHOWN_LIMIT: usize = 1 << 20;
 
-/// The terminal side Rune keeps: keys go in, what the console shows comes out.
+/// The terminal side Abyssal keeps: keys go in, what the console shows comes out.
 pub struct Pty {
     console: Arc<PseudoConsole>,
 }
@@ -215,7 +215,7 @@ pub fn open_pty(rows: u16, cols: u16) -> io::Result<(Pty, PtySlave)> {
 /// be read).
 fn spawn_reader(mut output: File, shown: Arc<Shown>, generation: u64) -> io::Result<()> {
     std::thread::Builder::new()
-        .name("rune-conpty-output".into())
+        .name("abyss-conpty-output".into())
         .spawn(move || {
             let mut chunk = vec![0u8; 16 * 1024];
             loop {
@@ -330,7 +330,7 @@ impl Pty {
         crate::panic::lock(kept()).remove(&handed.0).ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::InvalidInput,
-                format!("{} is not a console Rune kept", handed.0),
+                format!("{} is not a console Abyssal kept", handed.0),
             )
         })
     }

@@ -6,7 +6,7 @@
 //! One account can do several things — 9router routes models, searches and
 //! fetches behind one key and one address — so a connection is stored once
 //! and the services it serves are switched on beside it
-//! (`[services]` in `rune.toml`, [`crate::settings::services`]). The key ring
+//! (`[services]` in `abyssal.toml`, [`crate::settings::services`]). The key ring
 //! is the connection's name in the vault, the same ring a model connection of
 //! that name uses: a key added once serves every service.
 //!
@@ -258,7 +258,7 @@ impl Adapter {
     }
 }
 
-/// Every vendor Rune can reach, in the order the person is offered them.
+/// Every vendor Abyssal can reach, in the order the person is offered them.
 pub static ADAPTERS: &[Adapter] = &[
     ninerouter::ADAPTER,
     tavily::ADAPTER,
@@ -807,7 +807,7 @@ pub fn render(found: &Found) -> Vec<String> {
 
 /// The query a connection check sends: harmless, cheap, and recognisable in a
 /// vendor's usage log.
-pub const CHECK_QUERY: &str = "rune connection check";
+pub const CHECK_QUERY: &str = "abyss connection check";
 
 /// The page a connection check reads.
 pub const CHECK_PAGE: &str = "https://example.com/";

@@ -1,13 +1,13 @@
-//! Format 2 → 3 (Rune 0.1.6).
+//! Format 2 → 3 (Abyssal 0.1.6).
 //!
 //! The changes, the cheapest to undo first. The configuration: the retry step
-//! and cap became the person's to set (owner, 2026-10-06), so `rune.toml` is
+//! and cap became the person's to set (owner, 2026-10-06), so `abyssal.toml` is
 //! laid out the way a save writes it — every value and comment already there
 //! is kept. (Until format 16 a layout also wrote the defaults in; the file now
 //! holds choices only.) The layout, in two parts:
 //!
 //! * the `scratch/` that 0.1.5's sandbox report left at the top of the home
-//!   (`rune -host` with no session) is set aside;
+//!   (`abyss -host` with no session) is set aside;
 //! * the long outputs and background logs 0.1.5 kept under
 //!   `<settings>/sessions/<id>/tools_result/` move into their session's own
 //!   folder, where format 2 already said they belong — what has no session
@@ -46,7 +46,7 @@ pub(super) fn check(settings: &Path, from: u32) -> Result<()> {
     super::validate(&config(&text)?)
 }
 
-/// `rune.toml` in format 3.
+/// `abyssal.toml` in format 3.
 pub(super) fn config(text: &str) -> Result<String> {
     crate::settings::configuration::laid_out(&super::v8::split(text)?)
 }

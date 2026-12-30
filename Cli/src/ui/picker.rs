@@ -7,7 +7,7 @@
 use std::io::Write;
 use std::time::Duration;
 
-use runeengine::Command;
+use abyssalengine::Command;
 
 use crate::driver::Driver;
 use crate::ui::ansi::{
@@ -804,7 +804,7 @@ impl SessionPicker {
                 .file_name()
                 .and_then(|n| n.to_str())
                 .unwrap_or(p),
-            None => "Rune",
+            None => "Abyssal",
         };
         lines.push(format!("{indent}{MUTED}{ws_label}{RESET}"));
         lines.push(String::new());
@@ -832,9 +832,9 @@ impl SessionPicker {
                         "  ".to_string()
                     };
                     let cmd_hint = if b.branch_id == "main" {
-                        format!("rune -resume {}", s.id)
+                        format!("abyss -resume {}", s.id)
                     } else {
-                        format!("rune -resume {} -branch {}", s.id, b.branch_id)
+                        format!("abyss -resume {} -branch {}", s.id, b.branch_id)
                     };
                     let dt = if b.created_at > 0 {
                         epoch_ymd_hm(b.created_at)
@@ -870,7 +870,7 @@ impl SessionPicker {
                 ));
             } else {
                 lines.push(format!(
-                    "{indent}{FAINT}Start a new conversation with: rune{RESET}"
+                    "{indent}{FAINT}Start a new conversation with: abyss{RESET}"
                 ));
             }
         } else {
@@ -1080,14 +1080,52 @@ pub fn pick(
 
     if sessions.is_empty() {
         drop(term);
-        println!(
-            "{}",
-            super::cli_ui::empty_state(
-                "No sessions yet in this workspace.",
-                "Run `rune` to start a new session.",
-                super::cli_ui::is_rich()
-            )
-        );
+        let legacy_home = abyssalengine::store::identity::legacy_rune_home();
+        let legacy_all = legacy_home
+            .as_deref()
+            .map(abyssalengine::store::identity::list_legacy_sessions)
+            .unwrap_or_default();
+        if !legacy_all.is_empty() {
+            let here_count = project
+                .map(|p| legacy_all.iter().filter(|s| s.project == p).count())
+                .unwrap_or(0);
+            let detail = if here_count > 0 {
+                format!(
+                    "Found {} legacy Rune session(s) ({here_count} in this workspace) in {}. Run `abyss -migrate` to copy them non-destructively into Abyssal.",
+                    legacy_all.len(),
+                    legacy_home
+                        .as_ref()
+                        .map(|h| h.display().to_string())
+                        .unwrap_or_else(|| "~/.rune".into())
+                )
+            } else {
+                format!(
+                    "Found {} legacy Rune session(s) in {}. Run `abyss -migrate` to copy them non-destructively into Abyssal.",
+                    legacy_all.len(),
+                    legacy_home
+                        .as_ref()
+                        .map(|h| h.display().to_string())
+                        .unwrap_or_else(|| "~/.rune".into())
+                )
+            };
+            println!(
+                "{}",
+                super::cli_ui::empty_state(
+                    "No sessions in Abyssal yet for this workspace.",
+                    &detail,
+                    super::cli_ui::is_rich()
+                )
+            );
+        } else {
+            println!(
+                "{}",
+                super::cli_ui::empty_state(
+                    "No sessions yet in this workspace.",
+                    "Run `abyss` to start a new session.",
+                    super::cli_ui::is_rich()
+                )
+            );
+        }
         return Ok(None);
     }
 
@@ -1258,7 +1296,7 @@ pub fn pick(
 /// The build to activate, when a release installed another one where this one
 /// runs from and it says it could take this home over (`-upgrade-check`).
 ///
-/// The picker used to have no such check (found 2026-10-09: a `rune -session`
+/// The picker used to have no such check (found 2026-10-09: a `abyss -session`
 /// list stayed on 0.3.0 after 0.3.1 was installed, reading a home the new
 /// build had upgraded), so a release reached it only once a session was
 /// picked and the window that opened handed itself over.
@@ -1266,7 +1304,7 @@ pub fn pick(
 fn release_to_activate(d: &Driver) -> Option<std::path::PathBuf> {
     // Where a process cannot become another program (Windows), the list is
     // the next start's to show in the newer build.
-    if !runeengine::platform::REPLACES_IN_PLACE {
+    if !abyssalengine::platform::REPLACES_IN_PLACE {
         return None;
     }
     let exe = crate::build::installed().ok()?;
@@ -1307,7 +1345,7 @@ pub fn session_project(d: &mut Driver, session: i64) -> Result<Option<String>, S
 /// path that cannot be canonicalized (it is gone) only equals itself.
 fn same_workspace(a: &str, b: &str) -> bool {
     let canon = |p: &str| {
-        runeengine::platform::canonical(std::path::Path::new(p))
+        abyssalengine::platform::canonical(std::path::Path::new(p))
             .map(|path| path.to_string_lossy().into_owned())
             .unwrap_or_else(|_| p.to_string())
     };
@@ -1318,7 +1356,7 @@ fn same_workspace(a: &str, b: &str) -> bool {
 /// does resume it where it lives.
 fn workspace_mismatch(session: i64, current: &str, belongs: &str) -> String {
     format!(
-        "Session #{session} belongs to {belongs}, not {current}. Run `rune -project \"{belongs}\" -resume {session}` there, or open it with `rune -session` inside that folder."
+        "Session #{session} belongs to {belongs}, not {current}. Run `abyss -project \"{belongs}\" -resume {session}` there, or open it with `abyss -session` inside that folder."
     )
 }
 
@@ -1588,7 +1626,7 @@ pub fn resume_workspace(
                             return Ok(Some((belongs, Some(term))));
                         }
                         Some(MissingChoice::MoveHere) => {
-                            if let Err(e) = d.call(|id| runeengine::Command::SessionRelocate {
+                            if let Err(e) = d.call(|id| abyssalengine::Command::SessionRelocate {
                                 id,
                                 session,
                                 new_project: current.clone(),
@@ -1641,7 +1679,7 @@ pub fn resume_workspace(
                         "{}",
                         super::cli_ui::hint(
                             &format!(
-                                "Resume it there: rune -project \"{wanted}\" -resume {session}"
+                                "Resume it there: abyss -project \"{wanted}\" -resume {session}"
                             ),
                             rich
                         )
@@ -1668,7 +1706,7 @@ fn activate(term: term::Term, exe: &std::path::Path) -> Result<term::Term, Strin
     #[cfg(not(test))]
     {
         term.hand_over();
-        let mut command = runeengine::platform::program_command(exe);
+        let mut command = abyssalengine::platform::program_command(exe);
         command.args(std::env::args_os().skip(1));
         let _ = crate::handover::exec(crate::handover::Handover::default(), &mut command);
         term::enter_or_report(true)
@@ -2340,7 +2378,7 @@ mod tests {
         let said = workspace_mismatch(854, "/a/b/c", "/a/b");
         assert!(said.contains("/a/b"));
         assert!(said.contains("/a/b/c"));
-        assert!(said.contains("rune -project \"/a/b\" -resume 854"));
+        assert!(said.contains("abyss -project \"/a/b\" -resume 854"));
         assert!(same_workspace("/a/b", "/a/b"));
         assert!(!same_workspace("/a/b", "/a/b/c"));
         // A path that is gone cannot be canonicalized, so it equals itself.

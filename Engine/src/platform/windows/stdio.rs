@@ -11,7 +11,7 @@
 //! for any record, so a wait reads what is there, never waiting, and says
 //! input waits only when those records made bytes: a read that found only
 //! records that make none would block the reader with nothing typed. A pipe
-//! or file (a frontend speaking to `rune -host`) is read as bytes.
+//! or file (a frontend speaking to `abyss -host`) is read as bytes.
 
 use std::collections::VecDeque;
 use std::io;

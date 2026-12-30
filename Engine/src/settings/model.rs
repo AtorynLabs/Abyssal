@@ -367,7 +367,7 @@ impl ModelSettings {
                 if !valid {
                     // A model whose ladder nobody published keeps no invented
                     // level: "thinking on, no level" is the endpoint's own default,
-                    // which is the honest request where Rune cannot know what the
+                    // which is the honest request where Abyssal cannot know what the
                     // levels are called (owner, 2026-11-16).
                     self.effort = if model.offers_standard_efforts(provider.api_kind())
                         && model.reasoning_options.is_none()
@@ -926,7 +926,7 @@ impl ModelSettings {
         // A format the person named for this model (Alt+C › Thinking format)
         // is the endpoint's own truth about where it reads reasoning, so it is
         // honoured before any adapter's table — and before an adapter that has
-        // no reasoning switch at all: they are pointing Rune at software it has
+        // no reasoning switch at all: they are pointing Abyssal at software it has
         // never seen, and this is the one field that makes it work (owner,
         // 2026-11-16). `auto` and an absent format fall through to the adapter
         // exactly as before.

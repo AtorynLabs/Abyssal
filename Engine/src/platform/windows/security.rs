@@ -1,4 +1,4 @@
-//! Windows security as Rune uses it: who this process runs as, the SIDs Rune
+//! Windows security as Abyssal uses it: who this process runs as, the SIDs Abyssal
 //! derives for its own grants, a descriptor that lets only this user in, and
 //! ACL entries added to a folder and taken back.
 
@@ -69,16 +69,16 @@ impl Sid {
         Ok(Sid(buffer))
     }
 
-    /// A SID of Rune's own for `name`: `S-1-5-21-` and six numbers from a
+    /// A SID of Abyssal's own for `name`: `S-1-5-21-` and six numbers from a
     /// SHA-256 of the name — the shape Chromium's sandbox gives the SIDs it
     /// makes up for restricted tokens. No account or group has it; only a
-    /// token Rune builds carries it, so an entry granting it lets in Rune's
+    /// token Abyssal builds carries it, so an entry granting it lets in Abyssal's
     /// confined commands and nothing else. Not an app-package SID
     /// (`S-1-15-…`): those belong to AppContainer tokens, and Windows refuses
     /// a restricted token that names one (CI, 2026-10-17: error 87).
     pub(super) fn derived(name: &str) -> Sid {
         use sha2::Digest;
-        let hash = sha2::Sha256::digest(format!("rune:{name}").as_bytes());
+        let hash = sha2::Sha256::digest(format!("abyss:{name}").as_bytes());
         // Revision 1, seven sub-authorities, NT authority (5): 21
         // (non-unique), then the hash.
         let mut sid = vec![1u8, 7, 0, 0, 0, 0, 0, 5];
@@ -87,14 +87,14 @@ impl Sid {
         Sid(sid)
     }
 
-    /// A capability SID of Rune's own for `name`: `S-1-15-3-1024-` and eight
+    /// A capability SID of Abyssal's own for `name`: `S-1-15-3-1024-` and eight
     /// numbers from a SHA-256 of the name — the shape Windows gives a named
     /// capability (`DeriveCapabilitySidsFromName`). What an AppContainer
     /// token carries beside its package SID, and what an entry grants to let
-    /// one in: only a container Rune starts with it has it.
+    /// one in: only a container Abyssal starts with it has it.
     pub(super) fn capability(name: &str) -> Sid {
         use sha2::Digest;
-        let hash = sha2::Sha256::digest(format!("rune:{name}").as_bytes());
+        let hash = sha2::Sha256::digest(format!("abyss:{name}").as_bytes());
         // Revision 1, ten sub-authorities, app-package authority (15): 3
         // (capability), 1024 (named), then the hash.
         let mut sid = vec![1u8, 10, 0, 0, 0, 0, 0, 15];
@@ -260,7 +260,7 @@ pub(super) fn current_user() -> io::Result<&'static Sid> {
     .ok_or_else(|| io::Error::other("Windows did not say which user this process runs as"))
 }
 
-/// Security attributes that let only this user in — for a file Rune creates
+/// Security attributes that let only this user in — for a file Abyssal creates
 /// that is this user's alone: a key, a lock, a host's log. Built once and
 /// kept for the life of the process: an `OpenOptions` holds a pointer to them
 /// until it opens.
@@ -496,7 +496,7 @@ mod tests {
 
     #[test]
     fn a_granted_entry_is_seen_and_taken_back() {
-        let dir = std::env::temp_dir().join(format!("rune-acl-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("abyss-acl-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("inside")).unwrap();
         let sid = Sid::derived(&format!("test:{}", dir.display()));
@@ -524,7 +524,7 @@ mod tests {
 
     #[test]
     fn a_private_file_lets_only_its_user_in() {
-        let dir = std::env::temp_dir().join(format!("rune-private-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("abyss-private-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("key");

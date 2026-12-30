@@ -4,7 +4,7 @@
 //! socket carries every command a window may send — switch the mode to Full,
 //! answer a permission card, change a setting — and the session's whole event
 //! stream: the conversation, every tool's output. Two things that guard the
-//! rest of Rune cannot guard it:
+//! rest of Abyssal cannot guard it:
 //!
 //! - **The kernel sandbox.** Landlock mediates opening files, not `connect()`
 //!   on a pathname socket. Verified, not assumed (2026-10-07, ABI 6): a
@@ -12,7 +12,7 @@
 //!   a socket in it and delivered `session.mode` → `full`. A command the agent
 //!   runs is a process of the same user, so nothing else stood in its way.
 //! - **File permissions.** A socket's mode comes from the umask of whoever
-//!   bound it, which Rune does not choose (owner rule 8).
+//!   bound it, which Abyssal does not choose (owner rule 8).
 //!
 //! So a connection is admitted on two facts, both settled before it hears or
 //! says anything:
@@ -23,8 +23,8 @@
 //! 2. Its first line carries the host's key: [`KEY_BYTES`] random bytes the host
 //!    issues into a 0600 file beside its socket each time it starts
 //!    ([`HostKey::issue`]). A confined command cannot read `run/` — the
-//!    sandbox never grants Rune's home on its own — so it cannot learn the key.
-//!    A process that can read it could already rewrite `rune.toml` and the
+//!    sandbox never grants Abyssal's home on its own — so it cannot learn the key.
+//!    A process that can read it could already rewrite `abyssal.toml` and the
 //!    database: the socket grants nothing that access did not.
 //!
 //! The key is never derivable from anything a confined process can see: not
@@ -303,7 +303,7 @@ mod tests {
     use super::*;
 
     fn home(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("rune-access-{tag}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("abyss-access-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -366,7 +366,7 @@ mod tests {
         let older = serde_json::to_string(&Event::Ack {
             id: HELLO_ID,
             ok: false,
-            error: Some("This session host is a different Rune build".into()),
+            error: Some("This session host is a different Abyssal build".into()),
             data: Some(json!({ "protocol": crate::proto::PROTOCOL - 1 })),
         })
         .unwrap();
@@ -409,7 +409,7 @@ mod tests {
         let older = serde_json::to_string(&Event::Ack {
             id: HELLO_ID,
             ok: false,
-            error: Some("This session host is a different Rune build".into()),
+            error: Some("This session host is a different Abyssal build".into()),
             data: Some(json!({ "protocol": crate::proto::PROTOCOL - 1 })),
         })
         .unwrap();

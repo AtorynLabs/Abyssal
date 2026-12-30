@@ -1,6 +1,6 @@
-//! End-to-end real I/O and process testing for Rune attachments and tool truncation.
+//! End-to-end real I/O and process testing for Abyssal attachments and tool truncation.
 //!
-//! Spawns the real `rune` binary, creates real files on disk (text, huge text >60k chars,
+//! Spawns the real `abyss` binary, creates real files on disk (text, huge text >60k chars,
 //! PNG images, Excel binary, oversized images), feeds real protocol messages via stdin,
 //! and asserts on real stdout events and tool execution.
 
@@ -10,8 +10,8 @@ use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
 use serde_json::{json, Value};
 
-use runeengine::media::Attachment;
-use runeengine::settings::providers::{Dialect, ModelInfo};
+use abyssalengine::media::Attachment;
+use abyssalengine::settings::providers::{Dialect, ModelInfo};
 
 struct RealHost {
     child: Child,
@@ -21,31 +21,33 @@ struct RealHost {
 }
 
 fn start_real_host(name: &str, fixture: Option<Value>) -> RealHost {
-    let base = std::env::temp_dir().join("rune-real-io").join(format!(
+    let base = std::env::temp_dir().join("abyss-real-io").join(format!(
         "test-{}-{}",
         std::process::id(),
         name
     ));
     let _ = std::fs::remove_dir_all(&base);
+    let home = base.join("home");
     let project = base.join("project");
+    std::fs::create_dir_all(&home).unwrap();
     std::fs::create_dir_all(&project).unwrap();
 
     let script = base.join("fixture.json");
     let fixture = fixture.unwrap_or_else(|| json!({ "responses": [] }));
     std::fs::write(&script, serde_json::to_string_pretty(&fixture).unwrap()).unwrap();
 
-    let mut child = Command::new(env!("CARGO_BIN_EXE_rune"))
-        .env("RUNE_HOME", &base)
+    let mut child = Command::new(env!("CARGO_BIN_EXE_abyss"))
+        .env("ABYSSAL_HOME", &home)
         .arg("-host")
         .arg("-db")
-        .arg(base.join("rune.db"))
+        .arg(home.join("abyssal.db"))
         .arg("-script")
         .arg(&script)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
         .spawn()
-        .expect("rune binary must start");
+        .expect("abyss binary must start");
 
     let stdin = child.stdin.take().unwrap();
     let out = BufReader::new(child.stdout.take().unwrap());
@@ -250,11 +252,11 @@ fn real_prompt_with_live_attachments() {
 
 #[test]
 fn real_wire_payload_inspection_with_real_files() {
-    use runeengine::media::Attachment;
-    use runeengine::settings::providers::{Dialect, ModelInfo};
+    use abyssalengine::media::Attachment;
+    use abyssalengine::settings::providers::{Dialect, ModelInfo};
 
     let base = std::env::temp_dir()
-        .join("rune-real-wire")
+        .join("abyss-real-wire")
         .join(format!("wire-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     std::fs::create_dir_all(&base).unwrap();
@@ -300,12 +302,12 @@ fn real_wire_payload_inspection_with_real_files() {
     let mut claude_model = ModelInfo::named("claude-sonnet-4-20250514", false);
     claude_model.modalities = vec!["image".into(), "file".into()];
 
-    let anthropic_parts = runeengine::media::parts_for_message(
+    let anthropic_parts = abyssalengine::media::parts_for_message(
         &all_attachments,
         "Check all attachments",
         Some(&claude_model),
         Dialect::Anthropic,
-        &runeengine::media::MediaLimits {
+        &abyssalengine::media::MediaLimits {
             max_payload_bytes: 32 * 1024 * 1024,
             ..Default::default()
         },
@@ -316,7 +318,7 @@ fn real_wire_payload_inspection_with_real_files() {
 
     // Verify huge text block: status="too_long", char_limit="60000", truncated 1200 lines more
     match &anthropic_parts[0] {
-        runeengine::media::Inlined::Text(xml) => {
+        abyssalengine::media::Inlined::Text(xml) => {
             assert!(
                 xml.contains("status=\"too_long\""),
                 "must be status=too_long: {xml}"
@@ -339,7 +341,7 @@ fn real_wire_payload_inspection_with_real_files() {
 
     // Verify normal text block: inlined text
     match &anthropic_parts[1] {
-        runeengine::media::Inlined::Text(xml) => {
+        abyssalengine::media::Inlined::Text(xml) => {
             assert!(xml.contains("<file_attachment path="));
             assert!(xml.contains("Hello world, this is normal text."));
         }
@@ -348,7 +350,7 @@ fn real_wire_payload_inspection_with_real_files() {
 
     // Verify xlsx block: status="binary_not_injected"
     match &anthropic_parts[2] {
-        runeengine::media::Inlined::Text(xml) => {
+        abyssalengine::media::Inlined::Text(xml) => {
             assert!(
                 xml.contains("status=\"binary_not_injected\""),
                 "must be binary_not_injected: {xml}"
@@ -364,12 +366,12 @@ fn real_wire_payload_inspection_with_real_files() {
     // Verify small image block: base64 inlined
     assert!(matches!(
         anthropic_parts[4],
-        runeengine::media::Inlined::Bytes { .. }
+        abyssalengine::media::Inlined::Bytes { .. }
     ));
 
     // Verify huge 25MB image on Anthropic: status="too_large" due to payload budget!
     match &anthropic_parts[6] {
-        runeengine::media::Inlined::Text(xml) => {
+        abyssalengine::media::Inlined::Text(xml) => {
             assert!(
                 xml.contains("status=\"too_large\""),
                 "must be status=too_large: {xml}"
@@ -395,12 +397,12 @@ fn real_wire_payload_inspection_with_real_files() {
         "file".into(),
     ];
 
-    let google_parts = runeengine::media::parts_for_message(
+    let google_parts = abyssalengine::media::parts_for_message(
         &all_attachments,
         "Check all attachments",
         Some(&gemini_model),
         Dialect::OpenAi,
-        &runeengine::media::MediaLimits {
+        &abyssalengine::media::MediaLimits {
             max_payload_bytes: 100 * 1024 * 1024,
             ..Default::default()
         },
@@ -411,7 +413,7 @@ fn real_wire_payload_inspection_with_real_files() {
 
     // On Google: 6MB image is NOT rejected (within Google's 70MB cap, no 5MB limit). It must be inlined as Bytes!
     assert!(
-        matches!(google_parts[7], runeengine::media::Inlined::Bytes { .. }),
+        matches!(google_parts[7], abyssalengine::media::Inlined::Bytes { .. }),
         "Google must inline 6MB image as Bytes successfully without status=too_large"
     );
     // Its files are tens of megabytes: a run must not leave them behind.
@@ -420,7 +422,7 @@ fn real_wire_payload_inspection_with_real_files() {
 
 #[test]
 fn real_model_switching_with_attachments_resilience() {
-    let tmp = std::env::temp_dir().join(format!("rune-test-switch-{}", std::process::id()));
+    let tmp = std::env::temp_dir().join(format!("abyssal-test-switch-{}", std::process::id()));
     std::fs::create_dir_all(&tmp).unwrap();
 
     let img_path = tmp.join("test_shot.png");
@@ -459,12 +461,12 @@ fn real_model_switching_with_attachments_resilience() {
         "file".into(),
     ];
 
-    let parts_x = runeengine::media::parts_for_message(
+    let parts_x = abyssalengine::media::parts_for_message(
         &attachments,
         "Analyze these files",
         Some(&model_x),
         Dialect::OpenAi,
-        &runeengine::media::MediaLimits {
+        &abyssalengine::media::MediaLimits {
             max_payload_bytes: 100 * 1024 * 1024,
             ..Default::default()
         },
@@ -477,7 +479,7 @@ fn real_model_switching_with_attachments_resilience() {
     assert!(
         matches!(
             parts_x[1],
-            runeengine::media::Inlined::Bytes {
+            abyssalengine::media::Inlined::Bytes {
                 modality: "image",
                 ..
             }
@@ -487,7 +489,7 @@ fn real_model_switching_with_attachments_resilience() {
     assert!(
         matches!(
             parts_x[4],
-            runeengine::media::Inlined::Bytes {
+            abyssalengine::media::Inlined::Bytes {
                 modality: "audio",
                 ..
             }
@@ -497,7 +499,7 @@ fn real_model_switching_with_attachments_resilience() {
     assert!(
         matches!(
             parts_x[7],
-            runeengine::media::Inlined::Bytes {
+            abyssalengine::media::Inlined::Bytes {
                 modality: "video",
                 ..
             }
@@ -509,12 +511,12 @@ fn real_model_switching_with_attachments_resilience() {
     let mut model_y = ModelInfo::named("text-only-model", false);
     model_y.modalities = vec!["text".into()]; // No image, audio, or video!
 
-    let parts_y = runeengine::media::parts_for_message(
+    let parts_y = abyssalengine::media::parts_for_message(
         &attachments,
         "Analyze these files",
         Some(&model_y),
         Dialect::OpenAi,
-        &runeengine::media::MediaLimits::default(),
+        &abyssalengine::media::MediaLimits::default(),
         true,
         0,
         &empty,
@@ -523,7 +525,7 @@ fn real_model_switching_with_attachments_resilience() {
     // None can be inlined as Bytes — all must degrade safely to status="unsupported_by_model"
     for (idx, name) in [(0, "test_shot.png"), (1, "voice_note.wav"), (2, "clip.mp4")] {
         match &parts_y[idx] {
-            runeengine::media::Inlined::Text(xml) => {
+            abyssalengine::media::Inlined::Text(xml) => {
                 assert!(
                     xml.contains("status=\"unsupported_by_model\""),
                     "Model Y must mark {name} as unsupported_by_model: {xml}"
@@ -545,12 +547,12 @@ fn real_model_switching_with_attachments_resilience() {
     let mut model_z = ModelInfo::named("claude-3-5-sonnet", false);
     model_z.modalities = vec!["image".into(), "file".into()];
 
-    let parts_z = runeengine::media::parts_for_message(
+    let parts_z = abyssalengine::media::parts_for_message(
         &attachments,
         "Analyze these files",
         Some(&model_z),
         Dialect::Anthropic,
-        &runeengine::media::MediaLimits {
+        &abyssalengine::media::MediaLimits {
             max_payload_bytes: 32 * 1024 * 1024,
             ..Default::default()
         },
@@ -563,7 +565,7 @@ fn real_model_switching_with_attachments_resilience() {
     assert!(
         matches!(
             parts_z[1],
-            runeengine::media::Inlined::Bytes {
+            abyssalengine::media::Inlined::Bytes {
                 modality: "image",
                 ..
             }
@@ -573,7 +575,7 @@ fn real_model_switching_with_attachments_resilience() {
 
     // Audio & Video are rejected by Anthropic endpoint (status="unsupported_by_model"):
     match &parts_z[3] {
-        runeengine::media::Inlined::Text(xml) => {
+        abyssalengine::media::Inlined::Text(xml) => {
             assert!(
                 xml.contains("status=\"unsupported_by_model\""),
                 "Claude must mark audio as unsupported_by_model: {xml}"
@@ -582,7 +584,7 @@ fn real_model_switching_with_attachments_resilience() {
         other => panic!("expected audio to be unsupported on Anthropic, got {other:?}"),
     }
     match &parts_z[4] {
-        runeengine::media::Inlined::Text(xml) => {
+        abyssalengine::media::Inlined::Text(xml) => {
             assert!(
                 xml.contains("status=\"unsupported_by_model\""),
                 "Claude must mark video as unsupported_by_model: {xml}"
@@ -592,12 +594,12 @@ fn real_model_switching_with_attachments_resilience() {
     }
 
     // ── Phase 4: User switches BACK to Model X (Multimodal) ──
-    let parts_back = runeengine::media::parts_for_message(
+    let parts_back = abyssalengine::media::parts_for_message(
         &attachments,
         "Analyze these files",
         Some(&model_x),
         Dialect::OpenAi,
-        &runeengine::media::MediaLimits {
+        &abyssalengine::media::MediaLimits {
             max_payload_bytes: 100 * 1024 * 1024,
             ..Default::default()
         },
@@ -608,7 +610,7 @@ fn real_model_switching_with_attachments_resilience() {
     assert!(
         matches!(
             parts_back[1],
-            runeengine::media::Inlined::Bytes {
+            abyssalengine::media::Inlined::Bytes {
                 modality: "image",
                 ..
             }
@@ -618,7 +620,7 @@ fn real_model_switching_with_attachments_resilience() {
     assert!(
         matches!(
             parts_back[4],
-            runeengine::media::Inlined::Bytes {
+            abyssalengine::media::Inlined::Bytes {
                 modality: "audio",
                 ..
             }
@@ -628,7 +630,7 @@ fn real_model_switching_with_attachments_resilience() {
     assert!(
         matches!(
             parts_back[7],
-            runeengine::media::Inlined::Bytes {
+            abyssalengine::media::Inlined::Bytes {
                 modality: "video",
                 ..
             }

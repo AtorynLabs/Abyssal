@@ -1,4 +1,4 @@
-//! Format 1 → 2, the release that gave every project one folder (Rune 0.1.5).
+//! Format 1 → 2, the release that gave every project one folder (Abyssal 0.1.5).
 //!
 //! Three changes, in the order a failure is cheapest to undo: the
 //! configuration (one file, saved first), the layout (renames only, the plan
@@ -184,7 +184,7 @@ fn has_retired_settings(document: &toml_edit::DocumentMut) -> bool {
             .any(|name| TOOL_NAMES.iter().any(|(old, _)| name == old))
 }
 
-/// `rune.toml` in format 2: every retired key moved to the one that replaced
+/// `abyssal.toml` in format 2: every retired key moved to the one that replaced
 /// it, every comment and every other value kept, and each provider naming the
 /// adapter format 1 inferred for it.
 pub(super) fn config(text: &str) -> Result<String> {
@@ -395,7 +395,7 @@ fn adapter_of(base_url: &str, dialect: &str, name: &str) -> &'static str {
 
 /// Every session row's project.
 fn sessions_of(store: &Path) -> Result<BTreeMap<i64, PathBuf>> {
-    let path = store.join("rune.db");
+    let path = store.join("abyssal.db");
     let mut rows = BTreeMap::new();
     if !path.is_file() {
         return Ok(rows);
@@ -598,7 +598,7 @@ fn layout(store: &Path, backup: &Path, plan: &mut Plan) -> Result<()> {
 /// The schema migration, inside the upgrade: under its lock, with nobody else
 /// in the database, and with its copy recorded so an undo can put it back.
 pub(super) fn database(store: &Path, backup: &Path, plan: &mut Plan) -> Result<()> {
-    let path = store.join("rune.db");
+    let path = store.join("abyssal.db");
     if !path.is_file() {
         return Ok(());
     }

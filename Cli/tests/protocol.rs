@@ -1,6 +1,6 @@
 //! The host, exercised as a real process.
 //!
-//! Everything else tests the engine in-process. This spawns the actual `rune`
+//! Everything else tests the engine in-process. This spawns the actual `abyss`
 //! binary and speaks the protocol down a pipe, because that is what a frontend
 //! will do — and it is the only way to catch a stdout stream that has been
 //! corrupted by a stray print, or a host that stops reading stdin during a turn.
@@ -16,16 +16,19 @@ struct Host {
     stdin: ChildStdin,
     out: BufReader<ChildStdout>,
     project: PathBuf,
+    home: PathBuf,
 }
 
 fn start(name: &str, fixture: Option<Value>) -> Host {
-    let base = std::env::temp_dir().join("rune-test").join(format!(
-        "rune-host-{}-{}",
+    let base = std::env::temp_dir().join("abyssal-test").join(format!(
+        "abyss-host-{}-{}",
         std::process::id(),
         name
     ));
     let _ = std::fs::remove_dir_all(&base);
+    let home = base.join("home");
     let project = base.join("project");
+    std::fs::create_dir_all(&home).unwrap();
     std::fs::create_dir_all(project.join("src")).unwrap();
     std::fs::write(
         project.join("src/lib.rs"),
@@ -36,9 +39,9 @@ fn start(name: &str, fixture: Option<Value>) -> Host {
     let script = base.join("fixture.json");
     let fixture = fixture.unwrap_or_else(|| serde_json::json!({ "responses": [] }));
     if let Some(providers) = fixture.get("test_providers") {
-        // Where a person configures them: the engine home's rune.toml.
-        runeengine::settings::configuration::Configuration::edit(
-            &base,
+        // Where a person configures them: the engine home's abyssal.toml.
+        abyssalengine::settings::configuration::Configuration::edit(
+            &home,
             Some("providers"),
             Some(providers.clone()),
             false,
@@ -49,18 +52,18 @@ fn start(name: &str, fixture: Option<Value>) -> Host {
 
     std::fs::write(&script, serde_json::to_string_pretty(&fixture).unwrap()).unwrap();
 
-    let mut child = Command::new(env!("CARGO_BIN_EXE_rune"))
-        .env("RUNE_HOME", &base)
+    let mut child = Command::new(env!("CARGO_BIN_EXE_abyss"))
+        .env("ABYSSAL_HOME", &home)
         .arg("-host")
         .arg("-db")
-        .arg(base.join("rune.db"))
+        .arg(home.join("abyssal.db"))
         .arg("-script")
         .arg(&script)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
         .spawn()
-        .expect("rune binary should start");
+        .expect("abyss binary should start");
 
     let stdin = child.stdin.take().unwrap();
     let out = BufReader::new(child.stdout.take().unwrap());
@@ -69,6 +72,7 @@ fn start(name: &str, fixture: Option<Value>) -> Host {
         stdin,
         out,
         project,
+        home,
     }
 }
 
@@ -204,28 +208,28 @@ struct Served {
     executable: std::path::PathBuf,
     socket: std::path::PathBuf,
     child: std::process::Child,
-    client: runeengine::platform::LocalStream,
+    client: abyssalengine::platform::LocalStream,
     /// Reads the host's lines from where its answer to the hello ended.
-    reader: BufReader<runeengine::platform::LocalStream>,
+    reader: BufReader<abyssalengine::platform::LocalStream>,
     /// Ends the host and removes both homes when the test is done.
     cleanup: Cleanup,
 }
 
 /// Connect to the host listening at `socket` as a window does: present the
-/// host's key (`runeengine::access`) and hand back the stream with the reader
+/// host's key (`abyssalengine::access`) and hand back the stream with the reader
 /// that holds whatever the host said after its answer.
 fn window(
     socket: &std::path::Path,
 ) -> std::io::Result<(
-    runeengine::platform::LocalStream,
-    BufReader<runeengine::platform::LocalStream>,
+    abyssalengine::platform::LocalStream,
+    BufReader<abyssalengine::platform::LocalStream>,
 )> {
-    let stream = runeengine::platform::LocalStream::connect(socket)?;
-    let introduction = runeengine::access::introduce(&stream, socket)
+    let stream = abyssalengine::platform::LocalStream::connect(socket)?;
+    let introduction = abyssalengine::access::introduce(&stream, socket)
         .map_err(|e| std::io::Error::other(e.to_string()))?;
     assert_eq!(
         introduction.answer,
-        runeengine::access::Answer::Admitted,
+        abyssalengine::access::Answer::Admitted,
         "the host admits a window that presents its key"
     );
     Ok((stream, introduction.reader))
@@ -235,7 +239,7 @@ fn served(name: &str, fixture: Value) -> Served {
     served_with(name, fixture, None)
 }
 
-/// [`served`], its host reading `config` as its `rune.toml`.
+/// [`served`], its host reading `config` as its `abyssal.toml`.
 fn served_with(name: &str, fixture: Value, config: Option<&str>) -> Served {
     use std::time::{Duration, Instant};
     let mut setup = start(name, Some(fixture));
@@ -244,18 +248,20 @@ fn served_with(name: &str, fixture: Value, config: Option<&str>) -> Served {
     let ack = setup.until("ack");
     let session = ack["data"]["session"].as_i64().unwrap();
     let base = setup.project.parent().unwrap().to_path_buf();
+    let setup_home = setup.home.clone();
     let project = setup.project.clone();
     setup.finish();
     let short_home = std::path::PathBuf::from(format!(
-        "/tmp/rune-dc-{}-{name}-{}",
+        "/tmp/abyss-dc-{}-{name}-{}",
         std::process::id(),
-        runeengine::store::now_ms()
+        abyssalengine::store::now_ms()
     ));
     std::fs::create_dir_all(&short_home).unwrap();
-    std::fs::copy(base.join("rune.db"), short_home.join("rune.db")).unwrap();
+    std::fs::copy(setup_home.join("abyssal.db"), short_home.join("abyssal.db")).unwrap();
     std::fs::copy(base.join("fixture.json"), short_home.join("fixture.json")).unwrap();
     // The session is filed under its project's folder, which moves with it.
-    let folder = runeengine::project::find(&base, &project).expect("the project has its folder");
+    let folder =
+        abyssalengine::project::find(&setup_home, &project).expect("the project has its folder");
     let short_folder = short_home
         .join("projects")
         .join(folder.file_name().unwrap());
@@ -275,18 +281,18 @@ fn served_with(name: &str, fixture: Value, config: Option<&str>) -> Served {
     )
     .unwrap();
     if let Some(config) = config {
-        std::fs::write(short_home.join("rune.toml"), config).unwrap();
+        std::fs::write(short_home.join("abyssal.toml"), config).unwrap();
     }
-    runeengine::testing::posix_shell_for_tests(&short_home);
-    let test_executable = short_home.join("Rune");
-    std::fs::copy(env!("CARGO_BIN_EXE_rune"), &test_executable).unwrap();
+    abyssalengine::testing::posix_shell_for_tests(&short_home);
+    let test_executable = short_home.join("Abyssal");
+    std::fs::copy(env!("CARGO_BIN_EXE_abyss"), &test_executable).unwrap();
     let child = fixture_spawn(
         Command::new(&test_executable)
-            .env("RUNE_HOME", &short_home)
+            .env("ABYSSAL_HOME", &short_home)
             .args(["-detached-host", &session.to_string(), "-project"])
             .arg(&project)
             .arg("-db")
-            .arg(short_home.join("rune.db"))
+            .arg(short_home.join("abyssal.db"))
             .arg("-script")
             .arg(base.join("fixture.json"))
             .stdin(Stdio::null())
@@ -328,7 +334,7 @@ fn detached_host_cancels_unwatched_tool_without_waiting_idle_lifetime() {
     // A release is taken over in place by an exec, which Windows has not:
     // there a newer build is used at the next start, and a running program's
     // file cannot be replaced under it.
-    if !runeengine::platform::REPLACES_IN_PLACE {
+    if !abyssalengine::platform::REPLACES_IN_PLACE {
         return;
     }
     use std::time::{Duration, Instant};
@@ -387,8 +393,8 @@ fn detached_host_cancels_unwatched_tool_without_waiting_idle_lifetime() {
     client.shutdown().unwrap();
     drop(reader);
     drop(client);
-    let db =
-        runeengine::store::Db::open(&short_home.join("rune.db"), Duration::from_secs(5)).unwrap();
+    let db = abyssalengine::store::Db::open(&short_home.join("abyssal.db"), Duration::from_secs(5))
+        .unwrap();
     loop {
         let rows = db.history(session).unwrap();
         if rows
@@ -475,10 +481,10 @@ fn detached_host_cancels_unwatched_tool_without_waiting_idle_lifetime() {
             break event["data"]["session"].as_i64().unwrap();
         }
     };
-    let updated = short_home.join("RuneNext");
-    std::fs::copy(env!("CARGO_BIN_EXE_rune"), &updated).unwrap();
+    let updated = short_home.join("AbyssalNext");
+    std::fs::copy(env!("CARGO_BIN_EXE_abyss"), &updated).unwrap();
     std::fs::rename(&updated, &test_executable).unwrap();
-    let wanted = runeengine::platform::FileIdentity::of_path(&test_executable).unwrap();
+    let wanted = abyssalengine::platform::FileIdentity::of_path(&test_executable).unwrap();
     loop {
         let mut line = String::new();
         resumed_reader.read_line(&mut line).unwrap();
@@ -492,7 +498,7 @@ fn detached_host_cancels_unwatched_tool_without_waiting_idle_lifetime() {
     drop(reconnected);
     let upgrade_at = Instant::now();
     loop {
-        let current = runeengine::platform::fixture::program_of(child.id()).unwrap();
+        let current = abyssalengine::platform::fixture::program_of(child.id()).unwrap();
         if current == wanted {
             break;
         }
@@ -566,7 +572,7 @@ fn the_first_line_reports_the_version_and_the_sandbox() {
 fn reporting_the_sandbox_leaves_nothing_in_the_home() {
     let mut h = start("probe", None);
     assert_eq!(h.next()["t"], "ready");
-    let home = h.project.parent().unwrap().to_path_buf();
+    let home = h.home.clone();
     h.finish();
     assert!(
         !home.join("scratch").exists(),
@@ -642,10 +648,11 @@ fn one_shot_refuses_a_stray_tool_call_and_never_waits_for_stdin() {
     let fixture = json!({"responses":[{"chunks":[{"tool_call":{"id":"q1","name":"ask_user_questions","args":form}}]},{"chunks":[{"text":"No user answer was provided."}]}]});
     let h = start("questions-once", Some(fixture));
     let base = h.project.parent().unwrap().to_path_buf();
+    let home = h.home.clone();
     let project = h.project.clone();
     h.finish();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_rune"))
-        .env("RUNE_HOME", &base)
+    let mut child = Command::new(env!("CARGO_BIN_EXE_abyss"))
+        .env("ABYSSAL_HOME", &home)
         .arg("-project")
         .arg(project)
         .arg("-script")
@@ -703,13 +710,14 @@ fn every_command_is_acknowledged_by_its_own_id() {
     h.finish();
 }
 
-/// `rune -storage` lists every project folder, and `prune` removes only the
+/// `abyss -storage` lists every project folder, and `prune` removes only the
 /// folders whose project is gone — and only after the person says yes.
 #[test]
 fn storage_prunes_only_a_gone_project_and_only_after_yes() {
     let mut h = start("storage", None);
     h.next();
     let base = h.project.parent().unwrap().to_path_buf();
+    let home = h.home.clone();
     let gone = base.join("gone");
     std::fs::create_dir_all(&gone).unwrap();
     for (id, project) in [(1, h.project.clone()), (2, gone.clone())] {
@@ -718,15 +726,15 @@ fn storage_prunes_only_a_gone_project_and_only_after_yes() {
         let ack = h.until("ack");
         assert_eq!(ack["ok"], true, "{ack}");
     }
-    let kept = runeengine::platform::canonical(&h.project).unwrap();
+    let kept = abyssalengine::platform::canonical(&h.project).unwrap();
     h.finish();
     std::fs::remove_dir_all(&gone).unwrap();
 
-    let rune = |args: &[&str], answer: &str| -> String {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_rune"))
-            .env("RUNE_HOME", &base)
+    let abyss = |args: &[&str], answer: &str| -> String {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_abyss"))
+            .env("ABYSSAL_HOME", &home)
             .arg("-db")
-            .arg(base.join("rune.db"))
+            .arg(home.join("abyssal.db"))
             .args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -747,23 +755,23 @@ fn storage_prunes_only_a_gone_project_and_only_after_yes() {
         );
         String::from_utf8_lossy(&output.stdout).into_owned()
     };
-    let folders = base.join("projects");
+    let folders = home.join("projects");
     let count = || std::fs::read_dir(&folders).unwrap().count();
 
-    let listed = rune(&["-storage"], "");
+    let listed = abyss(&["-storage"], "");
     assert!(listed.contains("missing"), "{listed}");
     assert!(listed.contains(&*gone.to_string_lossy()), "{listed}");
     assert!(listed.contains(&*kept.to_string_lossy()), "{listed}");
     assert_eq!(count(), 2);
 
-    let declined = rune(&["-storage", "prune"], "n\n");
+    let declined = abyss(&["-storage", "prune"], "n\n");
     assert!(declined.contains("Nothing was deleted."), "{declined}");
     assert_eq!(count(), 2);
 
-    let confirmed = rune(&["-storage", "prune"], "y\n");
+    let confirmed = abyss(&["-storage", "prune"], "y\n");
     assert!(confirmed.contains("Deleted 1 folder"), "{confirmed}");
     assert_eq!(count(), 1);
-    let after = rune(&["-storage"], "");
+    let after = abyss(&["-storage"], "");
     assert!(after.contains(&*kept.to_string_lossy()), "{after}");
     assert!(!after.contains("missing"), "{after}");
 }
@@ -775,11 +783,13 @@ fn old_home(base: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) 
     let project = base.join("work/app");
     std::fs::create_dir_all(&project).unwrap();
     std::fs::create_dir_all(&home).unwrap();
-    let project = runeengine::platform::canonical(&project).unwrap();
+    let project = abyssalengine::platform::canonical(&project).unwrap();
     {
-        let db =
-            runeengine::store::Db::open(&home.join("rune.db"), std::time::Duration::from_secs(5))
-                .unwrap();
+        let db = abyssalengine::store::Db::open(
+            &home.join("abyssal.db"),
+            std::time::Duration::from_secs(5),
+        )
+        .unwrap();
         db.conn()
             .execute(
                 "INSERT INTO sessions (id, project, title, created_at, updated_at) VALUES (1, ?1, 'one', 1, 1)",
@@ -790,11 +800,11 @@ fn old_home(base: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) 
     }
     std::fs::create_dir_all(home.join("sessions/1")).unwrap();
     std::fs::write(home.join("sessions/1/session.jsonl"), "{}\n").unwrap();
-    let key = runeengine::project::project_key(&project);
+    let key = abyssalengine::project::project_key(&project);
     std::fs::create_dir_all(home.join(format!("memory/{key}"))).unwrap();
     std::fs::write(home.join(format!("memory/{key}/MEMORY.md")), "- a note\n").unwrap();
     std::fs::write(
-        home.join("rune.toml"),
+        home.join("abyssal.toml"),
         "version = 1\n[inspect_files]\nmax_output_chars = 1234\n",
     )
     .unwrap();
@@ -807,19 +817,19 @@ fn old_home(base: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) 
 #[test]
 fn an_old_home_is_upgraded_by_the_first_command_that_touches_it() {
     let base = std::env::temp_dir()
-        .join("rune-test")
-        .join(format!("rune-upgrade-{}", std::process::id()));
+        .join("abyssal-test")
+        .join(format!("abyss-upgrade-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let (home, project) = old_home(&base);
-    let rune = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_rune"))
-            .env("RUNE_HOME", &home)
+    let abyss = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_abyss"))
+            .env("ABYSSAL_HOME", &home)
             .args(args)
             .output()
             .unwrap()
     };
 
-    let checked = rune(&["-upgrade-check"]);
+    let checked = abyss(&["-upgrade-check"]);
     assert!(
         checked.status.success(),
         "{}",
@@ -830,37 +840,37 @@ fn an_old_home_is_upgraded_by_the_first_command_that_touches_it() {
         "the check changed nothing"
     );
 
-    let listed = rune(&["-storage"]);
+    let listed = abyss(&["-storage"]);
     assert!(
         listed.status.success(),
         "{}",
         String::from_utf8_lossy(&listed.stderr)
     );
-    let folder = runeengine::project::find(&home, &project).expect("its folder");
+    let folder = abyssalengine::project::find(&home, &project).expect("its folder");
     assert!(folder.join("sessions/1/session.jsonl").is_file());
     assert!(folder.join("memory/MEMORY.md").is_file());
     assert!(!home.join("sessions").exists());
-    let config = std::fs::read_to_string(home.join("rune.toml")).unwrap();
+    let config = std::fs::read_to_string(home.join("abyssal.toml")).unwrap();
     assert!(config.contains("[inspect_file]"), "{config}");
     let marker: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(home.join("version.json")).unwrap()).unwrap();
     assert_eq!(
         marker["version"].as_u64(),
-        Some(runeengine::upgrade::MIN_READER_VERSION as u64)
+        Some(abyssalengine::upgrade::MIN_READER_VERSION as u64)
     );
     assert_eq!(
         marker
             .get("format")
             .and_then(|v| v.as_u64())
             .unwrap_or_else(|| marker["version"].as_u64().unwrap()),
-        runeengine::upgrade::VERSION as u64
+        abyssalengine::upgrade::VERSION as u64
     );
     assert_eq!(
         marker
             .get("min_reader")
             .and_then(|v| v.as_u64())
             .unwrap_or_else(|| marker["version"].as_u64().unwrap()),
-        runeengine::upgrade::MIN_READER_VERSION as u64
+        abyssalengine::upgrade::MIN_READER_VERSION as u64
     );
 
     // Non-breaking future format (min_reader <= this build's VERSION) opens cleanly.
@@ -868,30 +878,30 @@ fn an_old_home_is_upgraded_by_the_first_command_that_touches_it() {
         home.join("version.json"),
         format!(
             r#"{{"version":{},"format":99,"min_reader":{}}}"#,
-            runeengine::upgrade::MIN_READER_VERSION,
-            runeengine::upgrade::MIN_READER_VERSION
+            abyssalengine::upgrade::MIN_READER_VERSION,
+            abyssalengine::upgrade::MIN_READER_VERSION
         ),
     )
     .unwrap();
-    assert!(rune(&["-upgrade-check"]).status.success());
+    assert!(abyss(&["-upgrade-check"]).status.success());
 
     // Breaking future format (min_reader > this build's VERSION, or legacy version:99) is refused.
     std::fs::write(home.join("version.json"), r#"{"version":99}"#).unwrap();
-    let refused = rune(&["-storage"]);
+    let refused = abyss(&["-storage"]);
     assert!(!refused.status.success());
     assert!(String::from_utf8_lossy(&refused.stderr).contains("reader format 99"));
-    assert!(!rune(&["-upgrade-check"]).status.success());
+    assert!(!abyss(&["-upgrade-check"]).status.success());
 }
 
 /// An upgrade that cannot finish is undone and the person is told why; the
 /// installed build is never replaced (owner, 2026-10-16: a person's machine
-/// has no `rune.prev`, and an isolated home once replaced the owner's build).
+/// has no `abyss.prev`, and an isolated home once replaced the owner's build).
 /// A file named like the old rollback is neither run nor moved.
 #[test]
 fn a_failed_upgrade_leaves_the_home_and_the_installed_build_as_they_were() {
     let base = std::env::temp_dir()
-        .join("rune-test")
-        .join(format!("rune-rollback-{}", std::process::id()));
+        .join("abyssal-test")
+        .join(format!("abyss-rollback-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let _cleanup = Cleanup {
         pid: None,
@@ -900,20 +910,20 @@ fn a_failed_upgrade_leaves_the_home_and_the_installed_build_as_they_were() {
     let (home, project) = old_home(&base);
     // The project's folder already holds a session 1: the upgrade cannot
     // move the old one there.
-    let folder = runeengine::project::open(&home, &project).unwrap();
+    let folder = abyssalengine::project::open(&home, &project).unwrap();
     std::fs::create_dir_all(folder.join("sessions/1")).unwrap();
     let bin = base.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
-    let installed = bin.join("rune");
-    std::fs::copy(env!("CARGO_BIN_EXE_rune"), &installed).unwrap();
+    let installed = bin.join("abyss");
+    std::fs::copy(env!("CARGO_BIN_EXE_abyss"), &installed).unwrap();
     let decoy = "#!/bin/sh\necho \"previous build: $*\"\n";
-    std::fs::write(bin.join("rune.prev"), decoy).unwrap();
-    runeengine::platform::set_file_mode(&bin.join("rune.prev"), 0o755).unwrap();
+    std::fs::write(bin.join("abyss.prev"), decoy).unwrap();
+    abyssalengine::platform::set_file_mode(&bin.join("abyss.prev"), 0o755).unwrap();
     let before = std::fs::read(&installed).unwrap();
 
     let ran = Command::new(&installed)
-        .env("RUNE_HOME", &home)
-        .env_remove("RUNE_HANDOVER")
+        .env("ABYSSAL_HOME", &home)
+        .env_remove("ABYSSAL_HANDOVER")
         .arg("-storage")
         .output()
         .unwrap();
@@ -927,15 +937,15 @@ fn a_failed_upgrade_leaves_the_home_and_the_installed_build_as_they_were() {
     );
     assert_eq!(std::fs::read(&installed).unwrap(), before, "never replaced");
     assert_eq!(
-        std::fs::read_to_string(bin.join("rune.prev")).unwrap(),
+        std::fs::read_to_string(bin.join("abyss.prev")).unwrap(),
         decoy
     );
-    assert!(!bin.join("rune.failed").exists());
-    assert!(!bin.join("rune.rollback").exists());
+    assert!(!bin.join("abyss.failed").exists());
+    assert!(!bin.join("abyss.rollback").exists());
     // The home is the previous build's, as it was.
     assert!(home.join("sessions/1/session.jsonl").is_file());
-    assert!(home.join("rune.toml").is_file());
-    assert!(std::fs::read_to_string(home.join("rune.toml"))
+    assert!(home.join("abyssal.toml").is_file());
+    assert!(std::fs::read_to_string(home.join("abyssal.toml"))
         .unwrap()
         .contains("[inspect_files]"));
     assert!(!home.join("version.json").exists());
@@ -1113,23 +1123,25 @@ impl Host {
 #[test]
 fn starting_without_a_project_leaves_nothing_behind_in_the_directory() {
     let base = std::env::temp_dir()
-        .join("rune-test")
-        .join(format!("rune-host-{}-noproject", std::process::id()));
+        .join("abyssal-test")
+        .join(format!("abyss-host-{}-noproject", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
+    let home = base.join("home");
     let cwd = base.join("somewhere");
+    std::fs::create_dir_all(&home).unwrap();
     std::fs::create_dir_all(&cwd).unwrap();
 
-    let mut child = Command::new(env!("CARGO_BIN_EXE_rune"))
-        .env("RUNE_HOME", &base)
+    let mut child = Command::new(env!("CARGO_BIN_EXE_abyss"))
+        .env("ABYSSAL_HOME", &home)
         .arg("-host")
         .arg("-db")
-        .arg(base.join("rune.db"))
+        .arg(home.join("abyssal.db"))
         .current_dir(&cwd)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
         .spawn()
-        .expect("rune binary should start");
+        .expect("abyss binary should start");
 
     let mut stdin = child.stdin.take().unwrap();
     let mut out = BufReader::new(child.stdout.take().unwrap());
@@ -1164,6 +1176,7 @@ fn model_selection_is_atomic_remembers_each_provider_and_persists() {
         {"name":"beta","base_url":"http://127.0.0.1:1/v1","auth":{"header":"Authorization","prefix":"Bearer "},"models":[{"id":"b1"},{"id":"b2"}]}
     ]}});
     let mut h = start("preferences-atomic", Some(fixture));
+    let home = h.home.clone();
     let project = h.project.clone();
     h.send(json!({"cmd":"session.open","id":1,"project":project}));
     let opened = h.ack_for(1);
@@ -1187,11 +1200,9 @@ fn model_selection_is_atomic_remembers_each_provider_and_persists() {
     h.send(json!({"cmd":"settings.select","id":7,"session":session,"provider":"beta","model":"custom-model","custom":true}));
     assert_eq!(h.ack_for(7)["ok"], true);
     h.finish();
-    let db = runeengine::store::Db::open(
-        &project.parent().unwrap().join("rune.db"),
-        std::time::Duration::from_secs(5),
-    )
-    .unwrap();
+    let db =
+        abyssalengine::store::Db::open(&home.join("abyssal.db"), std::time::Duration::from_secs(5))
+            .unwrap();
     let stored: Value = serde_json::from_str(&db.settings_json(session).unwrap().unwrap()).unwrap();
     assert_eq!(stored["provider"], "beta");
     assert_eq!(stored["model"], "custom-model");
@@ -1263,7 +1274,7 @@ fn transcript(home: &std::path::Path, session: i64) -> Vec<Value> {
 }
 
 /// One line from the host, parsed.
-fn event(reader: &mut BufReader<runeengine::platform::LocalStream>) -> Value {
+fn event(reader: &mut BufReader<abyssalengine::platform::LocalStream>) -> Value {
     let mut line = String::new();
     reader.read_line(&mut line).unwrap();
     serde_json::from_str(&line).unwrap_or_else(|e| panic!("{line:?}: {e}"))
@@ -1271,8 +1282,8 @@ fn event(reader: &mut BufReader<runeengine::platform::LocalStream>) -> Value {
 
 /// Read until `done`, answering every permission request; the events seen.
 fn through_turn(
-    client: &mut runeengine::platform::LocalStream,
-    reader: &mut BufReader<runeengine::platform::LocalStream>,
+    client: &mut abyssalengine::platform::LocalStream,
+    reader: &mut BufReader<abyssalengine::platform::LocalStream>,
 ) -> Vec<Value> {
     let mut seen = Vec::new();
     loop {
@@ -1324,7 +1335,7 @@ fn started_tasks(home: &std::path::Path, session: i64) -> Vec<Value> {
 }
 
 /// The wake carries the report through the frontend's own door: one line of
-/// Rune's (task, how it ended, PID, run time, log path), the output below it,
+/// Abyssal's (task, how it ended, PID, run time, log path), the output below it,
 /// and a long one cut with the whole of it still readable at the path the line
 /// names (owner, 2026-11-03). No tool is asked for it.
 #[test]
@@ -1391,7 +1402,7 @@ fn a_completion_notification_carries_the_output_and_names_the_whole_of_it() {
         for said in ["Completed", "PID ", "finished in ", ".txt"] {
             assert!(line.contains(said), "{said} missing: {wake}");
         }
-        // The output is the process's words, in the block Rune closes.
+        // The output is the process's words, in the block Abyssal closes.
         let output = body
             .trim()
             .strip_prefix("<process_output>")
@@ -1416,10 +1427,10 @@ fn a_completion_notification_carries_the_output_and_names_the_whole_of_it() {
 }
 
 /// What the kernel says of `pid`: its state and its parent.
-fn process(pid: i64) -> Option<(runeengine::platform::fixture::ProcessState, i64)> {
+fn process(pid: i64) -> Option<(abyssalengine::platform::fixture::ProcessState, i64)> {
     let pid = i32::try_from(pid).ok()?;
-    let state = runeengine::platform::fixture::process_state(pid)?;
-    let parent = runeengine::platform::fixture::parent_of(pid)?;
+    let state = abyssalengine::platform::fixture::process_state(pid)?;
+    let parent = abyssalengine::platform::fixture::parent_of(pid)?;
     Some((state, i64::from(parent)))
 }
 
@@ -1449,14 +1460,15 @@ fn a_background_task_runs_on_through_a_live_upgrade() {
     // A release is taken over in place by an exec, which Windows has not:
     // there a newer build is used at the next start, and a running program's
     // file cannot be replaced under it.
-    if !runeengine::platform::REPLACES_IN_PLACE {
+    if !abyssalengine::platform::REPLACES_IN_PLACE {
         return;
     }
     use std::time::{Duration, Instant};
-    let marker = format!("rune-upgrade-tick-{}", std::process::id());
+    let marker = format!("abyss-upgrade-tick-{}", std::process::id());
     // The second task ends when the test says so — after the new build has
     // taken the host over, however long a loaded machine takes to get there.
-    let release = std::env::temp_dir().join(format!("rune-upgrade-release-{}", std::process::id()));
+    let release =
+        std::env::temp_dir().join(format!("abyss-upgrade-release-{}", std::process::id()));
     let _ = std::fs::remove_file(&release);
     let Served {
         cleanup: _cleanup,
@@ -1536,10 +1548,10 @@ fn a_background_task_runs_on_through_a_live_upgrade() {
     .unwrap();
 
     // Installed the way a release is: a new file renamed over the old one.
-    let next = home.join("RuneNext");
-    std::fs::copy(env!("CARGO_BIN_EXE_rune"), &next).unwrap();
+    let next = home.join("AbyssalNext");
+    std::fs::copy(env!("CARGO_BIN_EXE_abyss"), &next).unwrap();
     std::fs::rename(&next, &executable).unwrap();
-    let installed = runeengine::platform::FileIdentity::of_path(&executable).unwrap();
+    let installed = abyssalengine::platform::FileIdentity::of_path(&executable).unwrap();
     loop {
         if event(&mut reader)["t"] == "host_upgrading" {
             break;
@@ -1548,7 +1560,7 @@ fn a_background_task_runs_on_through_a_live_upgrade() {
     client.shutdown().unwrap();
     drop(reader);
     let swapped = Instant::now();
-    while runeengine::platform::fixture::program_of(host as u32).unwrap() != installed {
+    while abyssalengine::platform::fixture::program_of(host as u32).unwrap() != installed {
         assert!(
             swapped.elapsed() < Duration::from_secs(10),
             "the host never took the new build"
@@ -1560,7 +1572,7 @@ fn a_background_task_runs_on_through_a_live_upgrade() {
     let (state, parent) = process(serve_pid).expect("the server is gone");
     assert_eq!(
         state,
-        runeengine::platform::fixture::ProcessState::Live,
+        abyssalengine::platform::fixture::ProcessState::Live,
         "the server ended"
     );
     assert_eq!(parent, host);
@@ -1758,7 +1770,7 @@ fn a_background_task_runs_on_through_a_live_upgrade() {
     let _ = std::fs::remove_file(&release);
 }
 
-/// What a GUI sees of a live upgrade of `rune -host` (owner, 2026-10-06): the
+/// What a GUI sees of a live upgrade of `abyss -host` (owner, 2026-10-06): the
 /// process becomes the installed release in place — same pid, same pipes —
 /// after `upgrading`; the successor says `ready` again, holds the same
 /// session, and reads on from the middle of a command the frontend was still
@@ -1768,17 +1780,19 @@ fn the_stdio_host_becomes_the_installed_release_in_place() {
     // A release is taken over in place by an exec, which Windows has not:
     // there a newer build is used at the next start, and a running program's
     // file cannot be replaced under it.
-    if !runeengine::platform::REPLACES_IN_PLACE {
+    if !abyssalengine::platform::REPLACES_IN_PLACE {
         return;
     }
     use std::time::{Duration, Instant};
     let base = std::env::temp_dir()
-        .join("rune-test")
-        .join(format!("rune-stdio-upgrade-{}", std::process::id()));
+        .join("abyssal-test")
+        .join(format!("abyss-stdio-upgrade-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
+    let home = base.join("home");
     let project = base.join("project");
+    std::fs::create_dir_all(&home).unwrap();
     std::fs::create_dir_all(&project).unwrap();
-    let marker = format!("rune-stdio-tick-{}", std::process::id());
+    let marker = format!("abyss-stdio-tick-{}", std::process::id());
     let fixture = base.join("fixture.json");
     std::fs::write(
         &fixture,
@@ -1791,16 +1805,16 @@ fn the_stdio_host_becomes_the_installed_release_in_place() {
         .to_string(),
     )
     .unwrap();
-    let executable = base.join("Rune");
-    std::fs::copy(env!("CARGO_BIN_EXE_rune"), &executable).unwrap();
+    let executable = base.join("Abyssal");
+    std::fs::copy(env!("CARGO_BIN_EXE_abyss"), &executable).unwrap();
     let mut child = fixture_spawn(
         Command::new(&executable)
-            .env("RUNE_HOME", &base)
+            .env("ABYSSAL_HOME", &home)
             .arg("-host")
             .arg("-project")
             .arg(&project)
             .arg("-db")
-            .arg(base.join("rune.db"))
+            .arg(home.join("abyssal.db"))
             .arg("-script")
             .arg(&fixture)
             .stdin(Stdio::piped())
@@ -1837,7 +1851,7 @@ fn the_stdio_host_becomes_the_installed_release_in_place() {
         }
     };
     let ready = until("ready", &mut stdin);
-    assert_eq!(ready["protocol"], runeengine::proto::PROTOCOL);
+    assert_eq!(ready["protocol"], abyssalengine::proto::PROTOCOL);
     writeln!(
         stdin,
         "{}",
@@ -1847,10 +1861,10 @@ fn the_stdio_host_becomes_the_installed_release_in_place() {
     until("done", &mut stdin);
     // The task the session started, read from its own journal: no tool lists
     // them any more (owner, 2026-11-03).
-    let task = started_tasks(&base, 1)
+    let task = started_tasks(&home, 1)
         .into_iter()
         .next()
-        .unwrap_or_else(|| panic!("the journal names no started task under {}", base.display()));
+        .unwrap_or_else(|| panic!("the journal names no started task under {}", home.display()));
     let pid = task["pid"].as_i64().unwrap();
     let log = std::path::PathBuf::from(task["out_file"].as_str().unwrap());
 
@@ -1858,16 +1872,16 @@ fn the_stdio_host_becomes_the_installed_release_in_place() {
     write!(stdin, r#"{{"cmd":"session.resume","id":41,"#).unwrap();
     stdin.flush().unwrap();
     std::thread::sleep(Duration::from_millis(700));
-    let next_build = base.join("RuneNext");
-    std::fs::copy(env!("CARGO_BIN_EXE_rune"), &next_build).unwrap();
+    let next_build = base.join("AbyssalNext");
+    std::fs::copy(env!("CARGO_BIN_EXE_abyss"), &next_build).unwrap();
     std::fs::rename(&next_build, &executable).unwrap();
-    let installed = runeengine::platform::FileIdentity::of_path(&executable).unwrap();
+    let installed = abyssalengine::platform::FileIdentity::of_path(&executable).unwrap();
     until("upgrading", &mut stdin);
     let again = until("ready", &mut stdin);
-    assert_eq!(again["protocol"], runeengine::proto::PROTOCOL);
+    assert_eq!(again["protocol"], abyssalengine::proto::PROTOCOL);
     let host = child.id();
     assert_eq!(
-        runeengine::platform::fixture::program_of(host).unwrap(),
+        abyssalengine::platform::fixture::program_of(host).unwrap(),
         installed,
         "the same process runs the installed build"
     );
@@ -1883,7 +1897,7 @@ fn the_stdio_host_becomes_the_installed_release_in_place() {
     assert_eq!(acked["ok"], true, "{acked}");
 
     // The background task ran on, still this process's child, its log going on.
-    let parent = runeengine::platform::fixture::parent_of(pid as i32).unwrap();
+    let parent = abyssalengine::platform::fixture::parent_of(pid as i32).unwrap();
     assert_eq!(parent, host);
     let size = std::fs::metadata(&log).unwrap().len();
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -1901,7 +1915,7 @@ fn the_stdio_host_becomes_the_installed_release_in_place() {
     let stopped = until("tool_result", &mut stdin);
     assert_eq!(stopped["detail"]["status"], "Killed", "{stopped}");
     let deadline = Instant::now() + Duration::from_secs(5);
-    while runeengine::platform::fixture::process_state(pid as i32).is_some() {
+    while abyssalengine::platform::fixture::process_state(pid as i32).is_some() {
         assert!(
             Instant::now() < deadline,
             "the task was not stopped and reaped"
@@ -1925,7 +1939,7 @@ fn the_stdio_host_becomes_the_installed_release_in_place() {
 #[test]
 fn a_window_coming_back_keeps_the_sessions_work_running() {
     use std::time::{Duration, Instant};
-    let marker = format!("rune-returning-tick-{}", std::process::id());
+    let marker = format!("abyss-returning-tick-{}", std::process::id());
     let Served {
         cleanup: _cleanup,
         home,
@@ -1961,7 +1975,7 @@ fn a_window_coming_back_keeps_the_sessions_work_running() {
     let pid = tasks[0]["pid"].as_i64().unwrap();
     let running = |pid: i64| {
         process(pid)
-            .is_some_and(|(state, _)| state == runeengine::platform::fixture::ProcessState::Live)
+            .is_some_and(|(state, _)| state == abyssalengine::platform::fixture::ProcessState::Live)
     };
 
     writeln!(
@@ -2039,7 +2053,7 @@ fn a_window_coming_back_keeps_the_sessions_work_running() {
     );
 }
 
-/// `rune -p` over a response the repetition guard stops: a pipe cannot take back
+/// `abyss -p` over a response the repetition guard stops: a pipe cannot take back
 /// what was already written, so the answer is printed once — the text the
 /// session keeps — and never the run that was cut (session 698's shape).
 #[test]
@@ -2052,10 +2066,11 @@ fn a_one_shot_answer_that_repeats_itself_is_printed_once_and_clean() {
     ]}]});
     let h = start("repetition-once", Some(fixture));
     let base = h.project.parent().unwrap().to_path_buf();
+    let home = h.home.clone();
     let project = h.project.clone();
     h.finish();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_rune"))
-        .env("RUNE_HOME", &base)
+    let mut child = Command::new(env!("CARGO_BIN_EXE_abyss"))
+        .env("ABYSSAL_HOME", &home)
         .arg("-project")
         .arg(project)
         .arg("-script")
@@ -2105,6 +2120,7 @@ fn storage_prune_dry_run_previews_and_yes_skips_prompt() {
     let mut h = start("storage-flags", None);
     h.next();
     let base = h.project.parent().unwrap().to_path_buf();
+    let home = h.home.clone();
     let gone = base.join("gone");
     std::fs::create_dir_all(&gone).unwrap();
     for (id, project) in [(1, h.project.clone()), (2, gone.clone())] {
@@ -2116,10 +2132,10 @@ fn storage_prune_dry_run_previews_and_yes_skips_prompt() {
     std::fs::remove_dir_all(&gone).unwrap();
 
     let run = |args: &[&str]| -> std::process::Output {
-        Command::new(env!("CARGO_BIN_EXE_rune"))
-            .env("RUNE_HOME", &base)
+        Command::new(env!("CARGO_BIN_EXE_abyss"))
+            .env("ABYSSAL_HOME", &home)
             .arg("-db")
-            .arg(base.join("rune.db"))
+            .arg(home.join("abyssal.db"))
             .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -2128,7 +2144,7 @@ fn storage_prune_dry_run_previews_and_yes_skips_prompt() {
             .unwrap()
     };
 
-    let folders = base.join("projects");
+    let folders = home.join("projects");
     let dry = run(&["-storage", "prune", "--dry-run"]);
     assert!(dry.status.success());
     let dry_out = String::from_utf8_lossy(&dry.stdout);
@@ -2145,15 +2161,15 @@ fn storage_prune_dry_run_previews_and_yes_skips_prompt() {
 #[test]
 fn cli_json_tools_single_and_doctor_exit_code_work_end_to_end() {
     let h = start("cli-new-flags", None);
-    let base = h.project.parent().unwrap().to_path_buf();
+    let home = h.home.clone();
     let project = h.project.clone();
     h.finish();
 
     let run = |args: &[&str]| -> std::process::Output {
-        Command::new(env!("CARGO_BIN_EXE_rune"))
-            .env("RUNE_HOME", &base)
+        Command::new(env!("CARGO_BIN_EXE_abyss"))
+            .env("ABYSSAL_HOME", &home)
             .arg("-db")
-            .arg(base.join("rune.db"))
+            .arg(home.join("abyssal.db"))
             .arg("-project")
             .arg(&project)
             .args(args)

@@ -209,9 +209,9 @@ impl Db {
             usage.cache_in = cache_in;
             usage.spend = spend;
         }
-        // What the sidebar calls "not priced" is a claim about Rune's own
+        // What the sidebar calls "not priced" is a claim about Abyssal's own
         // accounting, so it must be about accounting: a request the provider
-        // priced, or at least measured, that Rune could not put a price on.
+        // priced, or at least measured, that Abyssal could not put a price on.
         //
         // A request that never produced usage is a different fact — it failed,
         // was cancelled, or died mid-stream. Nothing was billed for it, so

@@ -3,7 +3,7 @@
 ## Batas repositori
 
 - Root Git: direktori lokal **`Atoryn/Studio/`**, bukan parent Atoryn.
-- Remote `origin`: `https://github.com/AtorynLabs/rune.git`.
+- Remote `origin`: `https://github.com/AtorynLabs/Abyssal.git`.
 - Branch utama: `main`, mengikuti `origin/main`.
 - Path repo di GitHub langsung dimulai dari `Engine/`, `Cli/`, dan `Cargo.toml`; tidak ada lapisan `Studio/` di dalam repo.
 - Atoryn hanya folder penampung. Proyek lain memiliki repositori Git dan remote sendiri, bukan bagian dari repo Studio.
@@ -28,7 +28,7 @@ Studio; dari Atoryn gunakan `git -C Studio ...` bila tidak ingin pindah direktor
 | `AGENTS.md`, `CLAUDE.md`, README, `docs/architecture.md`, LICENSE setelah dipilih | Instruksi inti sinkron dan kontrak arsitektur rinci |
 | `rust-toolchain.toml`, `.editorconfig` | Baseline toolchain lokal/CI dan whitespace editor bersama |
 | `.gitignore`, `.gitattributes`, `.github/workflows/`, `scripts/` | Kebijakan dan otomasi proyek |
-| `.rune/skills/` bila kelak ada | Skill proyek yang sengaja dibagikan; harus bebas rahasia |
+| `.abyssal/skills/` bila kelak ada | Skill proyek yang sengaja dibagikan; harus bebas rahasia |
 | `.env.example` / `.env.*.example` | Contoh konfigurasi dengan placeholder saja |
 
 **Jangan mengabaikan semua `*.lock`, `*.json`, `*.sql`, atau berkas biner.**
@@ -46,11 +46,11 @@ besar, tentukan kebijakannya sebelum commit.
 | `__pycache__/`, `*.pyc`, cache tes, virtualenv Python | Dibuat ulang secara lokal |
 | `.env`, `.env.*` selain contoh | Bisa berisi konfigurasi dan kredensial pribadi |
 | `.cargo/credentials*`, private key/certificate bundle | Kredensial, bukan konfigurasi bersama |
-| Data `.rune/` selain skills; `rune.db*`, `master.key`, `secrets.vault` | Runtime, riwayat, checkpoint, memo pribadi, dan rahasia |
-| `rune.toml` di root repo | Konfigurasi runtime pribadi; contoh bersama harus memakai nama berbeda dan placeholder |
+| Data `.abyssal/` selain skills; `abyssal.db*`, `master.key`, `secrets.vault` | Runtime, riwayat, checkpoint, memo pribadi, dan rahasia |
+| `abyssal.toml` di root repo | Konfigurasi runtime pribadi; contoh bersama harus memakai nama berbeda dan placeholder |
 | State Claude/editor lokal, swap/backup file, metadata OS | Spesifik mesin dan dapat dibuat ulang |
 
-Memo sesi disimpan di `~/.rune/projects/<project>/memory/`, di luar
+Memo sesi disimpan di `~/.atoryn/abyssal/projects/<project>/memory/`, di luar
 repositori. Jangan menyalinnya ke dokumentasi publik tanpa peninjauan dan
 sanitasi. `tmp/1.txt` dan `tmp/2.txt` adalah laporan lokal, bukan fixture.
 
@@ -144,16 +144,16 @@ git switch -c nama-perubahan
 git push -u origin nama-perubahan
 ```
 
-Buat pull request ke `main`. **Rune CI** (`.github/workflows/rune-ci.yml`)
-berjalan dari root repo Studio untuk push ke `main`/`rune/*` dan tag `v*`, PR
+Buat pull request ke `main`. **Abyssal CI** (`.github/workflows/abyssal-ci.yml`)
+berjalan dari root repo Studio untuk push ke `main`/`abyss/*` dan tag `v*`, PR
 ke `main`, atau secara manual (input `probe` menjalankan pengukuran sandbox
 Windows saja). Push biasa menjalankan Rust quality gate dan matriks
 GUI/browser E2E; matriks rilis penuh (Linux gnu/musl x86_64+aarch64, macOS
-arm64+x64, Windows x64+arm64) jalan untuk tag, branch `rune/*`, dan run
+arm64+x64, Windows x64+arm64) jalan untuk tag, branch `abyss/*`, dan run
 manual. Pengujian penuh, lint, PTY, E2E, dan build rilis dijalankan di GitHub
 Actions; lokal cukup cek cepat bertarget agar `target/` tidak membebani mesin.
 Workflow menjalankan pemeriksaan file Git beserta regression test-nya, `fmt`,
-`clippy`, dan tes Cargo dengan dependency `--locked` serta `RUNE_HOME`
+`clippy`, dan tes Cargo dengan dependency `--locked` serta `ABYSSAL_HOME`
 terisolasi. Runner standard memakai disk ~14 GB dan cache Actions repo
 dibatasi 10 GB, jadi job dipisah per OS/libc/arch dan `target/test-tmp`
 dibersihkan sebelum cache disimpan.
@@ -179,7 +179,7 @@ Buat folder sibling di luar Studio, bukan di dalam repo ini. Contoh struktur:
 
 ```text
 Atoryn/                  # bukan repo Git
-├── Studio/              # repo rune
+├── Studio/              # repo abyss
 │   ├── .git/
 │   ├── Engine/
 │   ├── Cli/

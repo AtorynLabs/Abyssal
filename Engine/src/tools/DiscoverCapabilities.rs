@@ -1,4 +1,4 @@
-//! Search the same catalog used by Rune's host controls; reveal metadata only.
+//! Search the same catalog used by Abyssal's host controls; reveal metadata only.
 //!
 //! # Why one required `query` and a numbered `page`
 //!
@@ -14,7 +14,7 @@
 //!
 //! # What is not listed
 //!
-//! Rune's own tools: their declarations are already in every request. Listing
+//! Abyssal's own tools: their declarations are already in every request. Listing
 //! them again invited a model trained on deferred tools to "load" a tool it
 //! could already call (session 407 spent a call "loading" `process_control`).
 use super::{action_field, field_str, Outcome, Tool, ToolCtx, ToolDecl};
@@ -74,7 +74,7 @@ impl Tool for DiscoverCapabilities {
             .registry
             .listing()
             .into_iter()
-            .filter(|e| e["source"] != "rune-builtin")
+            .filter(|e| e["source"] != "abyssal-builtin")
             .collect();
         // A shadowed skill is found only by its exact id, so it is kept here
         // and dropped below unless the query names it.

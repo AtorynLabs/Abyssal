@@ -250,7 +250,7 @@ pub enum Chunk {
     /// that asked it to count ([`crate::settings::providers::THINKING_TOKEN_COUNT`]):
     /// while it runs, `tokens` is the sum of the counts it reported so far;
     /// with `billed`, the count its usage billed, which is the thinking's.
-    /// Nothing here is Rune's: no frame, no count.
+    /// Nothing here is Abyssal's: no frame, no count.
     ThinkingTokens {
         tokens: u64,
         billed: bool,

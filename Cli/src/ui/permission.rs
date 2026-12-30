@@ -501,7 +501,7 @@ mod tests {
     #[test]
     fn bash_permission_has_command_only_and_one_concise_warning_when_reach_is_real() {
         let mut tool = Tool::new("t".into(), "terminal_use".into(), "run".into());
-        tool.shell = Some(runeengine::shell::ShellInfo::new(std::path::Path::new(
+        tool.shell = Some(abyssalengine::shell::ShellInfo::new(std::path::Path::new(
             "/bin/bash",
         )));
         tool.settle(&json!({"command":"if true; then echo 'hello'; fi"}));

@@ -1,4 +1,4 @@
-//! Rune's supervisor of a confined command's connections: how a command
+//! Abyssal's supervisor of a confined command's connections: how a command
 //! reaches its own Unix sockets freely while a program already running on
 //! the machine (a container engine, the service manager, an agent holding
 //! keys) is reached only once the person allowed it — with nothing for the
@@ -74,7 +74,7 @@ impl Rules {
     }
 }
 
-/// Whether this kernel lets Rune supervise connections: user notifications
+/// Whether this kernel lets Abyssal supervise connections: user notifications
 /// with a listener that says when the last command left (`POLLHUP`), and
 /// `pidfd_getfd`. Found by doing it once, in a child of this process — never
 /// assumed from a version.
@@ -115,19 +115,19 @@ fn probe() -> io::Result<bool> {
     Ok(hung_up)
 }
 
-/// How a listener crosses from the child that installed its filter to Rune.
+/// How a listener crosses from the child that installed its filter to Abyssal.
 /// The child cannot send it in a message: its own sends wait on the very
-/// listener it would send. So Rune takes it from the child (`pidfd_getfd`):
+/// listener it would send. So Abyssal takes it from the child (`pidfd_getfd`):
 /// the child writes its pid and the listener's number on a socket pair made
-/// before `fork`, and waits for Rune's answer before it goes on to `exec`
+/// before `fork`, and waits for Abyssal's answer before it goes on to `exec`
 /// (where the listener would close). `spawn` itself waits for that `exec`, so
-/// a thread of Rune's started before it ([`Taker`]) does the taking. The
+/// a thread of Abyssal's started before it ([`Taker`]) does the taking. The
 /// child keeps the [`Handoff`] end.
 pub(super) struct Handoff {
     child: OwnedFd,
 }
 
-/// Rune's end of a [`Handoff`], before the child is started.
+/// Abyssal's end of a [`Handoff`], before the child is started.
 pub(super) struct Receiver {
     parent: OwnedFd,
 }
@@ -156,8 +156,8 @@ pub(super) fn handoff() -> io::Result<(Handoff, Receiver)> {
 }
 
 impl Handoff {
-    /// In the child: say where `listener` is, wait until Rune holds it, then
-    /// close it. Syscalls only; refused by Rune, the child does not go on.
+    /// In the child: say where `listener` is, wait until Abyssal holds it, then
+    /// close it. Syscalls only; refused by Abyssal, the child does not go on.
     pub(super) fn send(&mut self, listener: libc::c_int) -> io::Result<()> {
         let mut said = [0u8; 8];
         let me = unsafe { libc::getpid() };
@@ -187,7 +187,7 @@ impl Receiver {
     /// Start taking the listener the child will say, before it is started.
     pub(super) fn take(self) -> io::Result<Taker> {
         std::thread::Builder::new()
-            .name("rune-handoff".into())
+            .name("abyss-handoff".into())
             .spawn(move || self.taken())
             .map(Taker)
     }
@@ -249,7 +249,7 @@ pub(super) fn supervise(listener: OwnedFd, rules: Arc<Rules>, root: i32, mark: O
     let Ok(stop) = eventfd() else {
         // Not stoppable, still supervised: only a live upgrade would wait.
         let _ = std::thread::Builder::new()
-            .name("rune-services".into())
+            .name("abyss-services".into())
             .spawn(move || serve(listener, rules, tree, None, Arc::default()));
         return;
     };
@@ -263,7 +263,7 @@ pub(super) fn supervise(listener: OwnedFd, rules: Arc<Rules>, root: i32, mark: O
         Arc::clone(&busy),
     );
     let Ok(thread) = std::thread::Builder::new()
-        .name("rune-services".into())
+        .name("abyss-services".into())
         .spawn(move || serve(l, r, t, Some(s), b))
     else {
         return;
@@ -327,7 +327,7 @@ pub struct Released {
 
 /// Let go of the supervisor of the command `root`, once every answer it is
 /// making is made — within `within`; `None` when it has none (its command
-/// asks nothing of Rune, or has ended). An answer still waiting then (a
+/// asks nothing of Abyssal, or has ended). An answer still waiting then (a
 /// question to the person, a connection still being made) keeps it here,
 /// supervising, and the error says so.
 pub(super) fn release(root: i32, within: std::time::Duration) -> io::Result<Option<Released>> {
@@ -532,7 +532,7 @@ fn serve(
             Arc::clone(&busy),
         );
         let answered = std::thread::Builder::new()
-            .name("rune-connect".into())
+            .name("abyss-connect".into())
             .spawn(move || {
                 answer(l.as_raw_fd(), &request, &r, &t);
                 drop(l);
@@ -645,7 +645,7 @@ fn handle(
 /// The most messages one `sendmmsg` sends (the kernel's `UIO_MAXIOV`).
 const MOST_MESSAGES: usize = 1024;
 
-/// One `sendmsg`/`sendmmsg` of the command, sent from Rune on its socket.
+/// One `sendmsg`/`sendmmsg` of the command, sent from Abyssal on its socket.
 struct Sender<'a> {
     listener: RawFd,
     id: u64,
@@ -660,7 +660,7 @@ struct Sender<'a> {
 }
 
 /// `sendmsg` and `sendmmsg`: each message copied once (`message`), the Unix
-/// address it names judged as a connection's is, then sent by Rune on the
+/// address it names judged as a connection's is, then sent by Abyssal on the
 /// command's own socket. `sendmmsg` reports how many went, each one's length
 /// written back where the command reads it, as the kernel does.
 fn send_messages(
@@ -773,9 +773,9 @@ pub(super) fn still_waiting(listener: RawFd, id: u64) -> Result<(), i32> {
     Ok(())
 }
 
-/// A send Rune made for the command found the other end gone: the command
-/// gets the signal it would have got itself, unless it asked not to. Rune
-/// sends with `MSG_NOSIGNAL`, so the signal is never Rune's.
+/// A send Abyssal made for the command found the other end gone: the command
+/// gets the signal it would have got itself, unless it asked not to. Abyssal
+/// sends with `MSG_NOSIGNAL`, so the signal is never Abyssal's.
 pub(super) fn broken_pipe(thread: i32, failed: i32, flags: i32) {
     if failed != libc::EPIPE || flags & libc::MSG_NOSIGNAL != 0 {
         return;

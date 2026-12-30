@@ -673,7 +673,7 @@ impl Checkpoints {
     }
 
     /// The content whose SHA-256 is `hash`, when a capture of this project
-    /// holds it — what a file was before Rune's own tools changed it, and so
+    /// holds it — what a file was before Abyssal's own tools changed it, and so
     /// what an attachment of it was when it was sent.
     pub fn original(&self, hash: &str) -> Option<Vec<u8>> {
         self.objects.get(hash).ok()
@@ -880,8 +880,8 @@ mod tests {
     }
 
     fn fixture(name: &str) -> Fixture {
-        let base = std::env::temp_dir().join("rune-test").join(format!(
-            "runecp-{}-{}",
+        let base = std::env::temp_dir().join("abyssal-test").join(format!(
+            "abyssalcp-{}-{}",
             std::process::id(),
             name
         ));

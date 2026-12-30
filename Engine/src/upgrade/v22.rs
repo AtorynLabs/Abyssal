@@ -1,6 +1,6 @@
 //! Format 21 → 22: a message's thinking count is Anthropic's, on its door.
 //!
-//! Rune 0.8.4 and 0.8.5 kept with every assistant message the reasoning count
+//! Abyssal 0.8.4 and 0.8.5 kept with every assistant message the reasoning count
 //! its round's usage carried, whatever the route, and drew it as that
 //! message's thinking: a route that says only in its usage how much it
 //! reasoned (gemini through 9router's OpenAI door) showed a `Thought` of
@@ -8,7 +8,7 @@
 //! tokens where its words were (owner, 2026-10-23). A message now keeps a
 //! count only where its request went through a door that asks Anthropic to
 //! count the thinking (`providers::door`): the route its continuation records,
-//! read against the connection's adapter in `rune.toml` and the owner the
+//! read against the connection's adapter in `abyssal.toml` and the owner the
 //! router's catalogue names for the model. Every other message loses the
 //! count and keeps everything else, its thinking text included.
 use super::Plan;
@@ -36,7 +36,7 @@ fn counted_routes(store: &Path, settings: &Path) -> Result<BTreeSet<(String, Str
     };
     let doc: toml_edit::DocumentMut = text
         .parse()
-        .map_err(|e| Error::invalid(format!("rune.toml: {e}")))?;
+        .map_err(|e| Error::invalid(format!("abyssal.toml: {e}")))?;
     let apis: Vec<(String, String)> = doc
         .get("providers")
         .and_then(|p| p.get("list"))
@@ -57,7 +57,7 @@ fn counted_routes(store: &Path, settings: &Path) -> Result<BTreeSet<(String, Str
             Some((name, api.to_string()))
         })
         .collect();
-    let db = store.join("rune.db");
+    let db = store.join("abyssal.db");
     if apis.is_empty() || !db.is_file() {
         return Ok(routes);
     }

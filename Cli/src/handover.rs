@@ -1,4 +1,4 @@
-//! What one Rune process hands the next when it `exec`s a newer build of
+//! What one Abyssal process hands the next when it `exec`s a newer build of
 //! itself — the window carrying what was being typed, the host carrying the
 //! sessions it held open.
 //!
@@ -11,8 +11,8 @@
 //! it, so the contract is in one place and its tests pin it.
 //!
 //! A reader accepts its own format and the one the release before it wrote —
-//! that release is the one that hands over to this one. Rune 0.1.5 wrote no
-//! record, only a set of `RUNE_HANDOVER_*` variables ([`FORMAT`] − 1); they are
+//! that release is the one that hands over to this one. Abyssal 0.1.5 wrote no
+//! record, only a set of `ABYSSAL_HANDOVER_*` variables ([`FORMAT`] − 1); they are
 //! read here, once, into the same record. Any other format is refused rather
 //! than half-read: the process starts as if nothing were handed over and says
 //! so, because a guessed field is worse than a missing one.
@@ -29,11 +29,11 @@
 use serde::{Deserialize, Serialize};
 
 /// The variable the record travels in.
-pub const VAR: &str = "RUNE_HANDOVER";
+pub const VAR: &str = "ABYSSAL_HANDOVER";
 
 /// Private 0600 file fallback used when the encoded handover exceeds
 /// `MAX_ENV_BYTES` (prevents `E2BIG` past Linux's 128 KiB `MAX_ARG_STRLEN`).
-pub const FILE_VAR: &str = "RUNE_HANDOVER_FILE";
+pub const FILE_VAR: &str = "ABYSSAL_HANDOVER_FILE";
 const MAX_ENV_BYTES: usize = 16 * 1024;
 
 /// The format this build writes.
@@ -50,10 +50,10 @@ pub struct Handover {
     pub sessions: Vec<i64>,
     /// The background tasks of those sessions, the running ones with their
     /// terminals open across the exec — the successor takes them over, still
-    /// running (`runeengine::session::background`).
+    /// running (`abyssalengine::session::background`).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub tasks: Vec<runeengine::session::background::SessionTasks>,
-    /// What `rune -host` had read of its stdin and not yet run — the start of
+    pub tasks: Vec<abyssalengine::session::background::SessionTasks>,
+    /// What `abyss -host` had read of its stdin and not yet run — the start of
     /// a command still arriving. Its successor reads on from there.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub input: Vec<u8>,
@@ -69,7 +69,7 @@ pub struct Handover {
     /// bring the home up to its own build, so a session never loses its host
     /// — on any machine, with no copy of an older build kept anywhere.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub program: Option<runeengine::platform::Handed>,
+    pub program: Option<abyssalengine::platform::Handed>,
 }
 
 /// A session's ownership lock, open across the exec. The field keeps the name
@@ -78,7 +78,7 @@ pub struct Handover {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Owner {
     pub session: i64,
-    pub fd: runeengine::platform::Handed,
+    pub fd: abyssalengine::platform::Handed,
 }
 
 /// What a window was showing and holding.
@@ -151,7 +151,7 @@ impl Handover {
     /// Hand `self` to the program `command` will run: the record set, and every
     /// variable an older format used removed, so nothing stale rides along.
     /// Payloads larger than `MAX_ENV_BYTES` travel in a private 0600 file under
-    /// `<RUNE_HOME>/run/` to avoid `E2BIG` on `execve`.
+    /// `<ABYSSAL_HOME>/run/` to avoid `E2BIG` on `execve`.
     pub fn apply(&self, command: &mut std::process::Command) {
         for name in OLD {
             command.env_remove(name);
@@ -159,22 +159,25 @@ impl Handover {
         command.env_remove(FILE_VAR);
         let encoded = self.encode();
         if encoded.len() > MAX_ENV_BYTES {
-            if let Ok(home) = runeengine::store::Db::home_dir() {
+            if let Ok(home) = abyssalengine::store::Db::home_dir() {
                 let run_dir = home.join("run");
                 let _ = std::fs::create_dir_all(&run_dir);
                 let name = format!(
                     "handover-{}-{}.json",
                     std::process::id(),
-                    runeengine::tools::unique_persist_id(&run_dir, ".handover")
+                    abyssalengine::tools::unique_persist_id(&run_dir, ".handover")
                 );
                 let path = run_dir.join(name);
-                if runeengine::platform::open_private(&path, runeengine::platform::Private::New)
-                    .and_then(|mut f| {
-                        use std::io::Write;
-                        f.write_all(encoded.as_bytes())?;
-                        f.sync_all()
-                    })
-                    .is_ok()
+                if abyssalengine::platform::open_private(
+                    &path,
+                    abyssalengine::platform::Private::New,
+                )
+                .and_then(|mut f| {
+                    use std::io::Write;
+                    f.write_all(encoded.as_bytes())?;
+                    f.sync_all()
+                })
+                .is_ok()
                 {
                     command.env_remove(VAR);
                     command.env(FILE_VAR, path);
@@ -186,25 +189,25 @@ impl Handover {
     }
 }
 
-/// The variables Rune 0.1.5 handed over (format 1).
+/// The variables Abyssal 0.1.5 handed over (format 1).
 const OLD: [&str; 10] = [
-    "RUNE_HANDOVER_DRAFT",
-    "RUNE_HANDOVER_REQUEST_NEXT",
-    "RUNE_HANDOVER_INPUT",
-    "RUNE_HANDOVER_CURSOR",
-    "RUNE_HANDOVER_ATTACH",
-    "RUNE_HANDOVER_SCROLL",
-    "RUNE_HANDOVER_PANEL",
-    "RUNE_HANDOVER_PAGE",
-    "RUNE_HANDOVER_ROW",
-    "RUNE_HANDOVER_SESSIONS",
+    "ABYSSAL_HANDOVER_DRAFT",
+    "ABYSSAL_HANDOVER_REQUEST_NEXT",
+    "ABYSSAL_HANDOVER_INPUT",
+    "ABYSSAL_HANDOVER_CURSOR",
+    "ABYSSAL_HANDOVER_ATTACH",
+    "ABYSSAL_HANDOVER_SCROLL",
+    "ABYSSAL_HANDOVER_PANEL",
+    "ABYSSAL_HANDOVER_PAGE",
+    "ABYSSAL_HANDOVER_ROW",
+    "ABYSSAL_HANDOVER_SESSIONS",
 ];
 
 /// The window's loop guard of format 1, set on every window exec.
 const OLD_CHAIN: [&str; 3] = [
-    "RUNE_CLI_HANDOVER_ACTIVE",
-    "RUNE_CLI_HANDOVER_COUNT",
-    "RUNE_CLI_HANDOVER_TIME",
+    "ABYSSAL_CLI_HANDOVER_ACTIVE",
+    "ABYSSAL_CLI_HANDOVER_COUNT",
+    "ABYSSAL_CLI_HANDOVER_TIME",
 ];
 
 /// Take what this process was handed — and clear it from the environment, so
@@ -268,7 +271,7 @@ pub fn take() -> Result<Option<Handover>, Refused> {
 /// The program of the build that handed this process over, read without
 /// taking the record — asked when the home could not be brought up to this
 /// build, before anything else was taken.
-pub fn way_home() -> Option<runeengine::platform::Handed> {
+pub fn way_home() -> Option<abyssalengine::platform::Handed> {
     match read_env_or_file(|name| std::env::var(name).ok(), false) {
         Ok(Some(handed)) => handed.program,
         _ => None,
@@ -276,12 +279,12 @@ pub fn way_home() -> Option<runeengine::platform::Handed> {
 }
 
 /// Become the program `command` names, handing it `record` and the way back
-/// to this build. The one way a Rune process `exec`s a newer build of itself
+/// to this build. The one way a Abyssal process `exec`s a newer build of itself
 /// (a window, a session host, the picker). Returns only when the exec failed.
 pub fn exec(mut record: Handover, command: &mut std::process::Command) -> std::io::Error {
-    record.program = runeengine::platform::own_program().ok();
+    record.program = abyssalengine::platform::own_program().ok();
     record.apply(command);
-    let error = runeengine::platform::replace_process(command, None);
+    let error = abyssalengine::platform::replace_process(command, None);
     if let Some(program) = record.program {
         program.close();
     }
@@ -320,37 +323,37 @@ fn current(text: &str) -> Result<Handover, Refused> {
     }
 }
 
-/// What Rune 0.1.5 handed over, read into a record. Its values were written by
+/// What Abyssal 0.1.5 handed over, read into a record. Its values were written by
 /// that build's own code, so a value that does not parse is left out — exactly
 /// as 0.1.5 itself read them.
 fn format_1(get: impl Fn(&str) -> Option<String>) -> Option<Handover> {
-    let sessions: Vec<i64> = get("RUNE_HANDOVER_SESSIONS")
+    let sessions: Vec<i64> = get("ABYSSAL_HANDOVER_SESSIONS")
         .map(|list| list.split(',').filter_map(|id| id.parse().ok()).collect())
         .unwrap_or_default();
-    let input = get("RUNE_HANDOVER_INPUT");
-    let panel = get("RUNE_HANDOVER_PANEL");
-    let draft = get("RUNE_HANDOVER_DRAFT");
-    let request_next = get("RUNE_HANDOVER_REQUEST_NEXT").and_then(|n| n.parse().ok());
+    let input = get("ABYSSAL_HANDOVER_INPUT");
+    let panel = get("ABYSSAL_HANDOVER_PANEL");
+    let draft = get("ABYSSAL_HANDOVER_DRAFT");
+    let request_next = get("ABYSSAL_HANDOVER_REQUEST_NEXT").and_then(|n| n.parse().ok());
     let window = (input.is_some() || panel.is_some() || draft.is_some() || request_next.is_some())
         .then(|| Window {
             draft,
             request_next: request_next.unwrap_or(0),
-            cursor: get("RUNE_HANDOVER_CURSOR")
+            cursor: get("ABYSSAL_HANDOVER_CURSOR")
                 .and_then(|n| n.parse().ok())
                 .unwrap_or(0),
             input: input.unwrap_or_default(),
-            attached: get("RUNE_HANDOVER_ATTACH")
+            attached: get("ABYSSAL_HANDOVER_ATTACH")
                 .map(|paths| paths.split(":::").map(String::from).collect())
                 .unwrap_or_default(),
-            scroll: get("RUNE_HANDOVER_SCROLL")
+            scroll: get("ABYSSAL_HANDOVER_SCROLL")
                 .and_then(|n| n.parse().ok())
                 .unwrap_or(0),
             panel: panel.and_then(|panel| match panel.as_str() {
                 "settings" => Some(Panel::Settings {
-                    page: get("RUNE_HANDOVER_PAGE")
+                    page: get("ABYSSAL_HANDOVER_PAGE")
                         .and_then(|page| serde_json::from_str(&page).ok())
                         .unwrap_or(serde_json::Value::Null),
-                    row: get("RUNE_HANDOVER_ROW")
+                    row: get("ABYSSAL_HANDOVER_ROW")
                         .and_then(|n| n.parse().ok())
                         .unwrap_or(0),
                 }),
@@ -359,10 +362,10 @@ fn format_1(get: impl Fn(&str) -> Option<String>) -> Option<Handover> {
                 _ => None,
             }),
             chain: Chain {
-                count: get("RUNE_CLI_HANDOVER_COUNT")
+                count: get("ABYSSAL_CLI_HANDOVER_COUNT")
                     .and_then(|n| n.parse().ok())
                     .unwrap_or(0),
-                at: get("RUNE_CLI_HANDOVER_TIME")
+                at: get("ABYSSAL_CLI_HANDOVER_TIME")
                     .and_then(|n| n.parse().ok())
                     .unwrap_or(0),
             },
@@ -410,25 +413,25 @@ mod tests {
         }
     }
 
-    /// What Rune 0.1.5 set on a window exec, byte for byte — the handover this
+    /// What Abyssal 0.1.5 set on a window exec, byte for byte — the handover this
     /// build receives when it is installed over 0.1.5.
     #[test]
     fn a_window_handed_over_by_0_1_5_reads_whole() {
         let handed = read(env(&[
             (
-                "RUNE_HANDOVER_REQUEST_NEXT",
+                "ABYSSAL_HANDOVER_REQUEST_NEXT",
                 &((42u64 << 32) | 7).to_string(),
             ),
-            ("RUNE_HANDOVER_INPUT", "half a ✓ prompt"),
-            ("RUNE_HANDOVER_CURSOR", "7"),
-            ("RUNE_HANDOVER_ATTACH", "/w/a.png:::/w/b.rs"),
-            ("RUNE_HANDOVER_SCROLL", "12"),
-            ("RUNE_HANDOVER_PANEL", "settings"),
-            ("RUNE_HANDOVER_PAGE", "\"Connections\""),
-            ("RUNE_HANDOVER_ROW", "3"),
-            ("RUNE_CLI_HANDOVER_ACTIVE", "1"),
-            ("RUNE_CLI_HANDOVER_COUNT", "1"),
-            ("RUNE_CLI_HANDOVER_TIME", "1791000000"),
+            ("ABYSSAL_HANDOVER_INPUT", "half a ✓ prompt"),
+            ("ABYSSAL_HANDOVER_CURSOR", "7"),
+            ("ABYSSAL_HANDOVER_ATTACH", "/w/a.png:::/w/b.rs"),
+            ("ABYSSAL_HANDOVER_SCROLL", "12"),
+            ("ABYSSAL_HANDOVER_PANEL", "settings"),
+            ("ABYSSAL_HANDOVER_PAGE", "\"Connections\""),
+            ("ABYSSAL_HANDOVER_ROW", "3"),
+            ("ABYSSAL_CLI_HANDOVER_ACTIVE", "1"),
+            ("ABYSSAL_CLI_HANDOVER_COUNT", "1"),
+            ("ABYSSAL_CLI_HANDOVER_TIME", "1791000000"),
         ]))
         .unwrap()
         .unwrap();
@@ -441,10 +444,10 @@ mod tests {
         );
     }
 
-    /// What Rune 0.1.5 set on a session host's exec.
+    /// What Abyssal 0.1.5 set on a session host's exec.
     #[test]
     fn a_host_handed_over_by_0_1_5_reads_whole() {
-        let handed = read(env(&[("RUNE_HANDOVER_SESSIONS", "535,536,x")]))
+        let handed = read(env(&[("ABYSSAL_HANDOVER_SESSIONS", "535,536,x")]))
             .unwrap()
             .unwrap();
         assert_eq!(handed.sessions, [535, 536]);
@@ -453,7 +456,7 @@ mod tests {
     }
 
     /// A descriptor number as the record carries it.
-    fn handed(number: i32) -> runeengine::platform::Handed {
+    fn handed(number: i32) -> abyssalengine::platform::Handed {
         serde_json::from_value(serde_json::json!(number)).unwrap()
     }
 
@@ -468,23 +471,23 @@ mod tests {
                 ..window()
             }),
             sessions: vec![1, 9],
-            tasks: vec![runeengine::session::background::SessionTasks {
+            tasks: vec![abyssalengine::session::background::SessionTasks {
                 session: 9,
-                tasks: vec![runeengine::session::background::HandedTask {
-                    info: runeengine::session::background::BackgroundTaskInfo {
+                tasks: vec![abyssalengine::session::background::HandedTask {
+                    info: abyssalengine::session::background::BackgroundTaskInfo {
                         task_id: "bg_abc".into(),
                         pid: 4242,
                         command: "npm run dev".into(),
-                        out_file: "/home/me/.rune/projects/p/sessions/9/tools_result/terminal_use/bg_abc.txt".into(),
+                        out_file: "/home/me/.abyssal/projects/p/sessions/9/tools_result/terminal_use/bg_abc.txt".into(),
                         started_at: 1,
-                        status: runeengine::session::background::BackgroundTaskStatus::Running,
+                        status: abyssalengine::session::background::BackgroundTaskStatus::Running,
                         surfaced: false,
                         answered: false,
                         capture_note: None,
                         tail: String::new(),
                         screen: None,
                         reported: None,
-                        log_position: Some(runeengine::session::background_log::Position { stable: 1000, end: 1234 }),
+                        log_position: Some(abyssalengine::session::background_log::Position { stable: 1000, end: 1234 }),
                         waiting: None,
                         tree: None,
                     },
@@ -537,7 +540,7 @@ mod tests {
             ..Handover::default()
         }
         .encode();
-        let handed = read(env(&[(VAR, &mine), ("RUNE_HANDOVER_SESSIONS", "4")]))
+        let handed = read(env(&[(VAR, &mine), ("ABYSSAL_HANDOVER_SESSIONS", "4")]))
             .unwrap()
             .unwrap();
         assert_eq!(handed.sessions, [3]);
@@ -557,13 +560,13 @@ mod tests {
     #[test]
     fn writing_the_record_drops_the_old_variables() {
         let mut command = std::process::Command::new("true");
-        command.env("RUNE_HANDOVER_INPUT", "stale");
+        command.env("ABYSSAL_HANDOVER_INPUT", "stale");
         Handover::default().apply(&mut command);
         let set: HashMap<_, _> = command
             .get_envs()
             .map(|(k, v)| (k.to_string_lossy().into_owned(), v.map(|v| v.to_owned())))
             .collect();
-        assert_eq!(set.get("RUNE_HANDOVER_INPUT"), Some(&None), "removed");
+        assert_eq!(set.get("ABYSSAL_HANDOVER_INPUT"), Some(&None), "removed");
         assert!(set.get(VAR).is_some_and(Option::is_some));
     }
 }

@@ -1,7 +1,7 @@
 //! JSONL and per-session directory storage — the codex-style source of truth.
 //!
 //! Structure:
-//! ~/.rune/
+//! ~/.atoryn/abyssal/
 //!   └── projects/
 //!         └── {project folder}/          (see `crate::project`)
 //!               └── sessions/
@@ -34,7 +34,7 @@ use crate::error::Result;
 pub const COMPOSER: &str = "composer.json";
 
 /// A whole-file record as a person reads it: indented, ending in a newline.
-/// The `.jsonl` files keep one record per line; a file Rune writes whole
+/// The `.jsonl` files keep one record per line; a file Abyssal writes whole
 /// (`meta.json`, `composer.json`, the drafts) is one object laid out.
 pub fn pretty(value: &impl Serialize) -> crate::error::Result<Vec<u8>> {
     let mut bytes = serde_json::to_vec_pretty(value)?;
@@ -1159,7 +1159,7 @@ mod tests {
     /// files a session before its first write.
     fn store(tag: &str) -> (JsonlStore, PathBuf) {
         let root = std::env::temp_dir()
-            .join("rune-jsonl")
+            .join("abyss-jsonl")
             .join(format!("{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("run")).unwrap();

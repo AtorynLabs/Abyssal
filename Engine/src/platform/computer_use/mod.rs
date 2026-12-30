@@ -1639,7 +1639,7 @@ mod tests {
 
     #[test]
     fn png_dimensions_reads_valid_ihdr_header() {
-        let path = std::env::temp_dir().join(format!("rune-png-test-{}.png", std::process::id()));
+        let path = std::env::temp_dir().join(format!("abyss-png-test-{}.png", std::process::id()));
         let mut bytes = vec![0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a];
         bytes.extend_from_slice(&13u32.to_be_bytes());
         bytes.extend_from_slice(b"IHDR");
@@ -1810,8 +1810,8 @@ mod tests {
             println!("skipping CDP E2E test: no Chrome/Chromium/Edge binary installed");
             return;
         };
-        let html = "data:text/html,<html><head><title>Rune%20CDP%20E2E</title></head><body>\
-            <h1>Rune%20Option%201%20Harness</h1>\
+        let html = "data:text/html,<html><head><title>Abyssal%20CDP%20E2E</title></head><body>\
+            <h1>Abyssal%20Option%201%20Harness</h1>\
             <label%20for='user'>Username</label><input%20id='user'%20type='text'%20value=''>\
             <select%20id='plan'><option%20value='free'>Free</option><option%20value='pro'>Pro</option></select>\
             <button%20id='go'%20onclick=\"document.getElementById('out').textContent='SUBMITTED:'+document.getElementById('user').value+':'+document.getElementById('plan').value;document.title='Submitted%20OK';\">Submit%20Form</button>\
@@ -1863,7 +1863,7 @@ mod tests {
                 "fill",
                 Some(input_idx),
                 None,
-                Some("AtorynRune"),
+                Some("AtorynAbyssal"),
                 None,
                 None,
                 None,
@@ -1909,14 +1909,14 @@ mod tests {
             let snap2 = browser_snapshot(Some(port), tab_id.as_deref())?;
             assert_eq!(snap2.title, "Submitted OK");
             assert!(
-                snap2.text_excerpt.contains("SUBMITTED:AtorynRune:pro"),
+                snap2.text_excerpt.contains("SUBMITTED:AtorynAbyssal:pro"),
                 "DOM mutation must be reflected in snapshot text: {}",
                 snap2.text_excerpt
             );
 
             // 4. Background CDP screenshot
             let shot_path =
-                std::env::temp_dir().join(format!("rune-cdp-e2e-{}.png", std::process::id()));
+                std::env::temp_dir().join(format!("abyssal-cdp-e2e-{}.png", std::process::id()));
             let cap = browser_screenshot(Some(port), tab_id.as_deref(), &shot_path)?;
             assert!(!cap.focus_changed, "CDP screenshot must never steal focus");
             assert_eq!(cap.delivery, "cdp_background");
@@ -1934,7 +1934,7 @@ window.addEventListener('mouseup',()=>{down=false;});\
             let nav_c = browser_navigate(Some(port), tab_id.as_deref(), canvas_html)?;
             assert!(nav_c.verified, "canvas page navigation must verify");
             let c_shot =
-                std::env::temp_dir().join(format!("rune-cdp-canvas-{}.png", std::process::id()));
+                std::env::temp_dir().join(format!("abyssal-cdp-canvas-{}.png", std::process::id()));
             let _ = browser_screenshot(Some(port), tab_id.as_deref(), &c_shot)?;
             let drag_rep = browser_action(
                 Some(port),
@@ -2006,7 +2006,7 @@ window.addEventListener('mouseup',()=>{down=false;});\
 
         // 1. Full desktop screenshot must NOT change active window focus (or must report honest
         // screen-lock refusal when KScreenLocker is active).
-        let shot = std::env::temp_dir().join(format!("rune-cu-live-{}.png", std::process::id()));
+        let shot = std::env::temp_dir().join(format!("abyssal-cu-live-{}.png", std::process::id()));
         match capture_window_png(None, &shot) {
             Ok(cap) => {
                 assert!(
@@ -2091,7 +2091,7 @@ window.addEventListener('mouseup',()=>{down=false;});\
 
         // 3. Visible Chrome window controlled 100% via background CDP
         if find_chrome_binary().is_some() {
-            let html = "data:text/html,<html><head><title>Rune%20Live%20Visible%20CDP</title></head>\
+            let html = "data:text/html,<html><head><title>Abyssal%20Live%20Visible%20CDP</title></head>\
                 <body><input%20id='box'%20value='init'><button%20id='b'%20onclick=\"document.title='LIVE_CDP_OK:'+document.getElementById('box').value\">Go</button></body></html>";
             let rep = launch_chrome(None, false, Some(html), None, false)
                 .expect("launch visible Chrome with CDP");
@@ -2140,8 +2140,8 @@ window.addEventListener('mouseup',()=>{down=false;});\
             )
             .expect("click");
             assert_eq!(click_res.title, "LIVE_CDP_OK:VisibleZeroSteal");
-            let cdp_shot =
-                std::env::temp_dir().join(format!("rune-cu-live-cdp-{}.png", std::process::id()));
+            let cdp_shot = std::env::temp_dir()
+                .join(format!("abyssal-cu-live-cdp-{}.png", std::process::id()));
             let cdp_cap =
                 browser_screenshot(Some(port), rep.tab_id.as_deref(), &cdp_shot).expect("cdp shot");
             assert!(!cdp_cap.focus_changed);

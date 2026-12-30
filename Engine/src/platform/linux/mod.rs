@@ -109,7 +109,7 @@ pub(in crate::platform) fn claim_terminal() -> io::Result<()> {
 
 /// What a placed child does to itself between `fork` and `exec`, after it
 /// left its session: Landlock, then — unless its confinement grants local
-/// services — seccomp: its connections supervised by Rune (`services`), its
+/// services — seccomp: its connections supervised by Abyssal (`services`), its
 /// listener handed over before `exec`; or, where this kernel cannot
 /// supervise, every Unix socket refused. Bare syscalls only.
 pub(in crate::platform) struct ChildSteps {
@@ -118,7 +118,7 @@ pub(in crate::platform) struct ChildSteps {
     supervised: Option<(seccomp::Supervised, services::Handoff)>,
 }
 
-/// Rune's side of [`ChildSteps`], once the child is started: the supervisor
+/// Abyssal's side of [`ChildSteps`], once the child is started: the supervisor
 /// of its connections.
 pub(in crate::platform) struct Watch {
     supervised: Option<(std::sync::Arc<services::Rules>, services::Taker)>,

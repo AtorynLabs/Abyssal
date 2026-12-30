@@ -545,9 +545,9 @@ mod tests {
         panic::lock(&runtime.settings).providers.list.push(config);
         // The empty answer below is retried in production; this test is about
         // what a title is made of, so one attempt each.
-        let home = std::env::temp_dir().join(format!("rune-title-{}", std::process::id()));
+        let home = std::env::temp_dir().join(format!("abyss-title-{}", std::process::id()));
         std::fs::create_dir_all(&home).unwrap();
-        std::fs::write(home.join("rune.toml"), "[retry]\nmax_attempts = 0\n").unwrap();
+        std::fs::write(home.join("abyssal.toml"), "[retry]\nmax_attempts = 0\n").unwrap();
         panic::lock(&runtime.settings)
             .config
             .store(crate::settings::configuration::Configuration::load(&home).unwrap());
@@ -609,12 +609,12 @@ mod tests {
     #[test]
     fn sanitize_title_strips_quotes_prefixes_and_markdown() {
         assert_eq!(
-            sanitize_title("\"Rune UI & Architecture\""),
-            "Rune UI & Architecture"
+            sanitize_title("\"Abyssal UI & Architecture\""),
+            "Abyssal UI & Architecture"
         );
         assert_eq!(
-            sanitize_title("**Title: Rune UI & Architecture.**"),
-            "Rune UI & Architecture"
+            sanitize_title("**Title: Abyssal UI & Architecture.**"),
+            "Abyssal UI & Architecture"
         );
         assert_eq!(
             sanitize_title("title: Refactor Login Form"),

@@ -123,8 +123,8 @@ pub enum Drain {
 pub enum Origin {
     /// A steer the user typed.
     User,
-    /// A notification Rune raised (a background task ended).
-    Rune,
+    /// A notification Abyssal raised (a background task ended).
+    Abyssal,
 }
 
 /// Who may start work on a session, and what is waiting for the work in
@@ -230,7 +230,7 @@ pub struct SessionState {
     pub tasks: Arc<crate::tasks::Tasks>,
     scratch: PathBuf,
     /// Where this session's confinement records what it leaves on disk
-    /// (`sandbox::grants_ledger`), in Rune's home.
+    /// (`sandbox::grants_ledger`), in Abyssal's home.
     grants_ledger: PathBuf,
     /// The question a confined command's connection to a program outside
     /// the workspace puts to the person ([`services_door`]).
@@ -280,7 +280,7 @@ pub struct SessionState {
     pub(crate) refused_servers: Mutex<Vec<(String, Vec<PathBuf>)>>,
     /// Set to stop the running turn. Cleared when the next one starts.
     pub cancel: Arc<AtomicBool>,
-    /// Who asked for the cancellation: the stop key, a window leaving, Rune
+    /// Who asked for the cancellation: the stop key, a window leaving, Abyssal
     /// shutting down. A cancel used to leave no trace, so a summary that
     /// stopped in the middle said only "cancelled" (owner, 2026-11-07).
     cancel_reason: std::sync::Mutex<String>,
@@ -369,7 +369,7 @@ impl SessionState {
             roots: n.capabilities.package_roots(),
             local_services: n.local_services,
         };
-        // Rune's home: the store's root.
+        // Abyssal's home: the store's root.
         let grants_ledger = crate::sandbox::grants_ledger(panic::lock(&n.db).jsonl.root());
         let cancel = Arc::new(AtomicBool::new(false));
         let (ask_service, door) = services_door(&n, &cancel);
@@ -572,7 +572,7 @@ impl SessionState {
     /// Union the project's standing grants from the database into the live reach
     /// set, and rebuild both confinements if anything new arrived.
     ///
-    /// Additive only, deliberately. A grant another Rune process persisted must
+    /// Additive only, deliberately. A grant another Abyssal process persisted must
     /// take effect here without a restart — the user answered "always allow" in
     /// one window and the answer belongs to every window on this project. It
     /// never removes a path: a path currently held by a one-call widening would
@@ -795,7 +795,7 @@ impl SessionState {
             // while still letting the compact worker exit cleanly.
             if let Some(handle) = job.handle {
                 let _ = std::thread::Builder::new()
-                    .name("rune-compact-reap".into())
+                    .name("abyss-compact-reap".into())
                     .spawn(move || {
                         let _ = handle.join();
                     });
@@ -1033,19 +1033,19 @@ impl SessionState {
         admission.queue = queued;
     }
 
-    /// How many characters of Rune's own notifications wait unread in the
+    /// How many characters of Abyssal's own notifications wait unread in the
     /// queue: what the next request carries already, so a notification raised
     /// now spends less of the output ceiling (`background_report`).
     pub fn queued_from_rune(&self) -> usize {
         panic::lock(&self.admission)
             .queue
             .iter()
-            .filter(|queued| queued.origin == Origin::Rune)
+            .filter(|queued| queued.origin == Origin::Abyssal)
             .map(|queued| queued.text.chars().count())
             .sum()
     }
 
-    /// Take a notification of Rune's back out of the queue while it still
+    /// Take a notification of Abyssal's back out of the queue while it still
     /// waits there unread — the first one whose text is `text` — because
     /// what it said is over (a wait answered or ended) or a result said it
     /// already. Whether it was still there.
@@ -1054,7 +1054,7 @@ impl SessionState {
         let found = admission
             .queue
             .iter()
-            .position(|queued| queued.origin == Origin::Rune && queued.text == text);
+            .position(|queued| queued.origin == Origin::Abyssal && queued.text == text);
         found.map(|at| admission.queue.remove(at)).is_some()
     }
 
@@ -1416,13 +1416,13 @@ mod tests {
 
     /// A real engine and one open session over a throwaway home.
     fn open(name: &str) -> (crate::engine::Engine, Arc<SessionState>, PathBuf) {
-        let base = std::env::temp_dir().join(format!("rune-sbx-{name}-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("abyssal-sbx-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let project = base.join("project");
         std::fs::create_dir_all(&project).unwrap();
         let provider = Arc::new(crate::provider::scripted::Scripted::new(Vec::new()));
-        let cfg =
-            crate::engine::Config::at(base.join("rune.db"), base.join("data"), provider).unwrap();
+        let cfg = crate::engine::Config::at(base.join("abyssal.db"), base.join("data"), provider)
+            .unwrap();
         let (mut engine, _events) = crate::engine::Engine::start(cfg).unwrap();
         let state = engine.open(project.to_str().unwrap()).unwrap().state;
         (engine, state, base)

@@ -19,12 +19,12 @@
 //!
 //! What is not repeated is what cannot change by repeating: a cut-off answer
 //! (`Incomplete`), a request longer than the context (`ContextOverflow` — the
-//! turn compacts instead), and Rune's own refusals of a request it could not
+//! turn compacts instead), and Abyssal's own refusals of a request it could not
 //! even build (`Invalid`, `NotFound`).
 //!
 //! # The server's own `Retry-After` is not read
 //!
-//! Rune's curve alone decides every wait (owner, 2026-10-08). It used to win
+//! Abyssal's curve alone decides every wait (owner, 2026-10-08). It used to win
 //! whenever a server asked for longer, and a gateway answering 503 with
 //! `Retry-After: 1800` then froze a turn for thirty minutes on its first retry
 //! — twice in one day, ended only by switching the model by hand.
@@ -540,11 +540,11 @@ mod tests {
     /// A home whose curve is milliseconds, so a test that lets the loop wait
     /// spends no real time on it; the policy under test is the same.
     fn home(tag: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("rune-retry-{tag}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("abyss-retry-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
-            dir.join("rune.toml"),
+            dir.join("abyssal.toml"),
             "[retry]\ninitial_delay = \"1ms\"\nmax_delay = \"3ms\"\n",
         )
         .unwrap();
@@ -554,7 +554,7 @@ mod tests {
     fn shared_in(dir: &std::path::Path, secrets: &str) -> Arc<Mutex<Settings>> {
         crate::settings::secrets::write_store(dir, secrets);
         Arc::new(Mutex::new(
-            Settings::load(dir, &dir.join("rune.db")).unwrap(),
+            Settings::load(dir, &dir.join("abyssal.db")).unwrap(),
         ))
     }
 
@@ -566,11 +566,11 @@ mod tests {
     /// and the call succeeds on the second without the user doing anything.
     #[test]
     fn a_spent_key_hands_over_and_the_next_one_answers() {
-        let dir = std::env::temp_dir().join(format!("rune-retry-handover-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("abyss-retry-handover-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
-            dir.join("rune.toml"),
+            dir.join("abyssal.toml"),
             "[retry]\ninitial_delay = \"1ms\"\nmax_delay = \"3ms\"\nmax_attempts = 3\nattempts_per_key = 1\n",
         )
         .unwrap();
@@ -615,11 +615,11 @@ mod tests {
     /// to the first key again while the global budget lasts (owner, 2026-11-07).
     #[test]
     fn every_key_spends_its_own_allowance_before_the_ring_wraps() {
-        let dir = std::env::temp_dir().join(format!("rune-retry-rounds-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("abyss-retry-rounds-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
-            dir.join("rune.toml"),
+            dir.join("abyssal.toml"),
             "[retry]\ninitial_delay = \"1ms\"\nmax_delay = \"3ms\"\nmax_attempts = 6\nattempts_per_key = 2\n",
         )
         .unwrap();
@@ -657,11 +657,11 @@ mod tests {
     /// from into a hard failure.
     #[test]
     fn a_rotation_answers_even_when_the_new_order_cannot_be_written_down() {
-        let dir = std::env::temp_dir().join(format!("rune-retry-readonly-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("abyss-retry-readonly-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
-            dir.join("rune.toml"),
+            dir.join("abyssal.toml"),
             "[retry]\ninitial_delay = \"1ms\"\nmax_delay = \"3ms\"\nmax_attempts = 3\nattempts_per_key = 1\n",
         )
         .unwrap();
@@ -967,11 +967,11 @@ mod tests {
 
     #[test]
     fn carry_scope_preserves_attempt_count_remaining_wait_and_backoff_curve() {
-        let dir = std::env::temp_dir().join(format!("rune-retry-carry-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("abyss-retry-carry-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
-            dir.join("rune.toml"),
+            dir.join("abyssal.toml"),
             "[retry]\ninitial_delay = \"40ms\"\nmax_delay = \"200ms\"\nmax_attempts = 2\nattempts_per_key = 10\n",
         )
         .unwrap();

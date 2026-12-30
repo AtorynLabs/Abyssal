@@ -1,4 +1,4 @@
-//! One scoped catalog for Rune tools, portable workflows and MCP capabilities.
+//! One scoped catalog for Abyssal tools, portable workflows and MCP capabilities.
 #[path = "Auth.rs"]
 pub mod auth;
 #[path = "Config.rs"]
@@ -303,7 +303,9 @@ impl Capabilities {
         let connection = panic::lock(&self.connections)
             .get(id)
             .cloned()
-            .ok_or_else(|| Error::tool("MCP server is not connected; use Rune's MCP controls"))?;
+            .ok_or_else(|| {
+                Error::tool("MCP server is not connected; use Abyssal's MCP controls")
+            })?;
         let settings = config::Settings::from_config(&Configuration::load(&self.home)?)?;
         let current = settings
             .resolve_servers(&self.project)?
@@ -315,7 +317,7 @@ impl Capabilities {
             })
         {
             return Err(Error::Denied(
-                "MCP definition changed or was revoked; reconnect through Rune".into(),
+                "MCP definition changed or was revoked; reconnect through Abyssal".into(),
             ));
         }
         Ok(connection)
@@ -546,7 +548,7 @@ impl Capabilities {
             .join("/");
         let Some(text) = product::document(&name) else {
             return Err(Error::NotFound(format!(
-                "{name} is not a file of Rune's official help — its topics are listed in SKILL.md"
+                "{name} is not a file of Abyssal's official help — its topics are listed in SKILL.md"
             )));
         };
         if std::fs::read(path).ok().as_deref() != Some(text.as_bytes()) {
@@ -585,8 +587,29 @@ impl Capabilities {
 
     pub fn close(&self, registry: &crate::tools::Registry) {
         let ids: Vec<_> = panic::lock(&self.connections).keys().cloned().collect();
-        for id in ids {
-            self.disconnect(&id, registry);
+        if ids.len() <= 1 {
+            for id in ids {
+                self.disconnect(&id, registry);
+            }
+        } else {
+            let removed: Vec<_> = {
+                let mut conns = panic::lock(&self.connections);
+                let mut out = Vec::with_capacity(ids.len());
+                for id in &ids {
+                    if let Some(conn) = conns.remove(id) {
+                        out.push(conn);
+                    }
+                }
+                out
+            };
+            for id in &ids {
+                registry.remove_server(&mcp::tool_prefix(id));
+            }
+            std::thread::scope(|s| {
+                for conn in &removed {
+                    s.spawn(move || conn.stop());
+                }
+            });
         }
         panic::lock(&self.logins).clear();
     }
@@ -608,7 +631,7 @@ impl Capabilities {
 
     /// The bytes of `path` when it names a registered skill's `SKILL.md`, read
     /// only if they are still the revision that was registered — the text a
-    /// skill instructs with is the text Rune vetted. A whole read is recorded
+    /// skill instructs with is the text Abyssal vetted. A whole read is recorded
     /// (see [`Inner::loaded`]). `None` for any other path.
     pub fn read_skill(&self, path: &str, whole: bool) -> Result<Option<Vec<u8>>> {
         let path = if Path::new(path).is_absolute() {

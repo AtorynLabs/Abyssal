@@ -1,4 +1,4 @@
-//! Kernel confinement of the commands Rune starts on macOS: Seatbelt.
+//! Kernel confinement of the commands Abyssal starts on macOS: Seatbelt.
 //!
 //! What a confined command may reach is the sandbox's decision
 //! (`sandbox::Policy`); this file is how macOS holds it — a Seatbelt profile
@@ -212,7 +212,7 @@ impl Confinement {
         } else {
             let said = String::from_utf8_lossy(&output.stderr);
             Err(format!(
-                "this macOS refused Rune's Seatbelt profile: {}",
+                "this macOS refused Abyssal's Seatbelt profile: {}",
                 said.trim()
             ))
         }
@@ -374,7 +374,7 @@ mod tests {
     use super::*;
 
     fn scratch(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("rune-seatbelt-{tag}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("abyss-seatbelt-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir.canonicalize().unwrap()
@@ -471,7 +471,7 @@ mod tests {
     #[test]
     fn a_project_that_cannot_be_granted_is_no_confinement() {
         let unconfined = Confinement::build(Grants {
-            project: Path::new("/nonexistent-rune-project"),
+            project: Path::new("/nonexistent-abyssal-project"),
             ledger: None,
             reads: &[],
             writes: &[],

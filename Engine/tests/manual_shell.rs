@@ -1,6 +1,6 @@
 //! Human shell submissions use real tools, PTYs, admission and storage. Only
 //! the provider is scripted: no account, network request or live home is used.
-use runeengine::{
+use abyssalengine::{
     engine::{Config, Engine},
     proto::{Decision, StopReason},
     provider::{Chunk, Flow, Provider, Request},
@@ -28,7 +28,7 @@ impl Provider for Probe {
         &self,
         request: &Request,
         sink: &mut dyn FnMut(Chunk) -> Flow,
-    ) -> runeengine::Result<()> {
+    ) -> abyssalengine::Result<()> {
         let mut seen = self.seen.lock().unwrap();
         let index = seen.len();
         seen.push(request.clone());
@@ -56,7 +56,7 @@ impl Provider for DenyingTerminal {
         &self,
         request: &Request,
         sink: &mut dyn FnMut(Chunk) -> Flow,
-    ) -> runeengine::Result<()> {
+    ) -> abyssalengine::Result<()> {
         let mut requests = self.requests.lock().unwrap();
         let main_before = requests
             .iter()
@@ -109,10 +109,10 @@ fn harness(label: &str, tool: bool) -> Harness {
     let root = std::env::temp_dir().join(format!("manual-shell-{}-{label}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("project")).unwrap();
-    let project = runeengine::platform::canonical(&root.join("project")).unwrap();
+    let project = abyssalengine::platform::canonical(&root.join("project")).unwrap();
     let home = root.join("home");
-    runeengine::testing::posix_shell_for_tests(&home);
-    runeengine::settings::configuration::Configuration::edit(
+    abyssalengine::testing::posix_shell_for_tests(&home);
+    abyssalengine::settings::configuration::Configuration::edit(
         &home,
         Some("sanitizer.enabled"),
         Some(json!(false)),
@@ -124,7 +124,7 @@ fn harness(label: &str, tool: bool) -> Harness {
         seen: Mutex::new(Vec::new()),
         tool,
     });
-    let config = Config::at(root.join("rune.db"), home, probe.clone()).unwrap();
+    let config = Config::at(root.join("abyssal.db"), home, probe.clone()).unwrap();
     let (mut engine, events) = Engine::start(config).unwrap();
     let session = engine.open(project.to_str().unwrap()).unwrap().id();
     Harness {
@@ -271,7 +271,7 @@ fn manual_multiline_executes_each_line_and_exposes_the_same_script_and_result_to
         })
         .unwrap();
     assert!(result.0, "{}", result.1);
-    let body = runeengine::tools::notice::split(result.1).rest;
+    let body = abyssalengine::tools::notice::split(result.1).rest;
     assert_eq!(body.lines().collect::<Vec<_>>(), ["tes", "tes2", "tes3"]);
     let seen = h.probe.seen.lock().unwrap();
     let transcript = seen[0]
@@ -506,9 +506,10 @@ fn recovery_of_pending_manual_submission_stores_it_without_executing() {
     let mut h = harness("recover-no-execution", false);
     let marker = h.project.join("must-not-exist.txt");
     let database =
-        runeengine::store::Db::open(&h.root.join("rune.db"), Duration::from_secs(30)).unwrap();
-    let composer = runeengine::store::composer::Composer {
-        pending: vec![runeengine::store::composer::PendingPrompt {
+        abyssalengine::store::Db::open(&h.root.join("abyssal.db"), Duration::from_secs(30))
+            .unwrap();
+    let composer = abyssalengine::store::composer::Composer {
+        pending: vec![abyssalengine::store::composer::PendingPrompt {
             manual_shell: true,
             id: 777,
             message_id: None,
@@ -523,7 +524,8 @@ fn recovery_of_pending_manual_submission_stores_it_without_executing() {
     assert!(!marker.exists());
     assert!(h.probe.seen.lock().unwrap().is_empty());
     let database =
-        runeengine::store::Db::open(&h.root.join("rune.db"), Duration::from_secs(30)).unwrap();
+        abyssalengine::store::Db::open(&h.root.join("abyssal.db"), Duration::from_secs(30))
+            .unwrap();
     let history = database.history(h.session).unwrap();
     assert_eq!(history.len(), 1);
     assert!(history[0].manual_shell);
@@ -571,7 +573,7 @@ fn ordinary_prompts_containing_bang_never_execute_as_manual_commands() {
 #[test]
 fn a_manual_command_yielding_to_background_is_not_relaunched_before_the_ai_responds() {
     let mut h = harness("background", false);
-    runeengine::settings::configuration::Configuration::edit(
+    abyssalengine::settings::configuration::Configuration::edit(
         &h.root.join("home"),
         Some("terminal.command_timeout"),
         Some(json!("1s")),
@@ -615,7 +617,7 @@ fn a_manual_submission_waits_behind_an_active_turn_and_preserves_later_prompt_or
             &self,
             _: &Request,
             sink: &mut dyn FnMut(Chunk) -> Flow,
-        ) -> runeengine::Result<()> {
+        ) -> abyssalengine::Result<()> {
             let index = self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             if index == 0 {
                 self.entered.send(()).unwrap();
@@ -812,9 +814,10 @@ fn recovered_unexecuted_manual_submission_tells_model_it_was_not_executed() {
     let mut h = harness("recover-prompt-wording", false);
     let marker = h.project.join("must-not-run-after-recover.txt");
     let database =
-        runeengine::store::Db::open(&h.root.join("rune.db"), Duration::from_secs(30)).unwrap();
-    let composer = runeengine::store::composer::Composer {
-        pending: vec![runeengine::store::composer::PendingPrompt {
+        abyssalengine::store::Db::open(&h.root.join("abyssal.db"), Duration::from_secs(30))
+            .unwrap();
+    let composer = abyssalengine::store::composer::Composer {
+        pending: vec![abyssalengine::store::composer::PendingPrompt {
             manual_shell: true,
             id: 778,
             message_id: None,
@@ -877,7 +880,7 @@ fn cancelled_queued_manual_submission_tells_model_it_was_cancelled_on_next_promp
             &self,
             request: &Request,
             sink: &mut dyn FnMut(Chunk) -> Flow,
-        ) -> runeengine::Result<()> {
+        ) -> abyssalengine::Result<()> {
             let mut seen = self.seen.lock().unwrap();
             let index = seen.len();
             seen.push(request.clone());

@@ -1,4 +1,4 @@
-//! Kernel confinement of the commands Rune starts: Landlock.
+//! Kernel confinement of the commands Abyssal starts: Landlock.
 //!
 //! What a confined command may reach is the sandbox's decision
 //! (`sandbox::Policy`); this file is how Linux holds it — a ruleset built in
@@ -215,7 +215,7 @@ mod tests {
             eprintln!("note: this kernel has no Landlock; nothing to confine");
             return;
         }
-        let base = std::env::temp_dir().join(format!("rune-confine-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("abyss-confine-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         for dir in ["project", "granted", "hidden"] {
             std::fs::create_dir_all(base.join(dir)).unwrap();
@@ -280,7 +280,7 @@ mod tests {
     #[test]
     fn a_project_that_cannot_be_granted_is_no_confinement() {
         let unconfined = Confinement::build(Grants {
-            project: Path::new("/nonexistent-rune-project"),
+            project: Path::new("/nonexistent-abyssal-project"),
             ledger: None,
             reads: &[],
             writes: &[],

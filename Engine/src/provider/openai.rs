@@ -287,7 +287,7 @@ pub(crate) fn absorb(value: &Value, state: &mut State) -> Result<Vec<Chunk>> {
         .any(|key| delta.get(*key).is_some_and(|v| !v.is_null()))
     {
         return Err(Error::Provider(
-            "This output mode is not supported by Rune's text and tool adapter".into(),
+            "This output mode is not supported by Abyssal's text and tool adapter".into(),
         ));
     }
 
@@ -619,7 +619,7 @@ fn wire_message(
                 "content": user_parts(m, model, api_kind, provider, is_current, msg_idx, history_allowlist)
             })
         }
-        // A context row is Rune's, not the user's, but no endpoint has another
+        // A context row is Abyssal's, not the user's, but no endpoint has another
         // place for text mid-conversation; it carries no media.
         Role::User | Role::Context => json!({ "role": "user", "content": m.content }),
         Role::Assistant => {
@@ -1351,7 +1351,7 @@ mod tests {
         assert_eq!(audio_format("audio/webm"), "webm");
         assert_eq!(audio_format("audio/aiff"), "aiff");
         assert_eq!(audio_format("audio/mpeg"), "mp3");
-        let dir = std::env::temp_dir().join(format!("rune-g-mm-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("abyss-g-mm-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let pdf_path = dir.join("doc.pdf");
         std::fs::write(&pdf_path, b"%PDF-1.4\n%test").unwrap();
@@ -1611,7 +1611,7 @@ mod tests {
     #[test]
     fn mcp_media_follows_all_tool_results_and_uses_the_existing_image_encoder() {
         let root = std::env::temp_dir()
-            .join("rune-test")
+            .join("abyssal-test")
             .join(format!("openai-mcp-media-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         let path = root.join("Image.png");

@@ -177,12 +177,12 @@ mod tests {
 
     fn store(name: &str) -> Store {
         let base = std::env::temp_dir()
-            .join("rune-test")
+            .join("abyssal-test")
             .join(format!("storage-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let root = base.join("home");
         std::fs::create_dir_all(&root).unwrap();
-        let db = Db::open(&root.join("rune.db"), std::time::Duration::from_secs(5)).unwrap();
+        let db = Db::open(&root.join("abyssal.db"), std::time::Duration::from_secs(5)).unwrap();
         Store {
             db: Mutex::new(db),
             root,

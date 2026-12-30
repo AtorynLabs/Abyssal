@@ -14,7 +14,7 @@ pub(super) fn apply(settings: &Path, backup: &Path, plan: &mut Plan) -> Result<(
 pub(super) fn retire(text: &str) -> Result<String> {
     let mut doc: toml_edit::DocumentMut = text
         .parse()
-        .map_err(|e| Error::invalid(format!("rune.toml: {e}")))?;
+        .map_err(|e| Error::invalid(format!("abyssal.toml: {e}")))?;
     if let Some(table) = doc
         .get_mut("classifier")
         .and_then(toml_edit::Item::as_table_like_mut)

@@ -756,7 +756,7 @@ Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
 Add-Type @"
 using System;
 using System.Runtime.InteropServices;
-public class RuneWinBtn {{
+public class AbyssalWinBtn {{
     [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
 }}
 "@
@@ -811,7 +811,7 @@ try {{
 $bh = [IntPtr]::new([int64]$found.Current.NativeWindowHandle)
 $cls = "$($found.Current.ClassName)"
 if ($bh -ne [IntPtr]::Zero -and $cls -match "(?i)\.BUTTON\.|^Button$") {{
-    [void][RuneWinBtn]::SendMessage($bh, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero)
+    [void][AbyssalWinBtn]::SendMessage($bh, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero)
     @{{ status = "confirmed"; action = "Win32.BM_CLICK"; element = $elObj }} | ConvertTo-Json -Depth 5 -Compress
     exit 0
 }}
@@ -862,7 +862,7 @@ Add-Type @"
 using System;
 using System.Runtime.InteropServices;
 using System.Text;
-public class RuneWinText {{
+public class AbyssalWinText {{
     [DllImport("user32.dll", CharSet=CharSet.Unicode)]
     public static extern IntPtr SendMessage(IntPtr hWnd, uint Msg, IntPtr wParam, string lParam);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)]
@@ -913,9 +913,9 @@ if ($vp -ne $null) {{
         @{{ status = "not_found" }} | ConvertTo-Json -Depth 5 -Compress
         exit 0
     }}
-    [void][RuneWinText]::SendMessage($eh, 0x000C, [IntPtr]::Zero, '{escaped_text}')
+    [void][AbyssalWinText]::SendMessage($eh, 0x000C, [IntPtr]::Zero, '{escaped_text}')
     $sb = New-Object System.Text.StringBuilder 512
-    [void][RuneWinText]::GetWindowText($eh, $sb, 512)
+    [void][AbyssalWinText]::GetWindowText($eh, $sb, 512)
     $actionUsed = "Win32.WM_SETTEXT"
     $rb = $sb.ToString()
 }}

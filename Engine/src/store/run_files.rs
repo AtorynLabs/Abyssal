@@ -13,7 +13,7 @@
 //! A deleted session takes its files with it ([`forget`]). A host that ended
 //! without tidying — killed, or a machine switched off — leaves its socket,
 //! its key and its log behind; nothing of an earlier boot is alive, so what an
-//! earlier boot left is cleared when Rune starts ([`sweep`]). A file a process
+//! earlier boot left is cleared when Abyssal starts ([`sweep`]). A file a process
 //! of this boot may hold is never removed on a guess.
 
 use std::collections::{BTreeMap, HashSet};
@@ -98,7 +98,7 @@ fn by_session(root: &Path) -> BTreeMap<i64, Vec<PathBuf>> {
     out
 }
 
-/// Clear `run/` of what nothing can use any more, as Rune starts: everything
+/// Clear `run/` of what nothing can use any more, as Abyssal starts: everything
 /// of a session that no longer exists (`exists` says which do) once nobody
 /// holds its locks, and of a session that does, the socket, key and empty log
 /// a host of an earlier boot (`boot`, when the platform knows it) left — the
@@ -181,7 +181,7 @@ mod tests {
 
     fn home(name: &str) -> PathBuf {
         let root = std::env::temp_dir()
-            .join("rune-test")
+            .join("abyssal-test")
             .join(format!("run-files-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("run")).unwrap();

@@ -34,7 +34,7 @@ pub struct PtySlave(pub(in crate::platform) OwnedFd);
 /// output, type into it. The kernel sandbox cannot help there, because it
 /// governs what a process opens, not what it was handed already open. The
 /// child gets its terminal through stdin/stdout/stderr, which `dup2` makes
-/// without the flag; a master handed to a newer build of Rune on purpose is
+/// without the flag; a master handed to a newer build of Abyssal on purpose is
 /// [`Pty::keep_across_exec`].
 pub fn open_pty(rows: u16, cols: u16) -> io::Result<(Pty, PtySlave)> {
     let master = os::open_master()?;

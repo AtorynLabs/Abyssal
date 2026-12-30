@@ -10,7 +10,7 @@
 //! The same file carries a sentence an earlier upgrade put in the wrong place:
 //! format 8 seeded `web_fetch.timeout` from `web_search.timeout`, comment and
 //! all, so a fetch timeout chosen then still reads `# Search request timeout.`
-//! That comment was Rune's own (its old template wrote it), never the
+//! That comment was Abyssal's own (its old template wrote it), never the
 //! person's, and it says the wrong thing; it now says what the key is.
 
 use std::path::Path;

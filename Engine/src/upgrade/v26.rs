@@ -17,7 +17,7 @@ mod tests {
     fn footer_timer_step_preserves_existing_choices_and_damaged_items() {
         let root = std::env::temp_dir().join(format!("footer-v26-{}", std::process::id()));
         std::fs::create_dir_all(root.join("sessions")).unwrap();
-        let settings = root.join("rune.toml");
+        let settings = root.join("abyssal.toml");
         let text = "[ui]\nstatus_lifetime='11s'\nstop_lifetime='5s'\n";
         let damaged = root.join("sessions/torn.json");
         std::fs::write(&settings, text).unwrap();

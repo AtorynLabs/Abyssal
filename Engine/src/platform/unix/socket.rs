@@ -27,7 +27,7 @@ impl LocalListener {
     ///
     /// The kernel takes a socket address of at most ~100 bytes, and a
     /// session's socket lives in the home (`<home>/run/`), whose length is the
-    /// user's to choose — a `RUNE_HOME` a little deep put every session host
+    /// user's to choose — a `ABYSSAL_HOME` a little deep put every session host
     /// past it, and no window could start one. The socket stays at `path`,
     /// with the same owner and the same permissions; only the address handed
     /// to the kernel is spelt short.
@@ -203,7 +203,7 @@ mod tests {
     #[test]
     fn a_socket_path_past_the_address_limit_still_binds_and_connects() {
         let dir = std::env::temp_dir()
-            .join(format!("rune-longsock-{}", std::process::id()))
+            .join(format!("abyss-longsock-{}", std::process::id()))
             .join("d".repeat(120))
             .join("run");
         std::fs::create_dir_all(&dir).unwrap();
@@ -218,7 +218,7 @@ mod tests {
         let mut got = String::new();
         accepted.read_to_string(&mut got).unwrap();
         assert_eq!(got, "ping");
-        let short = std::env::temp_dir().join(format!("rune-sock-{}", std::process::id()));
+        let short = std::env::temp_dir().join(format!("abyss-sock-{}", std::process::id()));
         let _ = std::fs::remove_file(&short);
         drop(LocalListener::bind(&short).unwrap());
         assert!(
@@ -227,7 +227,7 @@ mod tests {
         );
         let _ = std::fs::remove_file(&short);
         let _ = std::fs::remove_dir_all(
-            std::env::temp_dir().join(format!("rune-longsock-{}", std::process::id())),
+            std::env::temp_dir().join(format!("abyss-longsock-{}", std::process::id())),
         );
     }
 
@@ -235,7 +235,7 @@ mod tests {
     /// and every accept after it fails too.
     #[test]
     fn a_wake_ends_an_accept_even_when_the_path_is_gone() {
-        let path = std::env::temp_dir().join(format!("rune-wake-{}.sock", std::process::id()));
+        let path = std::env::temp_dir().join(format!("abyss-wake-{}.sock", std::process::id()));
         let _ = std::fs::remove_file(&path);
         let listener = LocalListener::bind(&path).unwrap();
         let waker = listener.try_clone().unwrap();

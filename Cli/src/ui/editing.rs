@@ -1374,7 +1374,7 @@ mod tests {
 
     #[test]
     fn every_canonical_key_has_user_help_and_no_application_shortcut_collision() {
-        let help = include_str!("../../../.rune/skills/rune-settings-guide/cli/shortcuts.md");
+        let help = include_str!("../../../.abyssal/skills/abyssal-settings-guide/cli/shortcuts.md");
         for (label, key, _) in BINDINGS {
             assert!(
                 help.contains(&format!("| {label} |")),

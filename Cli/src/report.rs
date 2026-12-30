@@ -4,7 +4,7 @@
 //! TTY via [`crate::ui::cli_ui`], and clean, greppable plain text (or raw JSON
 //! with `--json` / piped capabilities) when piped or run with `--no-color`.
 
-use runeengine::Command;
+use abyssalengine::Command;
 use serde_json::{json, Value};
 
 use crate::args::{SandboxCmd, Session, Storage};
@@ -40,7 +40,7 @@ pub fn format_runtime_error(msg: &str) -> String {
     if rich {
         cli_ui::notice(Badge::Fail, msg, true)
     } else {
-        format!("rune: {msg}")
+        format!("abyss: {msg}")
     }
 }
 
@@ -58,13 +58,13 @@ fn display_target(target: &str) -> String {
 }
 
 pub fn version(check_update: bool, force_json: bool) {
-    let ver = runeengine::DISPLAY_VERSION;
-    let raw_target = env!("RUNE_BUILD_TARGET");
+    let ver = abyssalengine::DISPLAY_VERSION;
+    let raw_target = env!("ABYSSAL_BUILD_TARGET");
     let target = display_target(raw_target);
-    let commit = env!("RUNE_GIT_COMMIT");
+    let commit = env!("ABYSSAL_GIT_COMMIT");
     let update = if check_update {
         let sp = cli_ui::InlineSpinner::start("Checking for updates…");
-        let outcome = runeengine::net::version_check::check_latest(None);
+        let outcome = abyssalengine::net::version_check::check_latest(None);
         sp.stop();
         Some(outcome)
     } else {
@@ -73,8 +73,8 @@ pub fn version(check_update: bool, force_json: bool) {
 
     if force_json {
         let update_json = match update {
-            Some(runeengine::net::version_check::CheckOutcome::Updated(rel)) => {
-                let is_newer = rel.version != runeengine::VERSION;
+            Some(abyssalengine::net::version_check::CheckOutcome::Updated(rel)) => {
+                let is_newer = rel.version != abyssalengine::VERSION;
                 json!({
                     "state": if is_newer { "available" } else { "up-to-date" },
                     "latest": rel.display_label(),
@@ -82,10 +82,10 @@ pub fn version(check_update: bool, force_json: bool) {
                     "channel": rel.channel,
                 })
             }
-            Some(runeengine::net::version_check::CheckOutcome::NotModified) => {
+            Some(abyssalengine::net::version_check::CheckOutcome::NotModified) => {
                 json!({"state": "up-to-date"})
             }
-            Some(runeengine::net::version_check::CheckOutcome::Unavailable) => {
+            Some(abyssalengine::net::version_check::CheckOutcome::Unavailable) => {
                 json!({"state": "unavailable"})
             }
             None => Value::Null,
@@ -101,19 +101,19 @@ pub fn version(check_update: bool, force_json: bool) {
 
     let rich = cli_ui::is_rich();
     if !rich {
-        println!("rune {ver} ({target} · {commit})");
+        println!("abyss {ver} ({target} · {commit})");
         if let Some(outcome) = update {
             println!("update: {}", format_update_plain(&outcome));
         }
         return;
     }
     println!(
-        "\n  {ACCENT}{BOLD}❯{RESET} {BOLD}{TEXT}rune{RESET}  {OK}{ver}{RESET}  {MUTED}{target} · {commit}{RESET}\n  {MUTED}Atoryn Studio · local coding agent{RESET}"
+        "\n  {ACCENT}{BOLD}❯{RESET} {BOLD}{TEXT}abyss{RESET}  {OK}{ver}{RESET}  {MUTED}{target} · {commit}{RESET}\n  {MUTED}Atoryn Studio · local coding CLI{RESET}"
     );
     match update {
         Some(outcome) => match outcome {
-            runeengine::net::version_check::CheckOutcome::Updated(rel) => {
-                if rel.version != runeengine::VERSION {
+            abyssalengine::net::version_check::CheckOutcome::Updated(rel) => {
+                if rel.version != abyssalengine::VERSION {
                     println!(
                         "  {} {ACCENT}update available:{RESET} {TEXT}{}{RESET}",
                         Badge::Warn.styled(true),
@@ -123,10 +123,10 @@ pub fn version(check_update: bool, force_json: bool) {
                     println!("  {} {MUTED}up to date{RESET}", Badge::Ok.styled(true));
                 }
             }
-            runeengine::net::version_check::CheckOutcome::NotModified => {
+            abyssalengine::net::version_check::CheckOutcome::NotModified => {
                 println!("  {} {MUTED}up to date{RESET}", Badge::Ok.styled(true));
             }
-            runeengine::net::version_check::CheckOutcome::Unavailable => {
+            abyssalengine::net::version_check::CheckOutcome::Unavailable => {
                 println!(
                     "  {} {MUTED}update check unavailable right now{RESET}",
                     Badge::Inactive.styled(true)
@@ -134,23 +134,23 @@ pub fn version(check_update: bool, force_json: bool) {
             }
         },
         None => {
-            println!("  {FAINT}update  check now: rune -version --check-update{RESET}");
+            println!("  {FAINT}update  check now: abyss -version --check-update{RESET}");
         }
     }
     println!();
 }
 
-fn format_update_plain(outcome: &runeengine::net::version_check::CheckOutcome) -> String {
+fn format_update_plain(outcome: &abyssalengine::net::version_check::CheckOutcome) -> String {
     match outcome {
-        runeengine::net::version_check::CheckOutcome::Updated(rel) => {
-            if rel.version != runeengine::VERSION {
+        abyssalengine::net::version_check::CheckOutcome::Updated(rel) => {
+            if rel.version != abyssalengine::VERSION {
                 format!("available {}", rel.display_label())
             } else {
                 "up to date".into()
             }
         }
-        runeengine::net::version_check::CheckOutcome::NotModified => "up to date".into(),
-        runeengine::net::version_check::CheckOutcome::Unavailable => "unavailable".into(),
+        abyssalengine::net::version_check::CheckOutcome::NotModified => "up to date".into(),
+        abyssalengine::net::version_check::CheckOutcome::Unavailable => "unavailable".into(),
     }
 }
 
@@ -160,7 +160,7 @@ fn format_update_plain(outcome: &runeengine::net::version_check::CheckOutcome) -
 
 const HELP_TOPICS: &[&str] = &[
     "all", "p", "session", "resume", "provider", "model", "settings", "config", "skills", "mcp",
-    "tools", "storage", "sandbox", "doctor", "version", "host",
+    "tools", "storage", "sandbox", "doctor", "migrate", "version", "host",
 ];
 
 pub fn help(topic: Option<&str>) -> Result<(), String> {
@@ -198,7 +198,7 @@ pub fn help(topic: Option<&str>) -> Result<(), String> {
                         Some(&HELP_TOPICS.join(" ")),
                         None,
                         None,
-                        Some("rune -h"),
+                        Some("abyss -h"),
                         err_rich,
                     )
                 );
@@ -254,16 +254,16 @@ fn help_row(
 
 fn render_help_compact(width: usize, rows: usize, rich: bool) -> String {
     let mut out = String::new();
-    let ver = runeengine::DISPLAY_VERSION;
+    let ver = abyssalengine::DISPLAY_VERSION;
 
     if rich && rows >= 40 && width >= 72 {
         let logo = banner::logo(theme::current_theme());
         let meta: [&str; 6] = [
             "",
-            &format!("{BOLD}{TEXT}rune{RESET}  {OK}{ver}{RESET}"),
-            &format!("{MUTED}a local coding agent that runs on this machine{RESET}"),
+            &format!("{BOLD}{TEXT}abyss{RESET}  {OK}{ver}{RESET}"),
+            &format!("{MUTED}a local coding CLI that runs on this machine{RESET}"),
             "",
-            &format!("{FAINT}rune [dir]  ·  rune -p \"…\"  ·  rune -session{RESET}"),
+            &format!("{FAINT}abyss [dir]  ·  abyss -p \"…\"  ·  abyss -session{RESET}"),
             "",
         ];
         out.push('\n');
@@ -277,20 +277,20 @@ fn render_help_compact(width: usize, rows: usize, rich: bool) -> String {
         }
     } else if rich {
         out.push_str(&format!(
-            "\n  {ACCENT}{BOLD}❯{RESET} {BOLD}{TEXT}rune{RESET} {OK}{ver}{RESET} {FAINT}·{RESET} {MUTED}a local coding agent that runs on this machine{RESET}\n"
+            "\n  {ACCENT}{BOLD}❯{RESET} {BOLD}{TEXT}abyss{RESET} {OK}{ver}{RESET} {FAINT}·{RESET} {MUTED}a local coding CLI that runs on this machine{RESET}\n"
         ));
     } else {
         out.push_str(&format!(
-            "rune {ver} — a local coding agent that runs on this machine\n"
+            "abyss {ver} — a local coding CLI that runs on this machine\n"
         ));
     }
 
-    let col_w = 29usize.min(width.saturating_sub(32).max(20));
+    let col_w = 30usize.min(width.saturating_sub(32).max(20));
 
     out.push_str(&cli_ui::section("Start", width, rich));
     out.push('\n');
     out.push_str(&help_row(
-        "rune [dir]",
+        "abyss [dir]",
         "",
         "open the workspace here (or in dir)",
         "",
@@ -298,7 +298,7 @@ fn render_help_compact(width: usize, rows: usize, rich: bool) -> String {
         rich,
     ));
     out.push_str(&help_row(
-        "rune -p",
+        "abyss -p",
         "\"fix the login bug\"",
         "run one prompt and exit",
         "",
@@ -306,7 +306,7 @@ fn render_help_compact(width: usize, rows: usize, rich: bool) -> String {
         rich,
     ));
     out.push_str(&help_row(
-        "rune -session",
+        "abyss -session",
         "",
         "pick a session",
         "list · rename · remove",
@@ -314,7 +314,7 @@ fn render_help_compact(width: usize, rows: usize, rich: bool) -> String {
         rich,
     ));
     out.push_str(&help_row(
-        "rune -resume",
+        "abyss -resume",
         "<id>",
         "continue a session",
         "-branch <id>",
@@ -325,7 +325,7 @@ fn render_help_compact(width: usize, rows: usize, rich: bool) -> String {
     out.push_str(&cli_ui::section("Set up", width, rich));
     out.push('\n');
     out.push_str(&help_row(
-        "rune -provider",
+        "abyss -provider",
         "",
         "connections & API keys",
         "list · add · key · test · …",
@@ -333,7 +333,7 @@ fn render_help_compact(width: usize, rows: usize, rich: bool) -> String {
         rich,
     ));
     out.push_str(&help_row(
-        "rune -model",
+        "abyss -model",
         "",
         "choose the model",
         "list · set",
@@ -341,7 +341,7 @@ fn render_help_compact(width: usize, rows: usize, rich: bool) -> String {
         rich,
     ));
     out.push_str(&help_row(
-        "rune -settings",
+        "abyss -settings",
         "",
         "what is in force here",
         "change: -set k=v",
@@ -349,10 +349,18 @@ fn render_help_compact(width: usize, rows: usize, rich: bool) -> String {
         rich,
     ));
     out.push_str(&help_row(
-        "rune -config",
+        "abyss -config",
         "",
-        "global rune.toml",
+        "global abyssal.toml",
         "show · check · explain · …",
+        col_w,
+        rich,
+    ));
+    out.push_str(&help_row(
+        "abyss -migrate",
+        "",
+        "copy legacy ~/.rune data",
+        "--check · --dry-run · --yes",
         col_w,
         rich,
     ));
@@ -360,7 +368,7 @@ fn render_help_compact(width: usize, rows: usize, rich: bool) -> String {
     out.push_str(&cli_ui::section("Extend", width, rich));
     out.push('\n');
     out.push_str(&help_row(
-        "rune -skills",
+        "abyss -skills",
         "",
         "manage skills",
         "list · show · install · …",
@@ -368,7 +376,7 @@ fn render_help_compact(width: usize, rows: usize, rich: bool) -> String {
         rich,
     ));
     out.push_str(&help_row(
-        "rune -mcp",
+        "abyss -mcp",
         "",
         "manage MCP servers",
         "list · add · test · token · …",
@@ -393,26 +401,26 @@ fn render_help_compact(width: usize, rows: usize, rich: bool) -> String {
             }
         };
         out.push_str(&pair(
-            "rune -doctor ",
+            "abyss -doctor ",
             "health check",
-            "rune -tools  ",
-            "tools the agent gets",
+            "abyss -tools  ",
+            "tools available",
         ));
         out.push_str(&pair(
-            "rune -storage",
+            "abyss -storage",
             "disk per project",
-            "rune -sandbox",
+            "abyss -sandbox",
             "sandbox status",
         ));
         out.push_str(&pair(
-            "rune -version",
+            "abyss -version",
             "version & update",
-            "rune -host   ",
+            "abyss -host   ",
             "JSON for GUIs",
         ));
     } else {
         out.push_str(&help_row(
-            "rune -doctor",
+            "abyss -doctor",
             "",
             "health check",
             "-v for all",
@@ -420,15 +428,15 @@ fn render_help_compact(width: usize, rows: usize, rich: bool) -> String {
             rich,
         ));
         out.push_str(&help_row(
-            "rune -tools",
+            "abyss -tools",
             "",
-            "tools the agent gets",
+            "tools available",
             "<name>",
             col_w,
             rich,
         ));
         out.push_str(&help_row(
-            "rune -storage",
+            "abyss -storage",
             "",
             "disk per project",
             "prune",
@@ -436,7 +444,7 @@ fn render_help_compact(width: usize, rows: usize, rich: bool) -> String {
             rich,
         ));
         out.push_str(&help_row(
-            "rune -sandbox",
+            "abyss -sandbox",
             "",
             "sandbox status",
             "",
@@ -444,7 +452,7 @@ fn render_help_compact(width: usize, rows: usize, rich: bool) -> String {
             rich,
         ));
         out.push_str(&help_row(
-            "rune -version",
+            "abyss -version",
             "",
             "version & update",
             "--check-update",
@@ -452,7 +460,7 @@ fn render_help_compact(width: usize, rows: usize, rich: bool) -> String {
             rich,
         ));
         out.push_str(&help_row(
-            "rune -host",
+            "abyss -host",
             "",
             "JSON for GUIs",
             "",
@@ -464,15 +472,15 @@ fn render_help_compact(width: usize, rows: usize, rich: bool) -> String {
     out.push_str(&cli_ui::section("More", width, rich));
     out.push('\n');
     out.push_str(&help_row(
-        "rune -<cmd> -h",
+        "abyss -<cmd> -h",
         "",
         "sub-commands & examples",
-        "e.g. rune -provider -h",
+        "e.g. abyss -provider -h",
         col_w,
         rich,
     ));
     out.push_str(&help_row(
-        "rune -h all",
+        "abyss -h all",
         "",
         "everything on one page",
         "",
@@ -496,9 +504,9 @@ fn render_help_compact(width: usize, rows: usize, rich: bool) -> String {
 
 fn render_help_all_rich(width: usize) -> String {
     let mut out = String::new();
-    let ver = runeengine::DISPLAY_VERSION;
+    let ver = abyssalengine::DISPLAY_VERSION;
     out.push_str(&cli_ui::header(
-        "rune",
+        "abyss",
         Some(&format!("{ver} · full command reference")),
         width,
         true,
@@ -508,7 +516,7 @@ fn render_help_all_rich(width: usize) -> String {
     out.push_str(&cli_ui::section("Usage", width, true));
     out.push('\n');
     out.push_str(&help_row(
-        "rune",
+        "abyss",
         "[dir]",
         "open the workspace here (or in dir)",
         "",
@@ -516,7 +524,7 @@ fn render_help_all_rich(width: usize) -> String {
         true,
     ));
     out.push_str(&help_row(
-        "rune -p",
+        "abyss -p",
         "\"fix the login bug\"",
         "run one prompt and exit",
         "",
@@ -527,7 +535,7 @@ fn render_help_all_rich(width: usize) -> String {
     out.push_str(&cli_ui::section("Sessions", width, true));
     out.push('\n');
     out.push_str(&help_row(
-        "rune -session",
+        "abyss -session",
         "[list]",
         "interactive picker (or list in pipe)",
         "",
@@ -535,7 +543,7 @@ fn render_help_all_rich(width: usize) -> String {
         true,
     ));
     out.push_str(&help_row(
-        "rune -resume",
+        "abyss -resume",
         "<id> [-branch <id>]",
         "resume a session (and optional branch)",
         "",
@@ -543,7 +551,7 @@ fn render_help_all_rich(width: usize) -> String {
         true,
     ));
     out.push_str(&help_row(
-        "rune -session rename",
+        "abyss -session rename",
         "<id> <title>",
         "rename a session",
         "",
@@ -551,7 +559,7 @@ fn render_help_all_rich(width: usize) -> String {
         true,
     ));
     out.push_str(&help_row(
-        "rune -session remove",
+        "abyss -session remove",
         "<id>",
         "permanently delete a session (alias: delete, rm)",
         "",
@@ -562,7 +570,7 @@ fn render_help_all_rich(width: usize) -> String {
     out.push_str(&cli_ui::section("Provider & Model", width, true));
     out.push('\n');
     out.push_str(&help_row(
-        "rune -provider list",
+        "abyss -provider list",
         "",
         "list connections (models, search, fetch) and presets",
         "",
@@ -570,7 +578,7 @@ fn render_help_all_rich(width: usize) -> String {
         true,
     ));
     out.push_str(&help_row(
-        "rune -provider add",
+        "abyss -provider add",
         "<name> -key <k>",
         "add and verify [-preset|-base|-model]",
         "",
@@ -578,7 +586,7 @@ fn render_help_all_rich(width: usize) -> String {
         true,
     ));
     out.push_str(&help_row(
-        "rune -provider key add",
+        "abyss -provider key add",
         "<n> <k>",
         "add an API key (alias: key <n> <k>)",
         "",
@@ -586,7 +594,7 @@ fn render_help_all_rich(width: usize) -> String {
         true,
     ));
     out.push_str(&help_row(
-        "rune -provider key list",
+        "abyss -provider key list",
         "<n>",
         "list that provider's keys, masked (alias: keys)",
         "",
@@ -594,7 +602,7 @@ fn render_help_all_rich(width: usize) -> String {
         true,
     ));
     out.push_str(&help_row(
-        "rune -provider key rm",
+        "abyss -provider key rm",
         "<n> <pos>",
         "remove key number <pos> (alias: dropkey)",
         "",
@@ -602,7 +610,7 @@ fn render_help_all_rich(width: usize) -> String {
         true,
     ));
     out.push_str(&help_row(
-        "rune -provider default",
+        "abyss -provider default",
         "<name>",
         "set active default provider",
         "",
@@ -610,7 +618,7 @@ fn render_help_all_rich(width: usize) -> String {
         true,
     ));
     out.push_str(&help_row(
-        "rune -provider remove",
+        "abyss -provider remove",
         "<name>",
         "remove configuration (alias: rm, delete)",
         "",
@@ -618,7 +626,7 @@ fn render_help_all_rich(width: usize) -> String {
         true,
     ));
     out.push_str(&help_row(
-        "rune -provider test",
+        "abyss -provider test",
         "<name>",
         "send a test request to verify it works",
         "",
@@ -626,7 +634,7 @@ fn render_help_all_rich(width: usize) -> String {
         true,
     ));
     out.push_str(&help_row(
-        "rune -provider models",
+        "abyss -provider models",
         "<name>",
         "query provider for available models",
         "",
@@ -634,7 +642,7 @@ fn render_help_all_rich(width: usize) -> String {
         true,
     ));
     out.push_str(&help_row(
-        "rune -provider dryrun",
+        "abyss -provider dryrun",
         "<name> [m]",
         "show request payload without sending",
         "",
@@ -642,7 +650,7 @@ fn render_help_all_rich(width: usize) -> String {
         true,
     ));
     out.push_str(&help_row(
-        "rune -provider timeout",
+        "abyss -provider timeout",
         "<n> <secs>",
         "call timeout in seconds (`default` to clear)",
         "",
@@ -650,7 +658,7 @@ fn render_help_all_rich(width: usize) -> String {
         true,
     ));
     out.push_str(&help_row(
-        "rune -provider new-store",
+        "abyss -provider new-store",
         "--yes",
         "set unreadable key store aside, start anew",
         "",
@@ -658,7 +666,7 @@ fn render_help_all_rich(width: usize) -> String {
         true,
     ));
     out.push_str(&help_row(
-        "rune -model",
+        "abyss -model",
         "[list [filter]]",
         "interactive model picker (or filtered list)",
         "",
@@ -666,7 +674,7 @@ fn render_help_all_rich(width: usize) -> String {
         true,
     ));
     out.push_str(&help_row(
-        "rune -model set",
+        "abyss -model set",
         "<id>",
         "set active model for workspace",
         "",
@@ -674,7 +682,7 @@ fn render_help_all_rich(width: usize) -> String {
         true,
     ));
     out.push_str(&help_row(
-        "rune -settings",
+        "abyss -settings",
         "",
         "what is in force for this workspace",
         "",
@@ -682,7 +690,7 @@ fn render_help_all_rich(width: usize) -> String {
         true,
     ));
     out.push_str(&help_row(
-        "rune -set",
+        "abyss -set",
         "<key>=<value>",
         "workspace preference: temperature, top_p, thinking…",
         "",
@@ -693,14 +701,14 @@ fn render_help_all_rich(width: usize) -> String {
     out.push_str(&cli_ui::section("Capabilities", width, true));
     out.push('\n');
     out.push_str(&help_row(
-        "rune -skills",
+        "abyss -skills",
         "<op> [args]",
         "list, show, install, update, reload",
         "",
         col_w,
         true,
     ));
-    out.push_str(&help_row("rune -mcp", "<op> [args]", "list, status, add, import, approve, remove, enable, disable, validate, connect, test, disconnect, login, login-status, prompts, prompt, token, secret, reload", "", col_w, true));
+    out.push_str(&help_row("abyss -mcp", "<op> [args]", "list, status, add, import, approve, remove, enable, disable, validate, connect, test, disconnect, login, login-status, prompts, prompt, token, secret, reload", "", col_w, true));
     out.push_str(&format!(
         "  {FAINT}Add --scope user|project|private-project to configuration changes; --json for raw JSON.{RESET}\n"
     ));
@@ -708,7 +716,7 @@ fn render_help_all_rich(width: usize) -> String {
     out.push_str(&cli_ui::section("Storage & Sandbox", width, true));
     out.push('\n');
     out.push_str(&help_row(
-        "rune -storage",
+        "abyss -storage",
         "[list]",
         "every project folder: size, sessions, status, path",
         "",
@@ -716,7 +724,7 @@ fn render_help_all_rich(width: usize) -> String {
         true,
     ));
     out.push_str(&help_row(
-        "rune -storage prune",
+        "abyss -storage prune",
         "[--dry-run] [--yes]",
         "remove data for projects that are gone",
         "",
@@ -724,16 +732,16 @@ fn render_help_all_rich(width: usize) -> String {
         true,
     ));
     out.push_str(&help_row(
-        "rune -sandbox",
+        "abyss -sandbox",
         "[list]",
         "kernel status (Linux/macOS) or Windows entries",
         "",
         col_w,
         true,
     ));
-    if runeengine::platform::OS == runeengine::platform::Os::Windows {
+    if abyssalengine::platform::OS == abyssalengine::platform::Os::Windows {
         out.push_str(&help_row(
-            "rune -sandbox reset",
+            "abyss -sandbox reset",
             "",
             "take every Windows sandbox entry back",
             "",
@@ -741,16 +749,16 @@ fn render_help_all_rich(width: usize) -> String {
             true,
         ));
         out.push_str(&help_row(
-            "rune -sandbox setup",
+            "abyss -sandbox setup",
             "",
-            "set up Rune's own sandbox account",
+            "set up Abyssal's own sandbox account",
             "",
             col_w,
             true,
         ));
     } else {
         out.push_str(&help_row(
-            "rune -sandbox",
+            "abyss -sandbox",
             "reset | setup",
             "Windows only (kernel confinement here)",
             "",
@@ -762,23 +770,23 @@ fn render_help_all_rich(width: usize) -> String {
     out.push_str(&cli_ui::section("Tools, Config & Diagnostics", width, true));
     out.push('\n');
     out.push_str(&help_row(
-        "rune -tools",
+        "abyss -tools",
         "[<name>]",
-        "list tools offered to the agent (or full text of one)",
+        "list available tools (or full text of one)",
         "",
         col_w,
         true,
     ));
     out.push_str(&help_row(
-        "rune -config",
+        "abyss -config",
         "[show|check|defaults]",
-        "inspect or validate global rune.toml",
+        "inspect or validate global abyssal.toml",
         "",
         col_w,
         true,
     ));
     out.push_str(&help_row(
-        "rune -config set",
+        "abyss -config set",
         "<key> <value>",
         "edit one global setting (vs -set for workspace)",
         "",
@@ -786,7 +794,7 @@ fn render_help_all_rich(width: usize) -> String {
         true,
     ));
     out.push_str(&help_row(
-        "rune -config reset",
+        "abyss -config reset",
         "<key>",
         "restore default or inheritance",
         "",
@@ -794,7 +802,7 @@ fn render_help_all_rich(width: usize) -> String {
         true,
     ));
     out.push_str(&help_row(
-        "rune -config explain",
+        "abyss -config explain",
         "<key>",
         "explain an effective dotted key",
         "",
@@ -802,7 +810,7 @@ fn render_help_all_rich(width: usize) -> String {
         true,
     ));
     out.push_str(&help_row(
-        "rune -config format",
+        "abyss -config format",
         "",
         "expand grouped settings without losing values",
         "",
@@ -810,7 +818,7 @@ fn render_help_all_rich(width: usize) -> String {
         true,
     ));
     out.push_str(&help_row(
-        "rune -doctor",
+        "abyss -doctor",
         "[-v]",
         "health check; non-zero exit if failed (-v for all)",
         "",
@@ -818,7 +826,15 @@ fn render_help_all_rich(width: usize) -> String {
         true,
     ));
     out.push_str(&help_row(
-        "rune -host",
+        "abyss -migrate",
+        "[--check|--dry-run|--yes]",
+        "copy legacy Rune data into Abyssal without modifying it",
+        "",
+        col_w,
+        true,
+    ));
+    out.push_str(&help_row(
+        "abyss -host",
         "",
         "line-delimited JSON, for a GUI frontend",
         "",
@@ -826,7 +842,7 @@ fn render_help_all_rich(width: usize) -> String {
         true,
     ));
     out.push_str(&help_row(
-        "rune -version",
+        "abyss -version",
         "[--check-update]",
         "version, platform, commit (and remote update check)",
         "",
@@ -834,7 +850,7 @@ fn render_help_all_rich(width: usize) -> String {
         true,
     ));
     out.push_str(&help_row(
-        "rune -help",
+        "abyss -help",
         "[all]",
         "compact help, -<cmd> -h, or this full reference",
         "",
@@ -966,11 +982,11 @@ fn render_help_topic(topic: &str, width: usize, rich: bool) -> Option<String> {
         "provider" => {
             head(
                 &mut out,
-                "rune -provider",
+                "abyss -provider",
                 "connections to model, search and fetch services",
                 &[
-                    "rune -provider [list] [--json]",
-                    "rune -provider <sub> <name> [options]",
+                    "abyss -provider [list] [--json]",
+                    "abyss -provider <sub> <name> [options]",
                 ],
             );
             out.push_str(&cli_ui::section("Look", width, rich));
@@ -1076,17 +1092,17 @@ fn render_help_topic(topic: &str, width: usize, rich: bool) -> Option<String> {
             examples(
                 &mut out,
                 &[
-                    "rune -provider add openrouter -key sk-or-…",
-                    "rune -provider test openrouter",
+                    "abyss -provider add openrouter -key sk-or-…",
+                    "abyss -provider test openrouter",
                 ],
             );
         }
         "skills" => {
             head(
                 &mut out,
-                "rune -skills",
+                "abyss -skills",
                 "skills for this workspace",
-                &["rune -skills <sub> [id] [--scope s] [--json]"],
+                &["abyss -skills <sub> [id] [--scope s] [--json]"],
             );
             out.push_str(&cli_ui::section("Look", width, rich));
             out.push('\n');
@@ -1133,11 +1149,11 @@ fn render_help_topic(topic: &str, width: usize, rich: bool) -> Option<String> {
         "mcp" => {
             head(
                 &mut out,
-                "rune -mcp",
+                "abyss -mcp",
                 "MCP servers",
                 &[
-                    "rune -mcp <sub> [name] [--scope s] [--json]",
-                    "rune -mcp add <name> -- <cmd> [args…]",
+                    "abyss -mcp <sub> [name] [--scope s] [--json]",
+                    "abyss -mcp add <name> -- <cmd> [args…]",
                 ],
             );
             out.push_str(&cli_ui::section("Look", width, rich));
@@ -1261,12 +1277,12 @@ fn render_help_topic(topic: &str, width: usize, rich: bool) -> Option<String> {
         "session" => {
             head(
                 &mut out,
-                "rune -session",
+                "abyss -session",
                 "browse, rename or remove sessions",
                 &[
-                    "rune -session [list] [--json]",
-                    "rune -session rename <id> <title>",
-                    "rune -session remove <id>",
+                    "abyss -session [list] [--json]",
+                    "abyss -session rename <id> <title>",
+                    "abyss -session remove <id>",
                 ],
             );
             out.push_str(&cli_ui::section("Actions", width, rich));
@@ -1295,25 +1311,28 @@ fn render_help_topic(topic: &str, width: usize, rich: bool) -> Option<String> {
                 "permanently delete session & scratch",
                 "alias: delete, rm",
             ));
-            examples(&mut out, &["rune -session", "rune -resume 42"]);
+            examples(&mut out, &["abyss -session", "abyss -resume 42"]);
         }
         "resume" => {
             head(
                 &mut out,
-                "rune -resume",
+                "abyss -resume",
                 "resume a session by id (and optional branch)",
-                &["rune -resume <id> [-branch <branch_id>]"],
+                &["abyss -resume <id> [-branch <branch_id>]"],
             );
-            examples(&mut out, &["rune -resume 42", "rune -resume 42 -branch b1"]);
+            examples(
+                &mut out,
+                &["abyss -resume 42", "abyss -resume 42 -branch b1"],
+            );
         }
         "model" => {
             head(
                 &mut out,
-                "rune -model",
+                "abyss -model",
                 "pick or set the active model for this workspace",
                 &[
-                    "rune -model [list [filter]] [--json]",
-                    "rune -model set <id>",
+                    "abyss -model [list [filter]] [--json]",
+                    "abyss -model set <id>",
                 ],
             );
             out.push_str(&cli_ui::section("Actions", width, rich));
@@ -1337,41 +1356,41 @@ fn render_help_topic(topic: &str, width: usize, rich: bool) -> Option<String> {
             examples(
                 &mut out,
                 &[
-                    "rune -model",
-                    "rune -model list flash",
-                    "rune -model set muse-ember-1.1:free",
+                    "abyss -model",
+                    "abyss -model list flash",
+                    "abyss -model set muse-ember-1.1:free",
                 ],
             );
         }
         "settings" => {
             head(
                 &mut out,
-                "rune -settings / -set",
+                "abyss -settings / -set",
                 "workspace/session preferences (vs global -config)",
-                &["rune -settings [--json]", "rune -set <key>=<value>"],
+                &["abyss -settings [--json]", "abyss -set <key>=<value>"],
             );
             examples(
                 &mut out,
                 &[
-                    "rune -settings",
-                    "rune -set temperature=0.2",
-                    "rune -set thinking=on",
+                    "abyss -settings",
+                    "abyss -set temperature=0.2",
+                    "abyss -set thinking=on",
                 ],
             );
         }
         "config" => {
             head(
                 &mut out,
-                "rune -config",
-                "global rune.toml settings",
-                &["rune -config [show|check|defaults|format|explain <key>|set <key> <value>|reset <key>]"],
+                "abyss -config",
+                "global abyssal.toml settings",
+                &["abyss -config [show|check|defaults|format|explain <key>|set <key> <value>|reset <key>]"],
             );
             out.push_str(&cli_ui::section("Look", width, rich));
             out.push('\n');
             out.push_str(&help_row(
                 "show",
                 "",
-                "effective rune.toml",
+                "effective abyssal.toml",
                 "--json",
                 w,
                 rich,
@@ -1429,35 +1448,35 @@ fn render_help_topic(topic: &str, width: usize, rich: bool) -> Option<String> {
             examples(
                 &mut out,
                 &[
-                    "rune -config explain generation.temperature",
-                    "rune -config set ui.theme amber",
+                    "abyss -config explain generation.temperature",
+                    "abyss -config set ui.theme amber",
                 ],
             );
         }
         "tools" => {
             head(
                 &mut out,
-                "rune -tools",
+                "abyss -tools",
                 "tools offered to the agent",
-                &["rune -tools [<name>] [--json] [-read-only]"],
+                &["abyss -tools [<name>] [--json] [-read-only]"],
             );
             examples(
                 &mut out,
                 &[
-                    "rune -tools",
-                    "rune -tools inspect_file",
-                    "rune -tools -read-only",
+                    "abyss -tools",
+                    "abyss -tools inspect_file",
+                    "abyss -tools -read-only",
                 ],
             );
         }
         "storage" => {
             head(
                 &mut out,
-                "rune -storage",
+                "abyss -storage",
                 "disk usage per project and pruning stale folders",
                 &[
-                    "rune -storage [list] [--json]",
-                    "rune -storage prune [--dry-run] [--yes]",
+                    "abyss -storage [list] [--json]",
+                    "abyss -storage prune [--dry-run] [--yes]",
                 ],
             );
             out.push_str(&cli_ui::section("Actions", width, rich));
@@ -1480,28 +1499,28 @@ fn render_help_topic(topic: &str, width: usize, rich: bool) -> Option<String> {
             ));
             examples(
                 &mut out,
-                &["rune -storage", "rune -storage prune --dry-run"],
+                &["abyss -storage", "abyss -storage prune --dry-run"],
             );
         }
         "sandbox" => {
             head(
                 &mut out,
-                "rune -sandbox",
+                "abyss -sandbox",
                 "kernel confinement status or Windows access entries",
-                &if runeengine::platform::OS == runeengine::platform::Os::Windows {
-                    vec!["rune -sandbox [list|reset|setup] [--json]"]
+                &if abyssalengine::platform::OS == abyssalengine::platform::Os::Windows {
+                    vec!["abyss -sandbox [list|reset|setup] [--json]"]
                 } else {
-                    vec!["rune -sandbox [list] [--json]  (setup/reset are Windows only)"]
+                    vec!["abyss -sandbox [list] [--json]  (setup/reset are Windows only)"]
                 },
             );
-            examples(&mut out, &["rune -sandbox", "rune -sandbox --json"]);
+            examples(&mut out, &["abyss -sandbox", "abyss -sandbox --json"]);
         }
         "doctor" => {
             head(
                 &mut out,
-                "rune -doctor",
+                "abyss -doctor",
                 "check workspace, sandbox, providers and web services",
-                &["rune -doctor [-v] [--json]"],
+                &["abyss -doctor [-v] [--json]"],
             );
             out.push_str(&format!(
                 "\n{}\n\n",
@@ -1510,38 +1529,116 @@ fn render_help_topic(topic: &str, width: usize, rich: bool) -> Option<String> {
                     rich
                 )
             ));
-            examples(&mut out, &["rune -doctor", "rune -doctor -v"]);
+            examples(&mut out, &["abyss -doctor", "abyss -doctor -v"]);
+        }
+        "migrate" => {
+            head(
+                &mut out,
+                "abyss -migrate",
+                "copy verified legacy Rune data (~/.rune) into Abyssal without modifying it",
+                &[
+                    "abyss -migrate [--from <path>] [--check] [--dry-run] [--yes] [--reset] [--discard] [--json]",
+                ],
+            );
+            out.push_str(&cli_ui::section("Options", width, rich));
+            out.push('\n');
+            out.push_str(&help_row(
+                "--check",
+                "",
+                "inspect legacy source and destination state without writing",
+                "--json",
+                w,
+                rich,
+            ));
+            out.push_str(&help_row(
+                "--dry-run",
+                "",
+                "preview what would be copied without writing",
+                "--json",
+                w,
+                rich,
+            ));
+            out.push_str(&help_row(
+                "--yes",
+                "",
+                "copy non-destructively without interactive prompt",
+                "--json",
+                w,
+                rich,
+            ));
+            out.push_str(&help_row(
+                "--from <path>",
+                "",
+                "specify a custom legacy Rune directory instead of ~/.rune",
+                "",
+                w,
+                rich,
+            ));
+            out.push_str(&help_row(
+                "--reset",
+                "",
+                "discard any paused staging copy and start migration from scratch",
+                "",
+                w,
+                rich,
+            ));
+            out.push_str(&help_row(
+                "--discard",
+                "",
+                "delete any paused staging copy without starting migration",
+                "",
+                w,
+                rich,
+            ));
+            out.push_str(&format!(
+                "\n{}\n\n",
+                cli_ui::hint(
+                    "Your original ~/.rune folder is opened read-only and never modified or deleted.",
+                    rich
+                )
+            ));
+            examples(
+                &mut out,
+                &[
+                    "abyss -migrate --check",
+                    "abyss -migrate --dry-run",
+                    "abyss -migrate",
+                ],
+            );
         }
         "p" => {
             head(
                 &mut out,
-                "rune -p",
+                "abyss -p",
                 "run one prompt without opening the full-screen UI",
-                &["rune -p \"<prompt>\" [-project <dir>] [--no-color]"],
+                &["abyss -p \"<prompt>\" [-project <dir>] [--no-color]"],
             );
             examples(
                 &mut out,
                 &[
-                    "rune -p \"explain Cargo.toml\"",
-                    "echo | rune -p \"summarize this\"",
+                    "abyss -p \"explain Cargo.toml\"",
+                    "echo | abyss -p \"summarize this\"",
                 ],
             );
         }
         "version" => {
             head(
                 &mut out,
-                "rune -version",
+                "abyss -version",
                 "show version, build target and git commit",
-                &["rune -version [--check-update] [--json]"],
+                &["abyss -version [--check-update] [--json]"],
             );
-            examples(&mut out, &["rune -version", "rune -version --check-update"]);
+            examples(
+                &mut out,
+                &["abyss -version", "abyss -version --check-update"],
+            );
         }
         "host" => {
             head(
                 &mut out,
-                "rune -host",
+                "abyss -host",
                 "line-delimited JSON engine host for GUI frontends",
-                &["rune -host [-project <dir>] [-db <path>] [-read-only]"],
+                &["abyss -host [-project <dir>] [-db <path>] [-read-only]"],
             );
             out.push('\n');
         }
@@ -1572,7 +1669,7 @@ pub fn tools(out: &Value, single: Option<&str>, force_json: bool) -> bool {
                     None,
                     None,
                     None,
-                    Some("rune -tools"),
+                    Some("abyss -tools"),
                     err_rich,
                 )
             );
@@ -1694,7 +1791,7 @@ pub fn tools(out: &Value, single: Option<&str>, force_json: bool) -> bool {
     );
     println!(
         "\n{}\n",
-        cli_ui::hint("Full text: rune -tools <name>  ·  Raw JSON: --json", true)
+        cli_ui::hint("Full text: abyss -tools <name>  ·  Raw JSON: --json", true)
     );
     true
 }
@@ -1742,8 +1839,20 @@ pub fn session(
                 id,
                 project: here.clone(),
             })?;
+            let legacy_sessions = abyssalengine::store::identity::legacy_rune_home()
+                .map(|lh| abyssalengine::store::identity::list_legacy_sessions(&lh))
+                .unwrap_or_default();
             if force_json {
-                print_json(&out);
+                let mut v = out.clone();
+                if !legacy_sessions.is_empty() {
+                    if let Some(obj) = v.as_object_mut() {
+                        obj.insert(
+                            "legacy_rune_sessions".into(),
+                            serde_json::json!(legacy_sessions),
+                        );
+                    }
+                }
+                print_json(&v);
                 return Ok(());
             }
             let list = out["sessions"].as_array().cloned().unwrap_or_default();
@@ -1753,12 +1862,24 @@ pub fn session(
                         "{}",
                         cli_ui::empty_state(
                             "No sessions yet.",
-                            "Run `rune` to start a new session.",
+                            "Run `abyss` to start a new session.",
                             true
                         )
                     );
                 } else {
                     println!("No sessions yet.");
+                }
+                if !legacy_sessions.is_empty() {
+                    println!(
+                        "{}",
+                        cli_ui::hint(
+                            &format!(
+                                "{} legacy Rune session(s) found read-only in ~/.rune — run `abyss -migrate` to copy them into Abyssal.",
+                                legacy_sessions.len()
+                            ),
+                            rich
+                        )
+                    );
                 }
                 return Ok(());
             }
@@ -1818,10 +1939,22 @@ pub fn session(
             println!(
                 "\n{}\n",
                 cli_ui::hint(
-                    "rename <id> <title> · remove <id> · open: rune -resume <id> · --json",
+                    "rename <id> <title> · remove <id> · open: abyss -resume <id> · --json",
                     rich
                 )
             );
+            if !legacy_sessions.is_empty() {
+                println!(
+                    "{}\n",
+                    cli_ui::hint(
+                        &format!(
+                            "{} legacy Rune session(s) found read-only in ~/.rune — run `abyss -migrate` to copy them into Abyssal.",
+                            legacy_sessions.len()
+                        ),
+                        rich
+                    )
+                );
+            }
         }
         Session::Rename { id: session, title } => {
             d.call(|id| Command::SessionRename {
@@ -1853,12 +1986,286 @@ pub fn session(
     Ok(())
 }
 
+pub fn migrate(
+    from: Option<std::path::PathBuf>,
+    check: bool,
+    dry_run: bool,
+    yes: bool,
+    reset: bool,
+    discard: bool,
+    force_json: bool,
+) -> Result<(), String> {
+    use abyssalengine::store::identity;
+    let dst = abyssalengine::store::Db::home_dir().map_err(|e| e.to_string())?;
+    if discard {
+        let had = identity::inspect_staging(&dst, None).is_some();
+        identity::discard_staging(&dst).map_err(|e| e.to_string())?;
+        if force_json {
+            print_json(&serde_json::json!({ "discarded": had, "destination": dst }));
+        } else {
+            let msg = if had {
+                "Paused migration discarded. Original Rune data stayed untouched."
+            } else {
+                "No paused migration found."
+            };
+            println!("{}", cli_ui::notice(Badge::Ok, msg, cli_ui::is_rich()));
+        }
+        return Ok(());
+    }
+    let src = from
+        .or_else(identity::legacy_rune_home)
+        .ok_or_else(|| "could not determine legacy Rune home directory".to_string())?;
+    let info = identity::check_migration(&src, &dst);
+
+    if check {
+        if force_json {
+            print_json(&serde_json::to_value(&info).map_err(|e| e.to_string())?);
+        } else {
+            let rich = cli_ui::is_rich();
+            let width = cli_ui::cols();
+            print!(
+                "{}",
+                cli_ui::header("abyss -migrate", Some("check"), width, rich)
+            );
+            println!(
+                "{}",
+                cli_ui::kv(
+                    "Legacy source",
+                    &info.source.display().to_string(),
+                    20,
+                    rich
+                )
+            );
+            println!(
+                "{}",
+                cli_ui::kv(
+                    "Abyssal destination",
+                    &info.destination.display().to_string(),
+                    20,
+                    rich
+                )
+            );
+            println!("{}", cli_ui::section("Status", width, rich));
+            let flag_badge = |b: bool| if b { Badge::Ok } else { Badge::Inactive };
+            println!(
+                "{}",
+                cli_ui::status_row(
+                    flag_badge(info.legacy_valid),
+                    "Valid Rune home",
+                    if info.legacy_valid { "yes" } else { "no" },
+                    22,
+                    rich
+                )
+            );
+            println!(
+                "{}",
+                cli_ui::status_row(
+                    if info.session_count > 0 {
+                        Badge::Ok
+                    } else {
+                        Badge::Inactive
+                    },
+                    "Sessions found",
+                    &info.session_count.to_string(),
+                    22,
+                    rich
+                )
+            );
+            println!(
+                "{}",
+                cli_ui::status_row(
+                    flag_badge(info.has_config),
+                    "Config (rune.toml)",
+                    if info.has_config { "present" } else { "none" },
+                    22,
+                    rich
+                )
+            );
+            println!(
+                "{}",
+                cli_ui::status_row(
+                    flag_badge(info.has_vault),
+                    "Encrypted vault + key",
+                    if info.has_vault { "present" } else { "none" },
+                    22,
+                    rich
+                )
+            );
+            println!(
+                "{}",
+                cli_ui::status_row(
+                    flag_badge(info.has_browser_profiles),
+                    "Browser profiles",
+                    if info.has_browser_profiles {
+                        "present"
+                    } else {
+                        "none"
+                    },
+                    22,
+                    rich
+                )
+            );
+            println!(
+                "{}",
+                cli_ui::status_row(
+                    if info.destination_initialized {
+                        Badge::Warn
+                    } else {
+                        Badge::Ok
+                    },
+                    "Destination data",
+                    if info.destination_initialized {
+                        "already initialized"
+                    } else if info.destination_empty_skeleton {
+                        "empty skeleton (safe to migrate)"
+                    } else {
+                        "empty"
+                    },
+                    22,
+                    rich
+                )
+            );
+            if info.destination_foreign {
+                println!(
+                    "{}",
+                    cli_ui::status_row(
+                        Badge::Fail,
+                        "Foreign folder",
+                        "refusing to overwrite",
+                        22,
+                        rich
+                    )
+                );
+            }
+            if let Some(st) = &info.incomplete_migration {
+                println!(
+                    "{}",
+                    cli_ui::status_row(
+                        Badge::Warn,
+                        "Paused migration",
+                        &format!(
+                            "{}/{} files saved{}",
+                            st.completed_files,
+                            st.total_files,
+                            if st.source_matches {
+                                ""
+                            } else {
+                                " (different source)"
+                            }
+                        ),
+                        22,
+                        rich
+                    )
+                );
+            }
+            if info.dismissal_marked {
+                println!(
+                    "{}",
+                    cli_ui::status_row(Badge::Info, "Startup prompt", "dismissed", 22, rich)
+                );
+            }
+            println!();
+        }
+        return Ok(());
+    }
+
+    if !info.legacy_valid {
+        return Err(format!(
+            "`{}` does not contain a valid Atoryn Studio Rune data directory",
+            src.display()
+        ));
+    }
+
+    if !dry_run && !yes {
+        if !std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+            return Err(
+                "migration requires confirmation; re-run interactively or pass `--yes` (or `--dry-run` to preview)".into(),
+            );
+        }
+        if reset {
+            identity::discard_staging(&dst).map_err(|e| e.to_string())?;
+        }
+        let info = if reset {
+            identity::check_migration(&src, &dst)
+        } else {
+            info
+        };
+        match crate::ui::migrate_ui::run_interactive(&info, None, false, false) {
+            (crate::ui::migrate_ui::MigrateOutcome::Migrated, Some(rep), _) => {
+                if force_json {
+                    print_json(&serde_json::to_value(&rep).map_err(|e| e.to_string())?);
+                } else if !cli_ui::is_rich() {
+                    println!(
+                        "Migrated {} session(s) and {} file(s) from `{}` to `{}` (secrets_verified={}, browser_profiles_renamed={}). Original Rune data was left untouched.",
+                        rep.sessions_migrated,
+                        rep.files_copied,
+                        rep.source.display(),
+                        rep.destination.display(),
+                        rep.secrets_verified,
+                        rep.browser_profiles_renamed
+                    );
+                }
+                return Ok(());
+            }
+            (crate::ui::migrate_ui::MigrateOutcome::Paused, _, _) => {
+                return Ok(());
+            }
+            (crate::ui::migrate_ui::MigrateOutcome::Discarded, _, _) => {
+                return Ok(());
+            }
+            (crate::ui::migrate_ui::MigrateOutcome::Failed, _, _) => {
+                return Err("migration failed (original Rune data stayed untouched)".into());
+            }
+            _ => {
+                println!(
+                    "{}",
+                    cli_ui::notice(
+                        Badge::Info,
+                        "Migration cancelled. Nothing was copied.",
+                        cli_ui::is_rich(),
+                    )
+                );
+                return Ok(());
+            }
+        }
+    }
+
+    let rep =
+        crate::ui::migrate_ui::run_with_progress(&src, &dst, None, dry_run, !reset, force_json)?;
+    if force_json {
+        print_json(&serde_json::to_value(&rep).map_err(|e| e.to_string())?);
+    } else if !cli_ui::is_rich() {
+        if rep.dry_run {
+            println!(
+                "Dry run: would copy {} session(s) from `{}` to `{}` (config={}, db={}, browser_profiles_renamed={}). Nothing written.",
+                rep.sessions_migrated,
+                rep.source.display(),
+                rep.destination.display(),
+                rep.config_migrated,
+                rep.db_migrated,
+                rep.browser_profiles_renamed
+            );
+        } else {
+            println!(
+                "Migrated {} session(s) and {} file(s) from `{}` to `{}` (secrets_verified={}, browser_profiles_renamed={}). Original Rune data was left untouched.",
+                rep.sessions_migrated,
+                rep.files_copied,
+                rep.source.display(),
+                rep.destination.display(),
+                rep.secrets_verified,
+                rep.browser_profiles_renamed
+            );
+        }
+    }
+    Ok(())
+}
+
 // ---------------------------------------------------------------------------
 // Sandbox
 // ---------------------------------------------------------------------------
 
 pub fn sandbox(what: SandboxCmd, force_json: bool) -> Result<(), String> {
-    use runeengine::platform::{self, Os};
+    use abyssalengine::platform::{self, Os};
     let rich = cli_ui::is_rich();
     let width = cli_ui::cols();
     if let SandboxCmd::AccountSetup { ref path } = what {
@@ -1902,19 +2309,19 @@ pub fn sandbox(what: SandboxCmd, force_json: bool) -> Result<(), String> {
         );
         println!(
             "\n{}\n",
-            cli_ui::hint("Check confinement details: rune -doctor", rich)
+            cli_ui::hint("Check confinement details: abyss -doctor", rich)
         );
         return Ok(());
     }
 
-    let home = runeengine::store::Db::home_dir().map_err(|e| e.to_string())?;
-    let ledger = runeengine::sandbox::grants_ledger(&home);
+    let home = abyssalengine::store::Db::home_dir().map_err(|e| e.to_string())?;
+    let ledger = abyssalengine::sandbox::grants_ledger(&home);
     let entries = |n: usize| if n == 1 { "entry" } else { "entries" };
     match what {
         SandboxCmd::AccountSetup { ref path } => platform::setup_sandbox_account(path),
         SandboxCmd::Setup => {
             platform::set_up_sandbox_account()?;
-            let msg = "Rune's sandbox account is set up: confined commands run under it from their next session.";
+            let msg = "Abyssal's sandbox account is set up: confined commands run under it from their next session.";
             println!("{}", cli_ui::notice(Badge::Ok, msg, rich));
             Ok(())
         }
@@ -1936,7 +2343,11 @@ pub fn sandbox(what: SandboxCmd, force_json: bool) -> Result<(), String> {
                 );
                 println!(
                     "{}",
-                    cli_ui::empty_state("No access entry of Rune's sandbox is on disk.", "", rich)
+                    cli_ui::empty_state(
+                        "No access entry of Abyssal's sandbox is on disk.",
+                        "",
+                        rich
+                    )
                 );
                 println!();
                 return Ok(());
@@ -1972,7 +2383,7 @@ pub fn sandbox(what: SandboxCmd, force_json: bool) -> Result<(), String> {
             );
             println!(
                 "\n{}\n",
-                cli_ui::hint("Take every access entry back: rune -sandbox reset", rich)
+                cli_ui::hint("Take every access entry back: abyss -sandbox reset", rich)
             );
             Ok(())
         }
@@ -2015,12 +2426,23 @@ pub fn sandbox(what: SandboxCmd, force_json: bool) -> Result<(), String> {
                 );
             }
             if let Err(err) = platform::remove_sandbox_account() {
-                eprintln!("warning: sandbox account cleanup: {err}");
+                if rich {
+                    eprintln!(
+                        "{}",
+                        cli_ui::notice(
+                            Badge::Warn,
+                            &format!("Sandbox account cleanup: {err}"),
+                            true
+                        )
+                    );
+                } else {
+                    eprintln!("warning: sandbox account cleanup: {err}");
+                }
             }
             println!(
                 "{}",
                 cli_ui::hint(
-                    "A Rune still running lets its commands in again at their next start.",
+                    "An Abyssal process still running lets its commands in again at their next start.",
                     rich
                 )
             );
@@ -2034,11 +2456,11 @@ pub fn sandbox(what: SandboxCmd, force_json: bool) -> Result<(), String> {
 // ---------------------------------------------------------------------------
 
 pub fn storage(d: &mut Driver, what: Storage, force_json: bool) -> Result<(), String> {
-    use runeengine::proto::{StorageFolder, StoragePruned};
+    use abyssalengine::proto::{StorageFolder, StoragePruned};
     let out = d.call(|id| Command::StorageList { id })?;
     let folders: Vec<StorageFolder> =
         serde_json::from_value(out["folders"].clone()).map_err(|e| e.to_string())?;
-    let size = runeengine::media::human;
+    let size = abyssalengine::media::human;
     let rich = cli_ui::is_rich();
     let width = cli_ui::cols();
 
@@ -2099,7 +2521,7 @@ pub fn storage(d: &mut Driver, what: Storage, force_json: bool) -> Result<(), St
                     "{}",
                     cli_ui::empty_state(
                         "No project folders yet.",
-                        "Open a workspace with `rune` to create one.",
+                        "Open a workspace with `abyss` to create one.",
                         rich
                     )
                 );
@@ -2128,9 +2550,9 @@ pub fn storage(d: &mut Driver, what: Storage, force_json: bool) -> Result<(), St
             render_table(&refs, max_b);
             if missing > 0 {
                 let msg = if missing == 1 {
-                    "1 folder belongs to a path that no longer exists — preview: rune -storage prune --dry-run".to_string()
+                    "1 folder belongs to a path that no longer exists — preview: abyss -storage prune --dry-run".to_string()
                 } else {
-                    format!("{missing} folders belong to paths that no longer exist — preview: rune -storage prune --dry-run")
+                    format!("{missing} folders belong to paths that no longer exist — preview: abyss -storage prune --dry-run")
                 };
                 println!("\n{}", cli_ui::notice(Badge::Warn, &msg, rich));
             }
@@ -2178,7 +2600,7 @@ pub fn storage(d: &mut Driver, what: Storage, force_json: bool) -> Result<(), St
                     "\n{}\n",
                     cli_ui::hint(
                         &format!(
-                            "Would free {} · {sessions} {sess_word} · run: rune -storage prune --yes",
+                            "Would free {} · {sessions} {sess_word} · run: abyss -storage prune --yes",
                             size(bytes)
                         ),
                         rich
@@ -2319,7 +2741,7 @@ pub fn providers(out: &Value, force_json: bool) {
             "{}",
             cli_ui::empty_state(
                 "No providers configured yet.",
-                "Add one with `rune -provider add <name> -key <key>`.",
+                "Add one with `abyss -provider add <name> -key <key>`.",
                 rich
             )
         );
@@ -2394,7 +2816,7 @@ pub fn providers(out: &Value, force_json: bool) {
         println!(
             "\n{}",
             cli_ui::hint(
-                "models: rune -provider models <name> · default: rune -provider default <name> · --json",
+                "models: abyss -provider models <name> · default: abyss -provider default <name> · --json",
                 rich
             )
         );
@@ -2428,7 +2850,10 @@ pub fn providers(out: &Value, force_json: bool) {
         }
         println!(
             "\n{}",
-            cli_ui::hint("Add a provider: rune -provider add <name> -key <key>", rich)
+            cli_ui::hint(
+                "Add a provider: abyss -provider add <name> -key <key>",
+                rich
+            )
         );
     }
     println!();
@@ -2532,13 +2957,13 @@ pub fn provider_added(out: &Value) {
 
 pub fn provider_removed(name: &str) {
     let msg =
-        format!("Removed {name}. Its key is still stored — `rune -provider key add` replaces it.");
+        format!("Removed {name}. Its key is still stored — `abyss -provider key add` replaces it.");
     println!("{}", cli_ui::notice(Badge::Ok, &msg, cli_ui::is_rich()));
 }
 
 pub fn provider_key_stored(name: &str, held: u64) {
     let msg = format!(
-        "Stored the key for {name} encrypted in ~/.rune/secrets.vault (0600, key in ~/.rune/master.key)."
+        "Stored the key for {name} encrypted in ~/.atoryn/abyssal/secrets.vault (0600, key in ~/.atoryn/abyssal/master.key)."
     );
     let rich = cli_ui::is_rich();
     println!("{}", cli_ui::notice(Badge::Ok, &msg, rich));
@@ -2577,7 +3002,7 @@ pub fn provider_keys(name: &str, out: &Value, force_json: bool) {
             "{}",
             cli_ui::empty_state(
                 "No keys stored for this provider.",
-                &format!("Add one with `rune -provider key add {name} <key>`."),
+                &format!("Add one with `abyss -provider key add {name} <key>`."),
                 rich
             )
         );
@@ -2646,7 +3071,7 @@ pub fn provider_test(out: &Value) {
 
 pub fn provider_new_store(set_aside: &str) {
     let msg = format!(
-        "The old credential store was set aside in {set_aside}. Add keys again in Settings › Connections or with rune -provider key add <name> <key>."
+        "The old credential store was set aside in {set_aside}. Add keys again in Settings › Connections or with abyss -provider key add <name> <key>."
     );
     println!("{}", cli_ui::notice(Badge::Ok, &msg, cli_ui::is_rich()));
 }
@@ -2804,7 +3229,7 @@ pub fn models(out: &Value, active_model: Option<&str>, filter: Option<&str>, for
     println!(
         "\n{}\n",
         cli_ui::hint(
-            "Pick interactively: rune -model  ·  Set: rune -model set <id>  ·  --json",
+            "Pick interactively: abyss -model  ·  Set: abyss -model set <id>  ·  --json",
             true
         )
     );
@@ -2935,7 +3360,7 @@ pub fn settings(out: &Value, force_json: bool) {
     println!(
         "\n{}\n",
         cli_ui::hint(
-            "Change workspace setting: rune -set <key>=<value>  ·  Global: rune -config  ·  --json",
+            "Change workspace setting: abyss -set <key>=<value>  ·  Global: abyss -config  ·  --json",
             rich
         )
     );
@@ -2980,7 +3405,7 @@ fn render_capabilities_rich(group: &str, operation: &str, result: &Value, width:
             if skills.is_empty() {
                 out.push_str(&cli_ui::empty_state(
                     "No skills installed.",
-                    "Install one with `rune -skills install <source>`.",
+                    "Install one with `abyss -skills install <source>`.",
                     true,
                 ));
                 out.push('\n');
@@ -3024,7 +3449,7 @@ fn render_capabilities_rich(group: &str, operation: &str, result: &Value, width:
             }
             out.push('\n');
             out.push_str(&cli_ui::hint(
-                "Inspect a skill: rune -skills show <id>  ·  Raw JSON: --json",
+                "Inspect a skill: abyss -skills show <id>  ·  Raw JSON: --json",
                 true,
             ));
             out.push_str("\n\n");
@@ -3058,7 +3483,7 @@ fn render_capabilities_rich(group: &str, operation: &str, result: &Value, width:
             if servers.is_empty() {
                 out.push_str(&cli_ui::empty_state(
                     "No MCP servers configured.",
-                    "Add one with `rune -mcp add <id> <command>`.",
+                    "Add one with `abyss -mcp add <id> <command>`.",
                     true,
                 ));
                 out.push('\n');
@@ -3113,7 +3538,7 @@ fn render_capabilities_rich(group: &str, operation: &str, result: &Value, width:
             }
             out.push('\n');
             out.push_str(&cli_ui::hint(
-                "Validate config: rune -mcp validate  ·  Raw JSON: --json",
+                "Validate config: abyss -mcp validate  ·  Raw JSON: --json",
                 true,
             ));
             out.push_str("\n\n");
@@ -3197,7 +3622,7 @@ fn render_capabilities_rich(group: &str, operation: &str, result: &Value, width:
                 out.push('\n');
                 if result["approval_required"].as_bool() == Some(true) {
                     out.push_str(&cli_ui::hint(
-                        &format!("Approve before connecting: rune -mcp approve {updated}"),
+                        &format!("Approve before connecting: abyss -mcp approve {updated}"),
                         true,
                     ));
                     out.push('\n');
@@ -3229,8 +3654,8 @@ fn render_capabilities_rich(group: &str, operation: &str, result: &Value, width:
 // ---------------------------------------------------------------------------
 
 pub fn config(words: &[String], force_json: bool) -> Result<(), String> {
-    use runeengine::settings::configuration::{Configuration, FIELDS, FILE};
-    let home = runeengine::store::Db::home_dir().map_err(|e| e.to_string())?;
+    use abyssalengine::settings::configuration::{Configuration, FIELDS, FILE};
+    let home = abyssalengine::store::Db::home_dir().map_err(|e| e.to_string())?;
     let args: Vec<_> = words.iter().map(String::as_str).collect();
     let rich = cli_ui::is_rich();
     let width = cli_ui::cols();
@@ -3241,7 +3666,7 @@ pub fn config(words: &[String], force_json: bool) -> Result<(), String> {
                 print_json(&json!({
                     "home": home.display().to_string(),
                     "config_file": home.join(FILE).display().to_string(),
-                    "credentials": "secrets.vault (encrypted, key in ~/.rune/master.key)",
+                    "credentials": "secrets.vault (encrypted, key in ~/.atoryn/abyssal/master.key)",
                 }));
                 return Ok(());
             }
@@ -3264,7 +3689,7 @@ pub fn config(words: &[String], force_json: bool) -> Result<(), String> {
                 "{}",
                 cli_ui::kv_wrap(
                     "Credentials",
-                    "secrets.vault (encrypted, key in ~/.rune/master.key)",
+                    "secrets.vault (encrypted, key in ~/.atoryn/abyssal/master.key)",
                     13,
                     width,
                     rich
@@ -3273,7 +3698,7 @@ pub fn config(words: &[String], force_json: bool) -> Result<(), String> {
             println!(
                 "\n{}\n",
                 cli_ui::hint(
-                    "Inspect: rune -config show  ·  Validate: rune -config check  ·  --json",
+                    "Inspect: abyss -config show  ·  Validate: abyss -config check  ·  --json",
                     rich
                 )
             );
@@ -3293,7 +3718,7 @@ pub fn config(words: &[String], force_json: bool) -> Result<(), String> {
                 );
             } else {
                 let msg = format!(
-                    "Configuration is valid. Rune's own constants were ignored and cannot be changed: {}",
+                    "Configuration is valid. Abyssal's own constants were ignored and cannot be changed: {}",
                     carried.join(", ")
                 );
                 println!("{}", cli_ui::notice(Badge::Warn, &msg, rich));
@@ -3346,7 +3771,7 @@ pub fn config(words: &[String], force_json: bool) -> Result<(), String> {
                     let dym = cli_ui::suggest(key, &keys, 3);
                     let extra = dym
                         .first()
-                        .map(|first| ("Explain", format!("rune -config explain {first}")));
+                        .map(|first| ("Explain", format!("abyss -config explain {first}")));
                     let err_rich = std::io::IsTerminal::is_terminal(&std::io::stderr())
                         && ansi::depth() != ansi::Depth::None;
                     eprint!(
@@ -3358,7 +3783,7 @@ pub fn config(words: &[String], force_json: bool) -> Result<(), String> {
                             None,
                             None,
                             extra.as_ref().map(|(k, v)| (*k, v.as_str())),
-                            Some("rune -config defaults"),
+                            Some("abyss -config defaults"),
                             err_rich,
                         )
                     );
@@ -3403,7 +3828,7 @@ pub fn config(words: &[String], force_json: bool) -> Result<(), String> {
                     Some(&crate::args::CONFIG_SUBS.join(" ")),
                     None,
                     None,
-                    Some("rune -config -h"),
+                    Some("abyss -config -h"),
                     err_rich,
                 )
             );
@@ -3416,7 +3841,7 @@ pub fn config(words: &[String], force_json: bool) -> Result<(), String> {
 // Doctor
 // ---------------------------------------------------------------------------
 
-fn escape_is_problem(escape: &runeengine::proto::Escape) -> bool {
+fn escape_is_problem(escape: &abyssalengine::proto::Escape) -> bool {
     escape.id != "container_daemon"
 }
 
@@ -3504,7 +3929,7 @@ pub fn doctor(
         let fix = if verbose {
             escape.fix.clone()
         } else if escape.id == "container_daemon" {
-            "leave the docker group, or stop the daemon while using Rune · details: rune -doctor -v"
+            "leave the docker group, or stop the daemon while using Abyssal · details: abyss -doctor -v"
                 .into()
         } else {
             escape.fix.clone()
@@ -3526,7 +3951,7 @@ pub fn doctor(
             Badge::Fail,
             "providers".into(),
             "none configured".into(),
-            "rune -provider add <name> -key <key>".into(),
+            "abyss -provider add <name> -key <key>".into(),
         ));
     }
     let mut provider_json = Vec::new();
@@ -3543,7 +3968,7 @@ pub fn doctor(
                 Badge::Fail,
                 name.clone(),
                 note.clone(),
-                format!("rune -provider key add {quoted} <key>"),
+                format!("abyss -provider key add {quoted} <key>"),
             ));
             provider_json.push(json!({"name": name, "ok": false, "error": note}));
             continue;
@@ -3590,7 +4015,7 @@ pub fn doctor(
                     Badge::Fail,
                     name.clone(),
                     summary,
-                    format!("rune -provider key add {quoted} <key>"),
+                    format!("abyss -provider key add {quoted} <key>"),
                 ));
                 provider_json.push(json!({"name": name, "ok": false, "error": e}));
             }
@@ -3653,7 +4078,7 @@ pub fn doctor(
 
     if force_json {
         print_json(&json!({
-            "version": runeengine::DISPLAY_VERSION,
+            "version": abyssalengine::DISPLAY_VERSION,
             "workspace": project,
             "healthy": problems == 0,
             "problems": problems,
@@ -3696,7 +4121,7 @@ pub fn doctor(
         "{}",
         cli_ui::header_with_right(
             "Diagnostics",
-            Some(runeengine::DISPLAY_VERSION),
+            Some(abyssalengine::DISPLAY_VERSION),
             Some(if rich { &right_summary } else { &right_plain }),
             width,
             rich
@@ -3816,7 +4241,7 @@ pub fn doctor(
         println!(
             "\n{}",
             cli_ui::hint(
-                "Details for every provider: rune -doctor -v  ·  Raw JSON: --json",
+                "Details for every provider: abyss -doctor -v  ·  Raw JSON: --json",
                 rich
             )
         );
@@ -3889,12 +4314,14 @@ mod tests {
         assert_no_forbidden(&compact);
         assert_no_forbidden(&compact_tall);
         assert_no_forbidden(&all_rich);
-        assert!(ansi::plain(&compact).contains("rune -<cmd> -h"));
+        assert!(ansi::plain(&compact).contains("abyss -<cmd> -h"));
         assert!(
             ansi::plain(&compact_tall).contains('▄'),
             "tall terminal shows full logo"
         );
-        assert!(ansi::plain(&all_rich).contains("rune -doctor"));
+        assert!(ansi::plain(&all_rich).contains("abyss -doctor"));
+        assert!(ansi::plain(&all_rich).contains("abyss -migrate"));
+        assert!(ansi::plain(&compact_tall).contains("abyss -migrate"));
         assert!(ansi::plain(&all_rich).contains("--json"));
         for topic in HELP_TOPICS.iter().filter(|t| **t != "all") {
             let rendered = render_help_topic(topic, 96, true).expect("topic must exist");
@@ -3910,7 +4337,7 @@ mod tests {
             &json!({
                 "skills": [
                     {"id": "rust-refactor", "scope": "user", "description": "Refactor Rust safely with full details preserved across wide terminals"},
-                    {"id": "builtin-guide", "scope": "product", "description": "Help users configure Rune"},
+                    {"id": "builtin-guide", "scope": "product", "description": "Help users configure Abyssal"},
                     {"id": "spelling", "scope": "user", "description": "Quiet one"}
                 ],
                 "active": ["rust-refactor"]
@@ -3993,7 +4420,7 @@ mod tests {
 
     #[test]
     fn doctor_escape_classification_keeps_daemon_socket_as_warning() {
-        let escape = |id: &str| runeengine::proto::Escape {
+        let escape = |id: &str| abyssalengine::proto::Escape {
             id: id.into(),
             detail: "detail".into(),
             fix: "fix".into(),

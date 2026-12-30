@@ -1,20 +1,20 @@
-//! What a terminal multiplexer between Rune and the screen lets through.
+//! What a terminal multiplexer between Abyssal and the screen lets through.
 //!
 //! Inside tmux, `TERM` describes tmux's own screen (`tmux-256color`), not the
 //! terminal a person reads it on. tmux translates every colour for each
 //! terminal attached to it, by what that terminal says it is: one attached as
 //! `xterm` (eight colours) — `docker exec -it` without `-e TERM` does exactly
-//! that — gets Rune's amber 256-colour index 172 as plain red (`31`;
+//! that — gets Abyssal's amber 256-colour index 172 as plain red (`31`;
 //! measured, tmux 3.3a, web console 2026-10-21), and every accent of the
-//! theme with it. Told the truth, Rune picks the nearest of sixteen itself:
+//! theme with it. Told the truth, Abyssal picks the nearest of sixteen itself:
 //! amber stays a yellow.
 //!
 //! So the terminals attached to this session are asked of tmux, and the
-//! fewest colours any of them can show bound what Rune sends: a frame is drawn
-//! once for every window watching it. Each is read by the rule Rune reads its
+//! fewest colours any of them can show bound what Abyssal sends: a frame is drawn
+//! once for every window watching it. Each is read by the rule Abyssal reads its
 //! own `TERM` with (`ansi::depth`), plus tmux's `RGB` feature. Nothing is
 //! assumed of a tmux that does not answer (too old, gone, no client attached):
-//! Rune's own `TERM` decides alone, as before.
+//! Abyssal's own `TERM` decides alone, as before.
 
 use std::io::Read;
 use std::process::{Command, Stdio};
@@ -142,7 +142,7 @@ mod tests {
     }
 
     /// Nothing attached to this session, or nothing said: no ceiling, and
-    /// Rune's own `TERM` decides as before.
+    /// Abyssal's own `TERM` decides as before.
     #[test]
     fn no_client_of_this_session_sets_no_ceiling() {
         assert_eq!(ceiling_of("s\nother|xterm|\n"), None);

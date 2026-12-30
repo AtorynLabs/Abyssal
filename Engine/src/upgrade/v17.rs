@@ -14,7 +14,7 @@
 //! upgrade's backup). A home without that key had no search, and gets none.
 //! The key itself stays where it is: the ring is the connection's name.
 //!
-//! A home with that key but no `rune.toml` is given an empty one first, so an
+//! A home with that key but no `abyssal.toml` is given an empty one first, so an
 //! undo by any build — the previous one included — leaves a file every build
 //! reads, never one holding a section the previous build does not know.
 
@@ -90,7 +90,7 @@ fn config(text: &str, serper: bool) -> Result<String> {
         entry.insert("name", toml_edit::value("serper"));
         entry.insert("api", toml_edit::value("serper"));
         // The old endpoint named the search call itself; the connection
-        // holds the vendor's address, which Rune adds `/search` to.
+        // holds the vendor's address, which Abyssal adds `/search` to.
         let base = endpoint.map(|e| {
             let e = e.trim_end_matches('/');
             e.strip_suffix("/search").unwrap_or(e).to_string()
@@ -200,7 +200,7 @@ mod tests {
 
     #[test]
     fn the_vault_is_read_only_when_it_exists() {
-        let dir = std::env::temp_dir().join(format!("rune-v17-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("abyss-v17-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         assert_eq!(has_serper_key(&dir).unwrap(), Some(false));

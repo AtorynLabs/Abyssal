@@ -253,13 +253,13 @@ impl Live {
             .ok_or_else(|| Error::NotFound(format!("provider `{name}` is not configured")))?;
         if req.settings.model.trim().is_empty() {
             return Err(Error::invalid(format!(
-                "no model chosen for `{name}` — set one with `rune -model set <id>`"
+                "no model chosen for `{name}` — set one with `abyss -model set <id>`"
             )));
         }
         if let Some(model) = cfg.model(&req.settings.model) {
             if model.chat == Some(false) {
                 return Err(Error::invalid(
-                    "This model does not support Rune's chat endpoint",
+                    "This model does not support Abyssal's chat endpoint",
                 ));
             }
             if !req.tools.is_empty() && model.supports_parameter("tools") == Some(false) {
@@ -934,7 +934,7 @@ mod tests {
     fn configured_provider_conformance() {
         use serde_json::json;
         let root = std::path::PathBuf::from(
-            std::env::var_os("RUNE_PROVIDER_TEST_HOME")
+            std::env::var_os("ABYSSAL_PROVIDER_TEST_HOME")
                 .expect("explicit isolated test home required"),
         );
         assert!(
@@ -942,7 +942,7 @@ mod tests {
             "live verification must use an isolated temporary home"
         );
         let shared = Arc::new(Mutex::new(
-            Settings::load(&root, &root.join("rune.db")).unwrap(),
+            Settings::load(&root, &root.join("abyssal.db")).unwrap(),
         ));
         let names = panic::lock(&shared)
             .providers
@@ -1330,9 +1330,9 @@ mod tests {
             stream.shutdown(std::net::Shutdown::Write).unwrap();
             while stream.read(&mut bytes).is_ok_and(|read| read > 0) {}
         });
-        let home = std::env::temp_dir().join(format!("rune-final-reset-{}", std::process::id()));
+        let home = std::env::temp_dir().join(format!("abyss-final-reset-{}", std::process::id()));
         std::fs::create_dir_all(&home).unwrap();
-        std::fs::write(home.join("rune.toml"), "[retry]\nmax_attempts = 0\n").unwrap();
+        std::fs::write(home.join("abyssal.toml"), "[retry]\nmax_attempts = 0\n").unwrap();
         let settings = Settings::empty();
         settings
             .config
@@ -1751,7 +1751,7 @@ mod tests {
     #[test]
     fn media_payloads_follow_capabilities_for_every_dialect_and_model_id() {
         let dir = std::env::temp_dir()
-            .join("rune-test")
+            .join("abyssal-test")
             .join(format!("media-wire-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("photo.png");
@@ -1848,11 +1848,11 @@ mod tests {
     #[test]
     fn shape_with_image_attachment_does_not_exceed_context_window_via_base64() {
         let dir = std::env::temp_dir()
-            .join("rune-test")
+            .join("abyssal-test")
             .join(format!("media-ctx-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("test_shot.png");
-        // 120 KB PNG file -> ~160 KB base64. Rune must not turn those bytes into
+        // 120 KB PNG file -> ~160 KB base64. Abyssal must not turn those bytes into
         // a provider-token value at all; the provider is the accounting authority.
         let bytes = vec![0x89; 120_000];
         std::fs::write(&path, &bytes).unwrap();
@@ -1862,7 +1862,7 @@ mod tests {
         cfg.dialect = Dialect::OpenAi;
         let mut model = ModelInfo::named("vision-model", false);
         model.modalities = vec!["image".into()];
-        // A published context window must not cause Rune to reject this request
+        // A published context window must not cause Abyssal to reject this request
         // from its own text/base64 estimate. Provider admission and usage decide.
         model.context = Some(20_000);
         model.max_output = Some(4_000);

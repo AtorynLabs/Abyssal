@@ -55,7 +55,7 @@ pub struct Handler {
 }
 impl rmcp::ClientHandler for Handler {
     fn get_info(&self) -> rmcp::model::ClientInfo {
-        serde_json::from_value(json!({"protocolVersion":"2026-07-28","clientInfo":{"name":"Rune","version":crate::VERSION},"capabilities":if self.input.events.is_some(){json!({"elicitation":{"form":{},"url":{}}})}else{json!({})}})).expect("static MCP client metadata")
+        serde_json::from_value(json!({"protocolVersion":"2026-07-28","clientInfo":{"name":"Abyssal","version":crate::VERSION},"capabilities":if self.input.events.is_some(){json!({"elicitation":{"form":{},"url":{}}})}else{json!({})}})).expect("static MCP client metadata")
     }
     async fn create_elicitation(
         &self,

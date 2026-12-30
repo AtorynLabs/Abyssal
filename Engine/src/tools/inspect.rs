@@ -85,7 +85,7 @@ fn one(
     raw: &str,
 ) -> Result<(String, Option<crate::media::Attachment>)> {
     // A registered SKILL.md reads like any other file; only its bytes come from
-    // the integrity check, so the instructions shown are the ones Rune vetted.
+    // the integrity check, so the instructions shown are the ones Abyssal vetted.
     let skill = ctx
         .capabilities
         .read_skill(raw, item.get("view_range").is_none())?;
@@ -441,7 +441,7 @@ mod tests {
     /// wrong root (`Application/Studio/...`) is corrected in the same step.
     #[test]
     fn a_missing_path_is_answered_with_the_nearest_folder_that_exists() {
-        let base = std::env::temp_dir().join(format!("rune-nearby-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("abyss-nearby-{}", std::process::id()));
         let project = base.join("project");
         std::fs::create_dir_all(project.join("Engine/src")).unwrap();
         std::fs::write(project.join("Cargo.toml"), "").unwrap();
@@ -458,7 +458,7 @@ mod tests {
 
     #[test]
     fn missing_file_in_existing_folder_prefers_fuzzy_matches_over_synthetic_lambda_noise() {
-        let base = std::env::temp_dir().join(format!("rune-fuzzy-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("abyss-fuzzy-{}", std::process::id()));
         let wm = base.join("wm");
         std::fs::create_dir_all(&wm).unwrap();
         for i in 0..10 {

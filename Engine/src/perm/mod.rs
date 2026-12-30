@@ -40,7 +40,7 @@ use policy::{Situation, Verdict};
 
 /// The `tool` column a standing grant of local services is filed under, and
 /// its one pattern: the right is the project's, not a socket's — Landlock on
-/// the kernels Rune runs on today cannot tell one socket from another, so a
+/// the kernels Abyssal runs on today cannot tell one socket from another, so a
 /// grant narrower than "this project's commands" would be a promise the
 /// kernel does not keep. `@`-prefixed like [`reach::GRANT_TOOL`].
 pub const SERVICES_GRANT_TOOL: &str = "@local-services";

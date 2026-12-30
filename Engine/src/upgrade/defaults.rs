@@ -1,4 +1,4 @@
-//! Tells a default in `rune.toml` apart from a choice.
+//! Tells a default in `abyssal.toml` apart from a choice.
 //!
 //! Until format 16 every save wrote the default of each user-facing key into
 //! the file (`layout_keeping`), so a file read as if the person had chosen
@@ -8,7 +8,7 @@
 //! holds choices only; this is how an older file is brought there once.
 //!
 //! A value is a default when it means the same as this build's default or as
-//! a default an earlier build wrote ([`PAST`]): Rune put it there, nobody chose
+//! a default an earlier build wrote ([`PAST`]): Abyssal put it there, nobody chose
 //! it apart from the default. Meaning, not spelling: `"300s"` is `"5m"`, a tool
 //! list is a set. Anything else is a choice and stays as written.
 //!
@@ -20,7 +20,7 @@ use crate::settings::configuration::{parse_duration_sum, parse_size_sum, Kind, F
 use serde_json::Value;
 
 /// Defaults earlier builds had for keys whose default has since changed, as
-/// their `FIELDS` wrote them (read from every source kept in RuneBackups,
+/// their `FIELDS` wrote them (read from every source kept in AbyssalBackups,
 /// 2026-10-04 → 0.5.4). A `null` default was never written, so it is not here.
 pub(super) const PAST: &[(&str, &[&str])] = &[
     (
@@ -49,9 +49,9 @@ pub(super) const PAST: &[(&str, &[&str])] = &[
 pub(super) fn forget(text: &str) -> Result<String> {
     let mut document: toml_edit::DocumentMut = text
         .parse()
-        .map_err(|e| Error::invalid(format!("rune.toml: {e}")))?;
+        .map_err(|e| Error::invalid(format!("abyssal.toml: {e}")))?;
     let raw: Value =
-        toml_edit::de::from_str(text).map_err(|e| Error::invalid(format!("rune.toml: {e}")))?;
+        toml_edit::de::from_str(text).map_err(|e| Error::invalid(format!("abyssal.toml: {e}")))?;
     for field in FIELDS {
         let Some(present) = field.key.split('.').try_fold(&raw, |v, k| v.get(k)) else {
             continue;

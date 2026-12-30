@@ -1,8 +1,8 @@
-//! The connections that serve Rune's tools rather than its model: who answers
+//! The connections that serve Abyssal's tools rather than its model: who answers
 //! `web_search`, who reads a page for `web_fetch` when the built-in reader is
 //! not the one chosen (owner, 2026-10-14).
 //!
-//! `[services]` in `rune.toml`, beside `[providers]` and written the same way
+//! `[services]` in `abyssal.toml`, beside `[providers]` and written the same way
 //! (`Configuration::edit` with the section as it was read, so a save never
 //! overwrites what another process wrote meanwhile). An entry is one account
 //! at one vendor ([`crate::web::adapter`]) with the services switched on for
@@ -37,7 +37,7 @@ use serde_json::Value;
 use crate::error::{Error, Result};
 use crate::web::{self, Key};
 
-/// The `rune.toml` section.
+/// The `abyssal.toml` section.
 pub const SECTION: &str = "services";
 
 /// What a connection can do for the tools.
@@ -362,7 +362,7 @@ fn valid_text(text: &str) -> bool {
 pub struct Services {
     #[serde(default)]
     pub list: Vec<Connection>,
-    /// `rune.toml`'s path; empty for a configuration that cannot be saved.
+    /// `abyssal.toml`'s path; empty for a configuration that cannot be saved.
     #[serde(skip)]
     path: PathBuf,
     /// The section as it was read, so a save can tell another process wrote it.
@@ -380,7 +380,7 @@ impl PartialEq for Services {
 }
 
 impl Services {
-    /// The service connections in `home`'s `rune.toml`.
+    /// The service connections in `home`'s `abyssal.toml`.
     pub fn load(home: &Path) -> Result<Services> {
         let config = super::configuration::Configuration::load(home)?;
         Self::from_section(home, config.get(SECTION))
@@ -399,7 +399,7 @@ impl Services {
         Ok(services)
     }
 
-    /// Validate a whole section, as `rune.toml` holds it.
+    /// Validate a whole section, as `abyssal.toml` holds it.
     pub fn validate(section: &Value) -> Result<()> {
         let services: Services = serde_json::from_value(section.clone())
             .map_err(|e| Error::invalid(format!("services: {e}")))?;
@@ -533,7 +533,7 @@ mod tests {
     use serde_json::json;
 
     fn home(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("rune-services-{tag}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("abyss-services-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -687,7 +687,7 @@ mod tests {
                 .unwrap(),
             )
             .unwrap();
-        let text = std::fs::read_to_string(home.join("rune.toml")).unwrap();
+        let text = std::fs::read_to_string(home.join("abyssal.toml")).unwrap();
         assert!(
             text.contains("[services.list.search]\nadded = 5\nroute = \"ag\"\n")
                 && text.contains("[services.list.routes]\nsearch = [\"ag\", \"glm\"]\n"),
@@ -734,7 +734,7 @@ mod tests {
             .unwrap();
         let read = Services::load(&home).unwrap();
         assert_eq!(read.list, services.list);
-        let text = std::fs::read_to_string(home.join("rune.toml")).unwrap();
+        let text = std::fs::read_to_string(home.join("abyssal.toml")).unwrap();
         assert!(text.contains("[[services.list]]"), "{text}");
         assert!(
             text.contains("\n[services.list.search]\nadded = 5\n") && !text.contains(" ]"),
@@ -743,7 +743,7 @@ mod tests {
         assert!(services.remove("exa").unwrap());
         assert!(!services.remove("exa").unwrap());
         assert!(Services::load(&home).unwrap().list.is_empty());
-        let text = std::fs::read_to_string(home.join("rune.toml")).unwrap_or_default();
+        let text = std::fs::read_to_string(home.join("abyssal.toml")).unwrap_or_default();
         assert!(!text.contains("services"), "{text}");
     }
 

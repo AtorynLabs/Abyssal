@@ -1,7 +1,7 @@
 //! Local persistence. Everything the engine remembers lives here and nowhere
 //! else — there is no server copy of any of it, by design.
 //!
-//! One SQLite file per machine under `~/.rune/`, holding every project's
+//! One SQLite file per machine under `~/.atoryn/abyssal/`, holding every project's
 //! sessions, permission grants and undo manifests.
 //!
 //! All of it lives in the engine's home rather than in the project, and that is
@@ -18,6 +18,7 @@ pub mod checkpoints;
 pub mod composer;
 #[path = "Drafts.rs"]
 pub mod drafts;
+pub mod identity;
 pub mod jsonl;
 pub mod perms;
 #[path = "Promotion.rs"]
@@ -85,7 +86,9 @@ impl Db {
             .unwrap_or_else(|| Path::new("."))
             .to_path_buf();
         let conn = Connection::open(path)?;
-        Db::prepare(conn, timeout, home)
+        let db = Db::prepare(conn, timeout, home.clone())?;
+        let _ = identity::ensure_owner_marker(&home, crate::VERSION);
+        Ok(db)
     }
 
     /// In-memory database, for tests.
@@ -93,7 +96,7 @@ impl Db {
         static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let id = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let home = std::env::temp_dir().join(format!(
-            "rune_test_{}_{}_{}",
+            "abyssal_test_{}_{}_{}",
             std::process::id(),
             now_ms(),
             id
@@ -127,19 +130,20 @@ impl Db {
     /// migration and no recovery, which are the store's start-up work.
     fn configure(conn: &Connection, timeout: std::time::Duration) -> Result<()> {
         // The timeout goes on *first*, and that ordering is the whole reason a
-        // second Rune process survives opening this database. `journal_mode = WAL`
+        // second Abyssal process survives opening this database. `journal_mode = WAL`
         // needs a lock of its own, and a connection with no busy handler yet is
         // refused instantly rather than waited on — so the very first pragma,
         // before anything else, is the one that could not wait. Two processes
         // launched together hit exactly that.
         conn.busy_timeout(timeout)?;
+        identity::verify_sqlite_app_id(conn)?;
         // WAL keeps a long-running turn from blocking a frontend that is reading
         // history at the same time.
         //
         // Two facts make this one line the most dangerous in the file. Converting
         // the journal is refused outright while another connection is doing it,
         // and SQLite does **not** consult the busy handler for it — so a second
-        // Rune process starting alongside the first is refused instantly, and no
+        // Abyssal process starting alongside the first is refused instantly, and no
         // amount of `busy_timeout` helps. And re-issuing the pragma against a file
         // that is already WAL still takes that same lock, so asking every time is
         // what made it fail. So: ask what the file already is, convert only if it
@@ -153,18 +157,18 @@ impl Db {
         conn.pragma_update(None, "synchronous", "FULL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
         // Keep the WAL bounded (8 MiB) so long-running detached hosts do not
-        // bloat `rune.db-wal` indefinitely on disk.
+        // bloat `abyssal.db-wal` indefinitely on disk.
         let _ = conn.pragma_update(None, "journal_size_limit", 8 * 1024 * 1024i64);
         Ok(())
     }
 
-    /// Best-effort passive WAL checkpoint to keep `rune.db-wal` compact without
+    /// Best-effort passive WAL checkpoint to keep `abyssal.db-wal` compact without
     /// blocking concurrent readers.
     pub fn checkpoint_wal(&self) {
         let _ = self.conn.execute_batch("PRAGMA wal_checkpoint(PASSIVE);");
     }
 
-    /// Where the engine keeps its state: `$RUNE_HOME`, else `~/.rune/`.
+    /// Where the engine keeps its state: `$ABYSSAL_HOME`, else `~/.atoryn/abyssal/`.
     ///
     /// A visible dotfile directory rather than `~/.local/share/`, because this is
     /// a developer tool people back up, inspect and delete by hand — the same
@@ -176,20 +180,21 @@ impl Db {
     /// inside the one directory the agent *can* write.
     ///
     /// Spelt as the filesystem names it (`jail::canonical_spelling`), whether
-    /// it came from `$RUNE_HOME` or `$HOME`: a path derived from it — a
+    /// it came from `$ABYSSAL_HOME` or `$HOME`: a path derived from it — a
     /// session's media, a package root — compares equal to what the jail
-    /// resolves. A `~/.rune` named through a link under `$HOME` refused every
+    /// resolves. A `~/.atoryn/abyssal` named through a link under `$HOME` refused every
     /// MCP attachment read (bug of 0.6.7).
     pub fn home_dir() -> Result<PathBuf> {
-        home_from(
+        identity::resolve_home(
+            std::env::var_os("ABYSSAL_HOME"),
             std::env::var_os("RUNE_HOME"),
-            crate::platform::home_dir(),
+            identity::default_abyssal_home(),
             std::env::current_dir,
         )
     }
 
     pub fn default_path() -> Result<PathBuf> {
-        Ok(Db::home_dir()?.join("rune.db"))
+        Ok(Db::home_dir()?.join(identity::DB_FILE))
     }
 
     pub fn conn(&self) -> &Connection {
@@ -240,7 +245,7 @@ impl Db {
         // A deferred transaction takes the write lock only at its first write, so
         // a second process is refused there with a busy that never waited: the
         // snapshot it read no longer matches. And reading the version before
-        // taking any lock is worse still — two Rune processes launched together
+        // taking any lock is worse still — two Abyssal processes launched together
         // both read the old version, both run `ALTER TABLE ... ADD COLUMN`, and
         // the loser dies on "duplicate column name". Under `IMMEDIATE` the second
         // waits, then reads the version the first just committed and does nothing.
@@ -471,7 +476,7 @@ pub(crate) fn connect(path: &Path, timeout: std::time::Duration) -> Result<Conne
 /// `busy_timeout` covers contention it is consulted about. It is *not* consulted
 /// for a snapshot conflict: a connection that took a read lock and only asked for
 /// the write lock afterwards is refused immediately, with no waiting, because the
-/// snapshot it read no longer matches what is on disk. Two Rune processes over one
+/// snapshot it read no longer matches what is on disk. Two Abyssal processes over one
 /// database produce exactly that shape. A short bounded wait with jitter is the
 /// whole difference between a turn that failed and a turn that took a moment
 /// longer — and a genuine failure is still a genuine failure, reported untouched.
@@ -711,14 +716,15 @@ CREATE TABLE IF NOT EXISTS checkpoints (
 "#;
 
 /// Where the engine keeps its state, from what the environment says:
-/// `rune_home` when set (relative to `cwd`), else `.rune` in the person's
+/// `abyssal_home` when set (relative to `cwd`), else `.abyssal` in the person's
 /// home — always spelt canonically.
+#[cfg(test)]
 fn home_from(
-    rune_home: Option<std::ffi::OsString>,
+    abyssal_home: Option<std::ffi::OsString>,
     home: Option<PathBuf>,
     cwd: impl FnOnce() -> std::io::Result<PathBuf>,
 ) -> Result<PathBuf> {
-    if let Some(value) = rune_home.filter(|value| !value.is_empty()) {
+    if let Some(value) = abyssal_home.filter(|value| !value.is_empty()) {
         let path = PathBuf::from(value);
         let path = if path.is_absolute() {
             path
@@ -728,7 +734,7 @@ fn home_from(
         return Ok(crate::jail::canonical_spelling(&path));
     }
     let home = home.ok_or_else(|| Error::invalid("HOME is not set; pass an explicit db path"))?;
-    Ok(crate::jail::canonical_spelling(&home.join(".rune")))
+    Ok(crate::jail::canonical_spelling(&home.join(".abyssal")))
 }
 
 #[cfg(test)]
@@ -748,10 +754,10 @@ mod tests {
     #[test]
     fn migration_is_idempotent() {
         let dir = std::env::temp_dir()
-            .join("rune-test")
-            .join(format!("runedb-{}", std::process::id()));
+            .join("abyssal-test")
+            .join(format!("abyssaldb-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let path = dir.join("rune.db");
+        let path = dir.join("abyssal.db");
         {
             let _db = Db::open(&path, std::time::Duration::from_secs(5)).unwrap();
         }
@@ -771,11 +777,11 @@ mod tests {
     #[test]
     fn a_half_applied_v12_migration_recovers_instead_of_failing_forever() {
         let dir = std::env::temp_dir()
-            .join("rune-test")
-            .join(format!("rune-half-{}", std::process::id()));
+            .join("abyssal-test")
+            .join(format!("abyss-half-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("rune.db");
+        let path = dir.join("abyssal.db");
         {
             // Bring the database fully up to date first...
             let _db = Db::open(&path, std::time::Duration::from_secs(5)).unwrap();
@@ -800,11 +806,11 @@ mod tests {
     #[test]
     fn migration_drops_obsolete_effort_probe_tables() {
         let dir = std::env::temp_dir()
-            .join("rune-test")
-            .join(format!("rune-v17-{}", std::process::id()));
+            .join("abyssal-test")
+            .join(format!("abyss-v17-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("rune.db");
+        let path = dir.join("abyssal.db");
         {
             let conn = rusqlite::Connection::open(&path).unwrap();
             conn.execute_batch(
@@ -843,7 +849,7 @@ mod tests {
 
     /// A canonical scratch folder of its own for one test.
     fn base(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("rune-home-{tag}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("abyss-home-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         crate::platform::canonical(&dir).unwrap()
@@ -851,7 +857,7 @@ mod tests {
 
     /// Read from what the environment says, never by changing this test
     /// process's own environment: tests run in parallel, and one that set
-    /// `RUNE_HOME` sent every other test reading the home elsewhere.
+    /// `ABYSSAL_HOME` sent every other test reading the home elsewhere.
     #[test]
     fn the_engine_home_is_overridable_and_defaults_to_a_dotfile_dir() {
         let base = base("default");
@@ -865,17 +871,17 @@ mod tests {
         );
         assert_eq!(
             home_from(None, Some(home.clone()), cwd).unwrap(),
-            home.join(".rune")
+            home.join(".abyssal")
         );
         assert_eq!(
             home_from(Some("".into()), Some(home.clone()), cwd).unwrap(),
-            home.join(".rune"),
-            "an empty RUNE_HOME names none"
+            home.join(".abyssal"),
+            "an empty ABYSSAL_HOME names none"
         );
         assert_eq!(
             home_from(Some("relative".into()), None, cwd).unwrap(),
             base.join("relative"),
-            "a relative RUNE_HOME is the working directory's"
+            "a relative ABYSSAL_HOME is the working directory's"
         );
         assert!(home_from(None, None, cwd).is_err(), "no home, no default");
         let _ = std::fs::remove_dir_all(&base);
@@ -885,7 +891,7 @@ mod tests {
     /// on Fedora Atomic) was used as spelt, so a path derived from it never
     /// matched what the jail resolved, and every MCP attachment read was
     /// refused as "following a symbolic link". It is spelt as the filesystem
-    /// names it — before `~/.rune` exists, and once it does.
+    /// names it — before `~/.atoryn/abyssal` exists, and once it does.
     #[test]
     fn a_home_reached_through_a_link_is_spelt_as_the_filesystem_names_it() {
         let base = base("linked");
@@ -896,19 +902,19 @@ mod tests {
         let cwd = || Ok(base.clone());
         assert_eq!(
             home_from(None, Some(linked.clone()), cwd).unwrap(),
-            real.join(".rune"),
+            real.join(".abyssal"),
             "before it exists"
         );
-        std::fs::create_dir_all(real.join(".rune")).unwrap();
+        std::fs::create_dir_all(real.join(".abyssal")).unwrap();
         assert_eq!(
             home_from(None, Some(linked.clone()), cwd).unwrap(),
-            real.join(".rune"),
+            real.join(".abyssal"),
             "once it exists"
         );
         assert_eq!(
-            home_from(Some(linked.join(".rune").into()), None, cwd).unwrap(),
-            real.join(".rune"),
-            "a RUNE_HOME spelt through the link"
+            home_from(Some(linked.join(".abyssal").into()), None, cwd).unwrap(),
+            real.join(".abyssal"),
+            "a ABYSSAL_HOME spelt through the link"
         );
         let _ = std::fs::remove_dir_all(&base);
     }
@@ -925,13 +931,13 @@ mod tests {
 
     fn temp_db(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir()
-            .join("rune-test")
-            .join(format!("runedb-{tag}-{}", std::process::id()));
+            .join("abyssal-test")
+            .join(format!("abyssaldb-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        dir.join("rune.db")
+        dir.join("abyssal.db")
     }
 
-    /// The counter is written on every message, so it is the write two Rune
+    /// The counter is written on every message, so it is the write two Abyssal
     /// processes collide on most. A lock the busy handler was never told about
     /// used to surface as `database is locked` and take the turn down with it.
     #[test]
@@ -939,7 +945,7 @@ mod tests {
         let path = temp_db("busy");
         let db = Db::open(&path, std::time::Duration::from_millis(50)).unwrap();
 
-        // A second connection holding the write lock, which is what another Rune
+        // A second connection holding the write lock, which is what another Abyssal
         // process looks like from here.
         let squatter = Connection::open(&path).unwrap();
         squatter

@@ -24,7 +24,7 @@ pub use files::{
     remove_entry, replace, restrict_to_owner, same_file, set_file_mode, sync_dir, take_handed_file,
     writable, FileIdentity, Handed, LinkFreeDir,
 };
-pub use home::{default_shell, find_program, home_dir};
+pub use home::{app_data_dir, default_shell, find_program, home_dir};
 pub use kept::{keep_from_children, KeptFromChildren};
 pub use process::{
     at_start, exit_code, group_alive, ignore_broken_pipe, install_shutdown_signal, new_tree_mark,

@@ -41,10 +41,10 @@ pub(super) fn output() -> HANDLE {
 }
 
 /// Whether the program has the mouse ([`console_mouse`]): yes until told
-/// otherwise, as Rune's own setting starts.
+/// otherwise, as Abyssal's own setting starts.
 pub(super) static MOUSE: AtomicBool = AtomicBool::new(true);
 
-/// Whether Quick Edit was on in the console Rune was started in: what the
+/// Whether Quick Edit was on in the console Abyssal was started in: what the
 /// console gets back with the mouse. Windows turns it on by default.
 static QUICK_EDIT_AT_START: OnceLock<bool> = OnceLock::new();
 
@@ -60,7 +60,7 @@ fn mouse_bits(program: bool) -> CONSOLE_MODE {
 }
 
 /// Give the mouse to the program (`true`) or to the console (`false`) —
-/// Rune's mouse setting, said to the console window by its input mode while
+/// Abyssal's mouse setting, said to the console window by its input mode while
 /// it is raw; a VT terminal is told by what the program writes.
 pub fn console_mouse(on: bool) {
     MOUSE.store(on, Ordering::Relaxed);

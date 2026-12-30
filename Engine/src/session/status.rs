@@ -5,7 +5,7 @@
 //!
 //! The system prompt and the tool declarations are the first bytes of every
 //! request, so they never hold a value that can move: a timeout quoted in a tool
-//! description voids every session's prompt cache the moment `rune.toml`
+//! description voids every session's prompt cache the moment `abyssal.toml`
 //! changes. The values still matter — the model plans with the foreground wait
 //! and the platform's ability to detect typed-input waits — so they are told
 //! here instead: once in the context a session opens with, and again as a
@@ -208,7 +208,7 @@ fn web(rt: &Runtime, service: Service) -> String {
 }
 
 /// `120s`, or `none` for a limit switched off. One spelling for one value, so
-/// writing `2m` instead of `120s` in `rune.toml` is not news to the model.
+/// writing `2m` instead of `120s` in `abyssal.toml` is not news to the model.
 fn seconds(duration: std::time::Duration) -> String {
     match duration.as_millis() {
         0 => "none".into(),

@@ -1,4 +1,4 @@
-//! MCP connections owned by Rune; protocol semantics are provided by rmcp.
+//! MCP connections owned by Abyssal; protocol semantics are provided by rmcp.
 use super::config::{Auth, ResolvedServer, Settings, Transport};
 use crate::{panic, Error, Result};
 use rmcp::model::ProtocolVersion;
@@ -29,7 +29,7 @@ impl Runtime {
                 .worker_threads(1)
                 .max_blocking_threads(2)
                 .enable_all()
-                .thread_name("RuneMcp")
+                .thread_name("AbyssalMcp")
                 .build()?,
         }))
     }
@@ -159,7 +159,7 @@ impl Connection {
         let input = context.input.clone();
         if !definition.approved || !definition.definition.enabled {
             return Err(Error::Denied(
-                "MCP server is disabled or needs approval in Rune".into(),
+                "MCP server is disabled or needs approval in Abyssal".into(),
             ));
         }
         let mut child = None;
@@ -177,7 +177,7 @@ impl Connection {
                         if let Some(label)=value.strip_prefix("@secret:") {
                             super::config::check_id(label)?;
                             let secrets=crate::settings::secrets::Secrets::load(home)?;
-                            let name=credential_key(project,&definition,label);let value=secrets.get(&name).ok_or_else(||Error::Denied(format!("MCP process credential: {}; store it with Rune MCP controls",secrets.key_state(&name).note(label))))?;
+                            let name=credential_key(project,&definition,label);let value=secrets.get(&name).ok_or_else(||Error::Denied(format!("MCP process credential: {}; store it with Abyssal MCP controls",secrets.key_state(&name).note(label))))?;
                             launch=launch.env(key,value);
                         } else { launch=launch.env(key,value); }
                     }
@@ -203,11 +203,11 @@ impl Connection {
                         Auth::Bearer{secret}=>{
                             let secrets=crate::settings::secrets::Secrets::load(home)?;
                             let key=credential_key(project,&definition,secret);
-                            options.auth_header=Some(secrets.get(&key).ok_or_else(||Error::Denied(format!("MCP authentication: {}; store the credential through Rune CLI",secrets.key_state(&key).note(secret))))?.into());
+                            options.auth_header=Some(secrets.get(&key).ok_or_else(||Error::Denied(format!("MCP authentication: {}; store the credential through Abyssal CLI",secrets.key_state(&key).note(secret))))?.into());
                         }
                         Auth::Oauth{..}=>{
                             let mut manager=super::auth::manager(home,project,&definition,settings).await?;
-                            if !manager.initialize_from_store().await.map_err(|_|Error::Denied("MCP OAuth credentials need reauthorization".into()))?{return Err(Error::Denied("Use rune -mcp login to authorize this server".into()));}
+                            if !manager.initialize_from_store().await.map_err(|_|Error::Denied("MCP OAuth credentials need reauthorization".into()))?{return Err(Error::Denied("Use abyss -mcp login to authorize this server".into()));}
                             let client=rmcp::transport::auth::AuthClient::new(client,manager);
                             return info.serve_with_lifecycle(StreamableHttpClientTransport::with_client(client,options),lifecycle).await.map_err(|_|Error::tool("MCP OAuth connection failed"));
                         },
@@ -396,7 +396,7 @@ impl Connection {
         let service = guard
             .as_ref()
             .filter(|s| !s.is_closed())
-            .ok_or_else(|| Error::tool("MCP server disconnected; reconnect through Rune"))?;
+            .ok_or_else(|| Error::tool("MCP server disconnected; reconnect through Abyssal"))?;
         // `Ok(Err(..))` is the server's own answer that the request failed: the
         // connection is sound and stays. `Err(..)` is a connection that cannot
         // be trusted any more — timed out, cut, cancelled — and is stopped.
@@ -460,8 +460,8 @@ impl Connection {
             service.cancellation_token().cancel();
         }
         if let Some(mut child) = panic::lock(&self.child).take() {
-            child.stop(100);
-            let _ = self.runtime.wait(2, &AtomicBool::new(false), async {
+            child.stop(50);
+            let _ = self.runtime.wait(1, &AtomicBool::new(false), async {
                 child.wait().await.map_err(Error::from)
             });
         }
@@ -770,7 +770,7 @@ impl crate::tools::Tool for RemoteTool {
     }
 }
 
-/// The name Rune keeps an MCP tool under: its server's prefix and a digest of
+/// The name Abyssal keeps an MCP tool under: its server's prefix and a digest of
 /// the server's own name for it, so two servers' tools of the same name never
 /// meet, and the name is the same every time the server connects.
 pub fn internal_name(server: &str, tool: &str) -> String {
@@ -832,7 +832,7 @@ mod tests {
     /// The bug (Windows CI, 2026-10-19): a server slower than rmcp's fixed
     /// ten-second discover wait was refused — `ConflictInitResponseId` for a
     /// late result, `UncorrelatedErrorResponse` for a late error.
-    /// The raw stream still is — the control — and Rune's connects.
+    /// The raw stream still is — the control — and Abyssal's connects.
     #[test]
     fn a_server_that_answers_discover_late_still_connects() {
         let runtime = tokio::runtime::Builder::new_multi_thread()

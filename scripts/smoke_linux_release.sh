@@ -1,8 +1,8 @@
 #!/bin/sh
-# Run a Linux release of rune on the systems it is built for, not only on
+# Run a Linux release of abyss on the systems it is built for, not only on
 # the one that built it:
 #
-#   scripts/smoke_linux_release.sh <path/to/rune> gnu|musl
+#   scripts/smoke_linux_release.sh <path/to/abyss> gnu|musl
 #
 # In each image the build must start, read and write a home of its own
 # (SQLite, the upgrade steps, the help bundle) and answer a one-shot prompt
@@ -23,7 +23,7 @@ work="$root/target/test-tmp/smoke-$libc-$$"
 mkdir -p "$work/home" "$work/project"
 trap 'rm -rf "$work"' EXIT
 
-cat > "$work/home/rune.toml" <<'EOF'
+cat > "$work/home/abyssal.toml" <<'EOF'
 [providers]
 default = "fixture"
 [[providers.list]]
@@ -39,7 +39,7 @@ EOF
 cat > "$work/home/fixture.json" <<'EOF'
 {"responses": [{"chunks": [{"text": "Smoke answered."}]}]}
 EOF
-cp "$bin" "$work/rune"
+cp "$bin" "$work/abyss"
 
 images="centos:7 debian:bullseye debian:bookworm ubuntu:24.04"
 if [ "$libc" = musl ]; then
@@ -49,15 +49,15 @@ fi
 failed=""
 for image in $images; do
   # A fresh home per system: each run upgrades and writes it from nothing.
-  rm -rf "$work/home/projects" "$work/home/rune.db"* "$work/home/run"
+  rm -rf "$work/home/projects" "$work/home/abyssal.db"* "$work/home/run"
   if docker run --rm --network none \
-      -v "$work:/smoke" -e RUNE_HOME=/smoke/home -e HOME=/smoke/home -e TERM=dumb \
+      -v "$work:/smoke" -e ABYSSAL_HOME=/smoke/home -e HOME=/smoke/home -e TERM=dumb \
       --user "$(id -u):$(id -g)" "$image" \
       sh -ec '
-        /smoke/rune -version
-        /smoke/rune -project /smoke/project -script /smoke/home/fixture.json -p "smoke" > /smoke/answer.txt
+        /smoke/abyss -version
+        /smoke/abyss -project /smoke/project -script /smoke/home/fixture.json -p "smoke" > /smoke/answer.txt
         grep -q "Smoke answered." /smoke/answer.txt
-        /smoke/rune -config check
+        /smoke/abyss -config check
       ' > "$work/out.txt" 2>&1; then
     echo "PASS $image"
   else
@@ -70,7 +70,7 @@ done
 # A glibc build on a system without glibc: refused by the system at once,
 # never a partial start.
 if [ "$libc" = gnu ]; then
-  if docker run --rm --network none -v "$work:/smoke" alpine:3.22 /smoke/rune -version >/dev/null 2>&1; then
+  if docker run --rm --network none -v "$work:/smoke" alpine:3.22 /smoke/abyss -version >/dev/null 2>&1; then
     echo "FAIL alpine:3.22 started a glibc build"
     failed="$failed alpine-refusal"
   else

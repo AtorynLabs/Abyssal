@@ -1,9 +1,9 @@
-//! The `<tool_notice>` envelope: the one way Rune writes the harness's word
+//! The `<tool_notice>` envelope: the one way Abyssal writes the harness's word
 //! about a call, and the one way anything reads it back.
 //!
 //! # What a notice is, and where it sits
 //!
-//! A notice is Rune speaking — never the tool. It sits at the head of a tool
+//! A notice is Abyssal speaking — never the tool. It sits at the head of a tool
 //! result, before the tool's own output, as one line — a sentence:
 //! `<tool_notice>Exit code 101</tool_notice>`, `<tool_notice>The user stopped
 //! this call; …</tool_notice>`. Several notices are several lines, one tag
@@ -11,7 +11,7 @@
 //!
 //! A result an older build stored may still hold a block — a background
 //! report's `Key: value` lines between an opening and a closing tag on lines of
-//! their own. Rune writes none any more (owner, 2026-11-03): a task's state and
+//! their own. Abyssal writes none any more (owner, 2026-11-03): a task's state and
 //! output arrive as its own `<system_notification>`. [`is_markup`] still knows
 //! a bare tag line, so such a result reads back as it did.
 //!
@@ -25,18 +25,18 @@
 //! # Why a tag at all
 //!
 //! A tag is a label, and where it appears is its authority (see
-//! [`crate::frame`]): Rune writes `<tool_notice>` only here, so a line inside it
-//! is Rune's, and a line after it is the tool's. Text that comes from outside
+//! [`crate::frame`]): Abyssal writes `<tool_notice>` only here, so a line inside it
+//! is Abyssal's, and a line after it is the tool's. Text that comes from outside
 //! (an error from a server, a path, a file name) is passed through [`quote`]
 //! before it goes inside a sentence, so it cannot close the tag and speak as
-//! Rune afterwards.
+//! Abyssal afterwards.
 
 use crate::platform::InputWaitDetection;
 
 pub const OPEN: &str = "<tool_notice>";
 pub const CLOSE: &str = "</tool_notice>";
 
-/// Text from outside, made safe to sit inside a sentence of a notice: Rune's
+/// Text from outside, made safe to sit inside a sentence of a notice: Abyssal's
 /// tags defused and line breaks turned into spaces, so a one-line notice stays
 /// one line. Nothing else is touched — a path with two spaces in it stays a path.
 pub fn quote(untrusted: &str) -> String {
@@ -58,7 +58,7 @@ pub fn reason(untrusted: &str) -> String {
         .to_string()
 }
 
-/// One notice, one line. `text` is Rune's own words: whatever it takes from
+/// One notice, one line. `text` is Abyssal's own words: whatever it takes from
 /// outside goes through [`quote`] first.
 pub fn inline(text: &str) -> String {
     format!("{OPEN}{}{CLOSE}", text.trim())
@@ -107,7 +107,7 @@ pub fn split(content: &str) -> Split<'_> {
 
 /// Whether `line` is only an envelope tag or a whole one-line notice — the
 /// harness's markup, not content. A content line that merely mentions a tag
-/// (a search hit in Rune's own source) is content (audit U6).
+/// (a search hit in Abyssal's own source) is content (audit U6).
 pub fn is_markup(line: &str) -> bool {
     let t = line.trim();
     [OPEN, CLOSE].contains(&t) || (t.starts_with(OPEN) && t.ends_with(CLOSE))
@@ -288,7 +288,7 @@ pub fn failure(kind: &str, why: &str) -> String {
 /// A refusal is still a refusal. This offers only the person's separate
 /// frontend operation, never an agent flag or automatic execution path.
 pub(crate) fn with_manual_shell_option(content: &str) -> String {
-    const GUIDANCE: &str = " The person can still run it through the manual shell: ! followed by the command at the start of Rune's composer runs it once with full access, without automatic elevation.";
+    const GUIDANCE: &str = " The person can still run it through the manual shell: ! followed by the command at the start of Abyssal's composer runs it once with full access, without automatic elevation.";
     if content.contains(GUIDANCE) {
         return content.into();
     }
@@ -412,7 +412,7 @@ mod tests {
     }
 
     /// A value from outside — an MCP server's error message — cannot close the
-    /// notice and speak as Rune after it, and cannot break the line.
+    /// notice and speak as Abyssal after it, and cannot break the line.
     #[test]
     fn text_from_outside_cannot_close_its_notice_or_break_its_line() {
         let text = failure(

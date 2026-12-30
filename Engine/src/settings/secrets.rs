@@ -1,6 +1,6 @@
 //! API keys: where they live, and the rules that keep them there.
 //!
-//! `~/.rune/secrets.json`, mode `0600`, one flat object of `name → key`, where
+//! `~/.atoryn/abyssal/secrets.json`, mode `0600`, one flat object of `name → key`, where
 //! a key may also be a **list** of keys:
 //!
 //! ```json
@@ -21,12 +21,12 @@
 //!
 //! # Four decisions, each with a reason
 //!
-//! 1. **Separate from `rune.toml`.** That file refuses to start the engine on
+//! 1. **Separate from `abyssal.toml`.** That file refuses to start the engine on
 //!    an unknown key, which is right for settings the user believes are in force
 //!    and wrong for credentials — a stray entry there must not be able to stop
-//!    Rune from running.
+//!    Abyssal from running.
 //! 2. **Never in the project, never in the binary.** The source is public; a key
-//!    compiled in would be a key published. And `~/.rune` is not a write root in
+//!    compiled in would be a key published. And `~/.atoryn/abyssal` is not a write root in
 //!    the sandbox, so a command the agent runs cannot read this file at all.
 //! 3. **`0600`, enforced on every write and checked on read.** A key readable by
 //!    the machine's other users is a leaked key, whoever wrote it.
@@ -86,7 +86,7 @@ enum Entry {
 /// One credential and what is currently known about its health.
 ///
 /// Health is runtime-only and never written down: a rate limit that expired
-/// while Rune was closed has expired, and a file that remembered it would send
+/// while Abyssal was closed has expired, and a file that remembered it would send
 /// the user to their second key for no reason.
 #[derive(Debug, Clone)]
 struct Key {
@@ -119,7 +119,7 @@ pub fn mask_preview(key: &str) -> String {
 }
 
 /// What the credential store on disk is, as last read — the one source every
-/// surface tells a key's state from (owner, 2026-10-16: what Rune shows and
+/// surface tells a key's state from (owner, 2026-10-16: what Abyssal shows and
 /// what it uses is what is on disk; a key whose file is gone is never shown,
 /// or used, as if it were there).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -130,7 +130,7 @@ pub enum Store {
     /// It opened; its keys are the ones held.
     Ready,
     /// It is there and cannot be opened. Never repaired or overwritten by
-    /// Rune: restoring the cause (a master key) can bring every key back.
+    /// Abyssal: restoring the cause (a master key) can bring every key back.
     Unavailable(Unavailable),
 }
 
@@ -144,7 +144,7 @@ pub enum Unavailable {
     /// The store does not open with this master key: it came from another
     /// machine or backup than the key, or it was damaged.
     Mismatch,
-    /// Shorter than any store Rune writes: cut off.
+    /// Shorter than any store Abyssal writes: cut off.
     Truncated,
     /// It opened, and what it holds does not read.
     Content,
@@ -168,12 +168,12 @@ impl Unavailable {
     /// What the person is told: what is wrong and what brings the keys back.
     pub fn message(&self) -> String {
         match self {
-            Self::KeyMissing => "Rune's credential store is there but its master.key is missing — restore master.key from a backup, or start a new credential store".into(),
-            Self::KeyDamaged => "Rune's master.key is damaged — restore it from a backup, or start a new credential store".into(),
-            Self::Mismatch => "Rune's credential store does not open with this master.key — the two came from different machines or backups, or the store is damaged; restore the matching pair, or start a new credential store".into(),
-            Self::Truncated => "Rune's credential store is cut off — restore secrets.vault from a backup, or start a new credential store".into(),
-            Self::Content => "Rune's credential store opened but what it holds does not read — restore secrets.vault from a backup, or start a new credential store".into(),
-            Self::Unreadable(kind) => format!("Rune's credential store could not be read ({kind}) — check the permissions of its home folder"),
+            Self::KeyMissing => "Abyssal's credential store is there but its master.key is missing — restore master.key from a backup, or start a new credential store".into(),
+            Self::KeyDamaged => "Abyssal's master.key is damaged — restore it from a backup, or start a new credential store".into(),
+            Self::Mismatch => "Abyssal's credential store does not open with this master.key — the two came from different machines or backups, or the store is damaged; restore the matching pair, or start a new credential store".into(),
+            Self::Truncated => "Abyssal's credential store is cut off — restore secrets.vault from a backup, or start a new credential store".into(),
+            Self::Content => "Abyssal's credential store opened but what it holds does not read — restore secrets.vault from a backup, or start a new credential store".into(),
+            Self::Unreadable(kind) => format!("Abyssal's credential store could not be read ({kind}) — check the permissions of its home folder"),
         }
     }
 }
@@ -208,8 +208,8 @@ impl KeyState {
                 1 => "1 key".into(),
                 n => format!("{n} keys"),
             },
-            Self::NotInStore => format!("Key missing: Rune's credential store holds no key for `{name}`"),
-            Self::StoreAbsent => format!("Key missing: Rune's credential store (secrets.vault) is not in its home, so `{name}` has no key"),
+            Self::NotInStore => format!("Key missing: Abyssal's credential store holds no key for `{name}`"),
+            Self::StoreAbsent => format!("Key missing: Abyssal's credential store (secrets.vault) is not in its home, so `{name}` has no key"),
             Self::Unavailable(why) => format!("Key unavailable: {}", why.message()),
         }
     }
@@ -232,7 +232,7 @@ pub struct Secrets {
 impl Secrets {
     /// Load from `home/secrets.vault`. A missing store is no keys; a store
     /// that cannot be opened is [`Store::Unavailable`] with its cause — never
-    /// no keys, and never a reason for Rune not to start (owner, 2026-10-16:
+    /// no keys, and never a reason for Abyssal not to start (owner, 2026-10-16:
     /// a damaged store used to refuse every start, Settings included). The
     /// store is left exactly as it is: nothing here writes.
     pub fn load(home: &Path) -> Result<Secrets> {
@@ -799,7 +799,7 @@ fn new_key(item: SecretItem) -> Key {
 /// Set the credential store and its master key aside — together, so the pair
 /// can still be put back — into `backups/Credentials-<time>/`, and start with
 /// no keys. Only ever the person's explicit choice, for a store that cannot be
-/// brought back; Rune never does it by itself. Where the pair went.
+/// brought back; Abyssal never does it by itself. Where the pair went.
 pub fn start_new_store(home: &Path) -> Result<PathBuf> {
     let _lock = crate::lock::exclusive(&home.join(LOCK_FILE), crate::lock::Wait::Yes)?;
     let aside = home
@@ -869,7 +869,7 @@ mod tests {
     // A tag per test: these run in parallel in one process, and a shared
     // directory means one test deletes another's file mid-run.
     fn home(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("rune-secrets-{tag}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("abyss-secrets-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -1077,7 +1077,7 @@ mod tests {
 
     /// Owner, 2026-10-16: a damaged store refused every start, and a lost
     /// master.key was silently replaced by a new one that could never open the
-    /// store. Every cause is now named, nothing is written, Rune goes on.
+    /// store. Every cause is now named, nothing is written, Abyssal goes on.
     #[test]
     fn every_store_that_cannot_be_opened_names_its_cause_and_is_left_as_it_was() {
         let ready = || {

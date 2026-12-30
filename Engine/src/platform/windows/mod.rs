@@ -41,7 +41,7 @@ pub use files::{
     open_read_nonblocking, remove_entry, replace, restrict_to_owner, same_file, set_file_mode,
     sync_dir, take_handed_file, writable, FileIdentity, Handed, KeptFromChildren, LinkFreeDir,
 };
-pub use home::{default_shell, home_dir, system_caches};
+pub use home::{app_data_dir, default_shell, home_dir, system_caches};
 pub use pipe::{is_socket, LocalListener, LocalStream};
 pub use process::{
     at_start, boot_id, boot_time, exit_code, find_program, group_alive, ignore_broken_pipe,
@@ -61,7 +61,7 @@ pub fn setup_sandbox_account(path: &std::path::Path) -> Result<(), String> {
     account::setup_account_at(path).map_err(|refusal| refusal.to_string())
 }
 
-/// Set this user's sandbox account up (`rune -sandbox setup`), confirming
+/// Set this user's sandbox account up (`abyss -sandbox setup`), confirming
 /// with an administrator when this process may not add accounts.
 pub fn set_up_sandbox_account() -> Result<(), String> {
     account::set_up()
@@ -73,7 +73,7 @@ pub fn prepare_sandbox_account() {
     account::set_up_once()
 }
 
-/// Remove this user's sandbox account and what Rune keeps for it.
+/// Remove this user's sandbox account and what Abyssal keeps for it.
 pub fn remove_sandbox_account() -> Result<(), String> {
     account::remove()
 }

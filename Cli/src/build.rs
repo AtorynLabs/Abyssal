@@ -1,26 +1,26 @@
-//! Which build of Rune runs: whether an installed build can take over, the
+//! Which build of Abyssal runs: whether an installed build can take over, the
 //! home brought up to the build that starts, and the way back when it cannot.
 //!
 //! A release is activated live. A window or a session host that sees a new
 //! build installed hands itself over to it when idle (`host.rs`, the window's
 //! handover), after asking it — [`ready`] — whether it could take the home
 //! over. The build that starts upgrades the home before anything reads it
-//! ([`adopt`], `runeengine::upgrade`). An upgrade that fails leaves the home
+//! ([`adopt`], `abyssalengine::upgrade`). An upgrade that fails leaves the home
 //! as it was; a process another build handed over goes back to that build —
 //! the program it handed on, not a file kept beside the installed one — so a
 //! session never loses its host, and the installed build is tried again later.
-//! Rune never replaces the installed build itself: whoever installed it (a
+//! Abyssal never replaces the installed build itself: whoever installed it (a
 //! person, a package manager) owns that file, on every machine.
 
 use std::path::{Path, PathBuf};
 
-use runeengine::upgrade::{self, Progress, State};
+use abyssalengine::upgrade::{self, Progress, State};
 
 /// Where the home lives: the database's directory (sessions, projects, run
-/// locks) and the directory holding `rune.toml` — one directory in an
+/// locks) and the directory holding `abyssal.toml` — one directory in an
 /// install, two when a test points `-db` elsewhere.
 fn homes(db: Option<&Path>) -> Result<(PathBuf, PathBuf), String> {
-    let settings = runeengine::store::Db::home_dir().map_err(|e| e.to_string())?;
+    let settings = abyssalengine::store::Db::home_dir().map_err(|e| e.to_string())?;
     let store = match db.and_then(Path::parent) {
         Some(parent) => parent.to_path_buf(),
         None => settings.clone(),
@@ -35,34 +35,36 @@ pub(crate) fn adopt(db: Option<&Path>) -> Result<(), String> {
     if let State::Newer(version) = upgrade::state(&store, &settings).map_err(|e| e.to_string())? {
         // A newer build's breaking home is refused as it is; going back would not help.
         return Err(format!(
-            "this Rune home requires reader format {version}; this build reads up to format {}",
+            "this Abyssal home requires reader format {version}; this build reads up to format {}",
             upgrade::VERSION
         ));
     }
     // A window keeps its terminal quiet unless there is something to wait
     // for; a session host's stderr is its log, which keeps the whole story.
     let interactive = std::io::IsTerminal::is_terminal(&std::io::stderr());
-    let mut report = |progress: Progress| match progress {
+    let mut report = |progress: Progress| {
+        match progress {
         Progress::Waiting(sessions) => eprintln!(
-            "rune: updating Rune's data — waiting for {} still open in the previous build to close",
+            "abyss: updating Abyssal's data — waiting for {} still open in the previous build to close",
             describe(&sessions)
         ),
         Progress::Upgrading { from, to } if !interactive => {
-            eprintln!("rune: upgrading Rune's data from format {from} to {to}")
+            eprintln!("abyss: upgrading Abyssal's data from format {from} to {to}")
         }
         Progress::Done { from, to } if !interactive => {
-            eprintln!("rune: Rune's data is now format {to} (was {from})")
+            eprintln!("abyss: Abyssal's data is now format {to} (was {from})")
         }
         // Always said: something of the person's could not be updated.
         Progress::LeftAsItWas(items) => {
             for (path, why) in items {
                 eprintln!(
-                    "rune: left as it was (it could not be updated): {} — {why}",
+                    "abyss: left as it was (it could not be updated): {} — {why}",
                     path.display()
                 );
             }
         }
         _ => {}
+    }
     };
     match upgrade::prepare(
         &store,
@@ -87,45 +89,47 @@ pub(crate) fn adopt(db: Option<&Path>) -> Result<(), String> {
 /// What a person is told when this build cannot take their data over: what
 /// stopped it, that nothing of theirs changed, and what to do — never a path
 /// of a developer's install.
-fn failure(error: &runeengine::Error, store: &Path) -> String {
+fn failure(error: &abyssalengine::Error, store: &Path) -> String {
     use std::io::ErrorKind;
     let hint = match error {
-        runeengine::Error::Io(e) if e.kind() == ErrorKind::StorageFull => {
+        abyssalengine::Error::Io(e) if e.kind() == ErrorKind::StorageFull => {
             format!(
-                "free some disk space where Rune keeps its data ({})",
+                "free some disk space where Abyssal keeps its data ({})",
                 store.display()
             )
         }
-        runeengine::Error::Io(e)
+        abyssalengine::Error::Io(e)
             if matches!(
                 e.kind(),
                 ErrorKind::PermissionDenied | ErrorKind::ReadOnlyFilesystem
             ) =>
         {
-            format!("Rune needs to be able to write to {}", store.display())
+            format!("Abyssal needs to be able to write to {}", store.display())
         }
         _ => "if it happens again, keep this message for a report".into(),
     };
     format!(
-        "Rune's data could not be updated for this version: {error}. Nothing of yours was changed. \
-         Start Rune again once that is fixed — {hint}."
+        "Abyssal's data could not be updated for this version: {error}. Nothing of yours was changed. \
+         Start Abyssal again once that is fixed — {hint}."
     )
 }
 
 /// Go back to the build that handed this process over, with the same
 /// arguments and environment — so it reads its own handover record again.
 /// Returns only when that could not start.
-fn go_back(program: runeengine::platform::Handed, why: &runeengine::Error) -> String {
-    let program = match runeengine::platform::program_at(program) {
+fn go_back(program: abyssalengine::platform::Handed, why: &abyssalengine::Error) -> String {
+    let program = match abyssalengine::platform::program_at(program) {
         Ok(program) => program,
         Err(error) => return format!("{why}; the previous build could not be resumed: {error}"),
     };
-    eprintln!("rune: {why}. Staying on the previous build for now; this one is tried again later.");
+    eprintln!(
+        "abyss: {why}. Staying on the previous build for now; this one is tried again later."
+    );
     let mut args = std::env::args_os();
     let name = args.next();
-    let mut command = runeengine::platform::program_command(&program);
+    let mut command = abyssalengine::platform::program_command(&program);
     command.args(args);
-    let error = runeengine::platform::replace_process(&mut command, name.as_deref());
+    let error = abyssalengine::platform::replace_process(&mut command, name.as_deref());
     format!("{why}; the previous build could not be resumed: {error}")
 }
 
@@ -156,7 +160,7 @@ pub(crate) fn check(db: Option<&Path>) -> Result<(), String> {
     upgrade::check(&store, &settings).map_err(|e| e.to_string())?;
     println!("ready");
     println!("{ADOPTS_OWNERS}");
-    println!("version {}", runeengine::DISPLAY_VERSION);
+    println!("version {}", abyssalengine::DISPLAY_VERSION);
     // The format it brings a home to, and the minimum reader that can open it.
     println!("format {}", upgrade::VERSION);
     println!("min-reader {}", upgrade::MIN_READER_VERSION);
@@ -167,7 +171,7 @@ pub(crate) fn check(db: Option<&Path>) -> Result<(), String> {
 /// build put there by a release. The one test a window, the session picker
 /// and a host share for "a release came".
 pub(crate) fn replaced(exe: &Path) -> bool {
-    use runeengine::platform::{running_program, FileIdentity};
+    use abyssalengine::platform::{running_program, FileIdentity};
     matches!(
         (running_program(), FileIdentity::of_path(exe)),
         (Ok(running), Ok(installed)) if running != installed
@@ -179,7 +183,7 @@ pub(crate) fn replaced(exe: &Path) -> bool {
 // Its callers start hosts and new builds, which unit tests never do.
 #[cfg_attr(test, allow(dead_code))]
 pub(crate) fn installed() -> Result<PathBuf, String> {
-    runeengine::platform::installed_program().map_err(|e| e.to_string())
+    abyssalengine::platform::installed_program().map_err(|e| e.to_string())
 }
 
 /// Whether `theirs` is a later release than `ours`, both `X.Y.Z` (the
@@ -211,7 +215,7 @@ pub(crate) struct Readiness {
     pub reason: Option<String>,
 }
 
-/// Parse the stdout of `rune -upgrade-check`.
+/// Parse the stdout of `abyss -upgrade-check`.
 pub(crate) fn parse_upgrade_check(ok: bool, said: &str) -> Readiness {
     let version = said.lines().find_map(|line| {
         let line = line.trim();
@@ -241,7 +245,7 @@ pub(crate) fn short_commit(commit: &str) -> String {
     commit.trim().chars().take(7).collect()
 }
 
-/// Parse the JSON printed by `rune -version --json`.
+/// Parse the JSON printed by `abyss -version --json`.
 pub(crate) fn parse_version_json(said: &[u8]) -> Option<BuildInfo> {
     let value: serde_json::Value = serde_json::from_slice(said).ok()?;
     let version = value
@@ -268,7 +272,7 @@ pub(crate) fn parse_version_json(said: &[u8]) -> Option<BuildInfo> {
 #[cfg_attr(test, allow(dead_code))]
 pub(crate) fn version_of(path: &Path) -> Option<BuildInfo> {
     use std::process::Stdio;
-    let output = runeengine::platform::program_command(path)
+    let output = abyssalengine::platform::program_command(path)
         .arg("-version")
         .arg("--json")
         .stdout(Stdio::piped())
@@ -300,7 +304,7 @@ const ASK_AGAIN: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// [`ready`], with what else the build said of itself.
 pub(crate) fn readiness(path: &Path, db: Option<&Path>) -> Readiness {
-    use runeengine::platform::FileIdentity;
+    use abyssalengine::platform::FileIdentity;
     use std::io::Read;
     use std::process::Stdio;
     /// The installed file asked about, its answer, and when.
@@ -322,7 +326,7 @@ pub(crate) fn readiness(path: &Path, db: Option<&Path>) -> Readiness {
         }
     }
     let verdict = (|| {
-        let mut probe = runeengine::platform::program_command(path);
+        let mut probe = abyssalengine::platform::program_command(path);
         probe.arg("-upgrade-check");
         if let Some(db) = db {
             probe.arg("-db").arg(db);

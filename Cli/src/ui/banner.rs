@@ -2,7 +2,7 @@
 //!
 //! # The floating arcane crystal logo
 //!
-//! Replaces the old monochrome 3D ASCII text with the official Rune crystal
+//! Replaces the old monochrome 3D ASCII text with the official Abyssal crystal
 //! logo, rendered in truecolor half-blocks (`▀` and `▄`) at 5-6 vertical character
 //! height matching the Antigravity Termux CLI layout.
 //!
@@ -35,7 +35,7 @@ fn logo_bytes_for(mode: ThemeMode) -> &'static [u8] {
 pub fn render(app: &super::App, cols: usize) -> Vec<String> {
     let mode = app.theme;
     // The build this window runs, never its host's (see `App::host_version`).
-    let version = runeengine::DISPLAY_VERSION;
+    let version = abyssalengine::DISPLAY_VERSION;
     let model = if app.model().is_empty() {
         "Select Models"
     } else {
@@ -106,7 +106,7 @@ pub fn render_banner(
 ) -> Vec<String> {
     if cols < 30 {
         return vec![
-            format!("  {BOLD}{TEXT}Rune CLI{RESET}  {FAINT}{version}{RESET}"),
+            format!("  {BOLD}{TEXT}Abyssal CLI{RESET}  {FAINT}{version}{RESET}"),
             String::new(),
         ];
     }
@@ -120,7 +120,7 @@ pub fn render_banner(
                 None => String::new(),
             };
             match row {
-                2 => line.push_str(&format!("    {ACCENT}{BOLD}Rune CLI{RESET}  {MUTED}{version}{RESET}")),
+                2 => line.push_str(&format!("    {ACCENT}{BOLD}Abyssal CLI{RESET}  {MUTED}{version}{RESET}")),
                 3 => line.push_str(&format!("    {TEXT}{model}{RESET}{think_str} {FAINT}·{RESET} {mode_ink}{BOLD}{mode_name}{RESET}")),
                 4 => line.push_str(&format!("    {MUTED}{cwd}{RESET}")),
                 5 => line.push_str(&format!("    {FAINT}Quick:{RESET} {MUTED}/ commands{RESET} {FAINT}·{RESET} {MUTED}Tab complete{RESET} {FAINT}·{RESET} {MUTED}Esc cancel/stop{RESET} {FAINT}·{RESET} {MUTED}? help{RESET}")),
@@ -157,7 +157,7 @@ mod tests {
                 assert!(ansi::width(line) <= 100);
             }
             assert!(lines.iter().any(|l| l.contains('▀') || l.contains('▄')));
-            assert!(lines.iter().any(|l| l.contains("Rune CLI")));
+            assert!(lines.iter().any(|l| l.contains("Abyssal CLI")));
             assert!(lines.iter().any(|l| l.contains("gemini-3.8-flash-high")));
         }
     }
@@ -176,7 +176,7 @@ mod tests {
             "~/path",
         );
         assert!(lines.iter().all(|l| ansi::width(l) <= 20));
-        assert!(lines.join("").contains("Rune CLI"));
+        assert!(lines.join("").contains("Abyssal CLI"));
     }
 
     #[test]

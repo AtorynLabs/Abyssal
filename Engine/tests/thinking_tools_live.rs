@@ -5,12 +5,12 @@
 //! Thinking that really reaches a Claude route for the first time (0.5.5) is
 //! exactly where a provider insists on its thinking being sent back.
 //!
-//! RUNE_LIVE_SETTINGS_HOME=~/.rune RUNE_LIVE_PROVIDER=9router \
-//! RUNE_LIVE_THINKING_CASES='cc/claude-opus-5||text;ag/gemini-3.8-flash|high|text' \
-//! cargo test -p runeengine --test thinking_tools_live -- --ignored --nocapture
+//! ABYSSAL_LIVE_SETTINGS_HOME=~/.atoryn/abyssal ABYSSAL_LIVE_PROVIDER=9router \
+//! ABYSSAL_LIVE_THINKING_CASES='cc/claude-opus-5||text;ag/gemini-3.8-flash|high|text' \
+//! cargo test -p abyssalengine --test thinking_tools_live -- --ignored --nocapture
 //!
 //! A case is `model|level|expect` as in `thinking_live.rs`.
-use runeengine::{
+use abyssalengine::{
     engine::{Config, Engine},
     proto::{Command, Decision, Event, StopReason},
     provider::live::Live,
@@ -87,7 +87,7 @@ fn run(
                     id: 901,
                     session,
                     req,
-                    reply: runeengine::tools::questions::Reply::Unavailable,
+                    reply: abyssalengine::tools::questions::Reply::Unavailable,
                 });
             }
             Event::Thinking { delta, .. } => turn.thinking += delta.chars().count(),
@@ -106,20 +106,21 @@ fn run(
 #[test]
 #[ignore = "requires explicit owner-approved model and credentials"]
 fn thinking_survives_tool_rounds_and_the_next_turn_through_the_engine() {
-    let owner = PathBuf::from(std::env::var_os("RUNE_LIVE_SETTINGS_HOME").unwrap());
-    let provider = std::env::var("RUNE_LIVE_PROVIDER").unwrap();
-    let cases = std::env::var("RUNE_LIVE_THINKING_CASES").unwrap();
-    let root = std::env::temp_dir().join(format!("RuneThinkingToolsLive-{}", std::process::id()));
+    let owner = PathBuf::from(std::env::var_os("ABYSSAL_LIVE_SETTINGS_HOME").unwrap());
+    let provider = std::env::var("ABYSSAL_LIVE_PROVIDER").unwrap();
+    let cases = std::env::var("ABYSSAL_LIVE_THINKING_CASES").unwrap();
+    let root =
+        std::env::temp_dir().join(format!("AbyssalThinkingToolsLive-{}", std::process::id()));
     let home = root.join("home");
     let project = root.join("project");
     std::fs::create_dir_all(&home).unwrap();
     std::fs::create_dir_all(&project).unwrap();
     std::fs::write(project.join("notes.txt"), format!("{PUZZLE}\n")).unwrap();
     std::fs::write(project.join("other.txt"), "Nothing here.\n").unwrap();
-    let source = Settings::load(&owner, &owner.join("rune.db")).unwrap();
+    let source = Settings::load(&owner, &owner.join("abyssal.db")).unwrap();
     let mut cfg = source.providers.get(&provider).unwrap().clone();
     // An audit proxy in between, when asked for (never logs the key).
-    if let Ok(url) = std::env::var("RUNE_LIVE_BASE_URL") {
+    if let Ok(url) = std::env::var("ABYSSAL_LIVE_BASE_URL") {
         cfg.base_url = url;
     }
     Configuration::edit(
@@ -131,7 +132,7 @@ fn thinking_survives_tool_rounds_and_the_next_turn_through_the_engine() {
     )
     .unwrap();
     if let Some(secret) = &cfg.secret {
-        runeengine::settings::Secrets::load(&home)
+        abyssalengine::settings::Secrets::load(&home)
             .unwrap()
             .append(secret, source.secrets.get(secret).unwrap())
             .unwrap();
@@ -145,10 +146,10 @@ fn thinking_survives_tool_rounds_and_the_next_turn_through_the_engine() {
         Configuration::edit(&home, Some(key), Some(value), false, None).unwrap();
     }
     let settings = Arc::new(Mutex::new(
-        Settings::load(&home, &home.join("rune.db")).unwrap(),
+        Settings::load(&home, &home.join("abyssal.db")).unwrap(),
     ));
     let (mut engine, events) = Engine::start(Config {
-        db_path: home.join("rune.db"),
+        db_path: home.join("abyssal.db"),
         data_dir: home.clone(),
         settings: settings.clone(),
         provider: Arc::new(Live::new(settings)),
@@ -218,7 +219,7 @@ fn thinking_survives_tool_rounds_and_the_next_turn_through_the_engine() {
             && first.stop == Some(StopReason::End)
             && second.stop == Some(StopReason::End)
             && first.tools >= 2
-            // Whether the sum comes out right is the model's, not Rune's (the
+            // Whether the sum comes out right is the model's, not Abyssal's (the
             // same model answers it right on one run and a second off on the
             // next); it is reported, never the verdict.
             && match expect {

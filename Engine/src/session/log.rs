@@ -1,7 +1,7 @@
 //! The session's log: what happened behind the conversation.
 //!
 //! Every event a user may want to know about and the turn does not depend on —
-//! the context Rune told the model, a status update, a retry, a cache miss, a
+//! the context Abyssal told the model, a status update, a retry, a cache miss, a
 //! compaction, a title that could not be made, what a request cost — is written
 //! here once: appended to the session's `logs.jsonl` and sent to the frontend as
 //! `Event::Log`. The conversation itself only ever shows the conversation.
@@ -97,7 +97,7 @@ pub fn usage(
             human(input),
             human(output)
         ),
-        // The provider's own usage frame, not a Rune-made object beside it:
+        // The provider's own usage frame, not a Abyssal-made object beside it:
         // `/logs` opens what the endpoint actually sent (owner, 2026-12-01).
         usage_detail(details),
     );
@@ -123,7 +123,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     /// The usage row opens to the provider's own frame. The panel used to
-    /// pretty-print a Rune-made `{input, output, cost, thinking}` object, which
+    /// pretty-print a Abyssal-made `{input, output, cost, thinking}` object, which
     /// told a reader nothing the provider had actually sent (owner, 2026-12-01).
     #[test]
     fn a_usage_log_keeps_the_providers_own_usage_object() {

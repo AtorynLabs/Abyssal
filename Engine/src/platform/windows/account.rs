@@ -1,5 +1,5 @@
-//! The dedicated local Windows user account (`rune-sbx-<8hex>`) under which
-//! Rune runs confined commands when available.
+//! The dedicated local Windows user account (`abyssal-sbx-<8hex>`) under which
+//! Abyssal runs confined commands when available.
 //!
 //! A restricted token of the person's own account still carries the person's
 //! user SID (`TokenUser`), and `CreateRestrictedToken` never disables or
@@ -58,18 +58,18 @@ pub(super) struct SandboxAccount {
 
 /// Deterministic 17-character local account name for an owner SID (`S-1-5-…`).
 pub(super) fn account_name_for_sid(sid_text: &str) -> String {
-    let hash = sha2::Sha256::digest(format!("rune:sandbox-account:{sid_text}").as_bytes());
+    let hash = sha2::Sha256::digest(format!("abyss:sandbox-account:{sid_text}").as_bytes());
     format!(
-        "rune-sbx-{:02x}{:02x}{:02x}{:02x}",
+        "abyssal-sbx-{:02x}{:02x}{:02x}{:02x}",
         hash[0], hash[1], hash[2], hash[3]
     )
 }
 
-/// Whether `name` has the exact `rune-sbx-<8 lowercase hex>` shape.
+/// Whether `name` has the exact `abyssal-sbx-<8 lowercase hex>` shape.
 pub(super) fn valid_account_name(name: &str) -> bool {
     name.len() == 17
         && name
-            .strip_prefix("rune-sbx-")
+            .strip_prefix("abyssal-sbx-")
             .is_some_and(|hex| hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
 }
 
@@ -79,13 +79,13 @@ pub(super) fn account_file(home: &Path) -> PathBuf {
 }
 
 /// Where this Windows user's sandbox account record, staged runner and
-/// session holds live (`%LOCALAPPDATA%\\Rune`, as `<this>\\sandbox\\…`): the
-/// account is one per Windows user, so its record is too, whatever `RUNE_HOME`
-/// a Rune runs with — two homes sharing the account share its password and
+/// session holds live (`%LOCALAPPDATA%\\Abyssal`, as `<this>\\sandbox\\…`): the
+/// account is one per Windows user, so its record is too, whatever `ABYSSAL_HOME`
+/// a Abyssal runs with — two homes sharing the account share its password and
 /// see each other's holds.
 pub(super) fn user_home() -> Option<PathBuf> {
     use windows_sys::Win32::UI::Shell::FOLDERID_LocalAppData;
-    Some(super::home::known_folder(&FOLDERID_LocalAppData)?.join("Rune"))
+    Some(super::home::known_folder(&FOLDERID_LocalAppData)?.join("Abyssal"))
 }
 
 /// The account found in use by this process, with [`user_home`].
@@ -154,7 +154,7 @@ fn in_use(home: &Path) -> Result<SandboxAccount, String> {
     let (name, password) = match read_credentials(&file) {
         Ok(pair) => pair,
         Err(e) if e.kind() == io::ErrorKind::NotFound => {
-            return Err("Rune's sandbox account is not set up for this user".into())
+            return Err("Abyssal's sandbox account is not set up for this user".into())
         }
         Err(e) => {
             return Err(format!(
@@ -196,7 +196,7 @@ impl std::fmt::Display for Refusal {
 /// Set this user's sandbox account up, unless it is already: directly when
 /// this process may add local accounts, else through Windows's administrator
 /// confirmation (`-sandbox account-setup <record>` run elevated). By
-/// `rune -sandbox setup` and the first interactive start ([`set_up_once`]);
+/// `abyss -sandbox setup` and the first interactive start ([`set_up_once`]);
 /// never by a host.
 pub(super) fn set_up() -> Result<(), String> {
     let home = user_home().ok_or_else(|| {
@@ -283,7 +283,7 @@ fn declined_file(home: &Path) -> PathBuf {
 }
 
 /// [`set_up`] at an interactive start, once: a setup declined or failed
-/// before is not asked again (`rune -sandbox setup` asks again).
+/// before is not asked again (`abyss -sandbox setup` asks again).
 pub(super) fn set_up_once() {
     let Some(home) = user_home() else {
         return;
@@ -642,14 +642,14 @@ mod tests {
         assert_eq!(a, account_name_for_sid("S-1-5-21-111-222-333-1001"));
         assert_ne!(a, account_name_for_sid("S-1-5-21-111-222-333-1002"));
         assert!(!valid_account_name("Administrator"));
-        assert!(!valid_account_name("rune-sbx-1234567"));
-        assert!(!valid_account_name("rune-sbx-123456789"));
-        assert!(!valid_account_name("rune-sbx-1234567G"));
+        assert!(!valid_account_name("abyssal-sbx-1234567"));
+        assert!(!valid_account_name("abyssal-sbx-123456789"));
+        assert!(!valid_account_name("abyssal-sbx-1234567G"));
     }
 
     #[test]
     fn private_credentials_round_trip_and_reject_tampered_names() {
-        let dir = std::env::temp_dir().join(format!("rune-acct-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("abyssal-acct-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let file = account_file(&dir);
         let name = account_name_for_sid("S-1-5-21-10-20-30-1000");

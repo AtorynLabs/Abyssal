@@ -2,7 +2,7 @@
 //!
 //! # One folder per project, named so a person can find it
 //!
-//! Everything Rune keeps about a project — its memory, its undo blobs, its
+//! Everything Abyssal keeps about a project — its memory, its undo blobs, its
 //! sessions and their scratch space — lives in one folder,
 //! `projects/<name>/`. Deleting a project's data is deleting that folder.
 //!
@@ -202,7 +202,7 @@ mod tests {
 
     fn home(name: &str) -> PathBuf {
         let dir = std::env::temp_dir()
-            .join("rune-test")
+            .join("abyssal-test")
             .join(format!("projects-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("run")).unwrap();

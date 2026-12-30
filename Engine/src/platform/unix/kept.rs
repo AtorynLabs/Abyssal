@@ -5,14 +5,14 @@
 //! hands the child a copy of every descriptor: until the child closes its
 //! copy the lock stays taken, whatever this process does with its own.
 //! Close-on-exec closes it only at the `exec`, and a confined command does
-//! real work before that — Landlock, seccomp, and on Linux a wait for Rune
+//! real work before that — Landlock, seccomp, and on Linux a wait for Abyssal
 //! to take its listener (`services::Handoff`, up to a minute). Meanwhile a
 //! session this process let go still read as open elsewhere (its scratch
 //! kept: macOS CI, 2026-10-18), and the configuration, credential or drafts
 //! lock another window waits for was held by a command still starting.
 //!
 //! So every such descriptor is noted here while it is open, and the first
-//! thing a child of Rune's does after `fork` is to close the ones noted
+//! thing a child of Abyssal's does after `fork` is to close the ones noted
 //! ([`close_in_child`]). The note is a fixed table of atomics: a child of a
 //! threaded process may run only async-signal-safe code, so no lock and no
 //! allocation is taken there. A descriptor leaves the table before it is
@@ -72,19 +72,19 @@ mod tests {
     use std::fs::File;
 
     fn lock_file(tag: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("rune-kept-{tag}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("abyss-kept-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir.join("held.lock")
     }
 
     /// A child that has not reached its `exec` yet: forked, then doing what
-    /// every child of Rune's does first, then waiting.
+    /// every child of Abyssal's does first, then waiting.
     ///
     /// Even the control child closes the noted locks: a child that skipped
     /// it also kept copies of every other test's noted lock open at the fork
     /// and held them while it slept, failing those tests in parallel
-    /// (Codemagic, 2026-12-25: `a child of Rune's held a lock its parent let
+    /// (Codemagic, 2026-12-25: `a child of Abyssal's held a lock its parent let
     /// go`). Its own lock is never noted, so its copy still holds.
     fn child_still_starting() -> libc::pid_t {
         let (read, write) = {
@@ -169,7 +169,7 @@ mod tests {
         end(child);
         assert!(
             free && child_still_running,
-            "a child of Rune's held a lock its parent let go (free={free}, child_still_running={child_still_running})"
+            "a child of Abyssal's held a lock its parent let go (free={free}, child_still_running={child_still_running})"
         );
     }
 

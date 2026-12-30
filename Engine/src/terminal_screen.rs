@@ -1,4 +1,4 @@
-//! Interpret command output in a private terminal, never in Rune's outer one.
+//! Interpret command output in a private terminal, never in Abyssal's outer one.
 //! AVT owns VT parsing and cursor semantics; this adapter drains old grid rows
 //! into a bounded text transcript. Window/clipboard/title escapes never leave
 //! the parser, and only an explicit frontend resize may change the geometry.
@@ -429,10 +429,10 @@ mod tests {
     fn soft_wraps_are_read_from_the_grid_not_guessed_from_width() {
         let path = "/home/user/Project/App/Cli";
         let mut screen = Screen::new(10, 20, 10000);
-        screen.feed(&format!("   Compiling runecli v0.2.6 ({path})\r\n"));
+        screen.feed(&format!("   Compiling abyssalcli v0.2.6 ({path})\r\n"));
         assert_eq!(
             screen.text(),
-            format!("   Compiling runecli v0.2.6 ({path})"),
+            format!("   Compiling abyssalcli v0.2.6 ({path})"),
             "one line the program wrote is one line the model reads"
         );
         assert!(screen.lines().len() > 1, "the screen still shows rows");

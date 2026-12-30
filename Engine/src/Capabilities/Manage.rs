@@ -253,7 +253,7 @@ pub fn execute(
         let root = if scope == "user" {
             cap.home.join("skills")
         } else {
-            crate::jail::Jail::new(&cap.project)?.resolve(".rune/skills")?
+            crate::jail::Jail::new(&cap.project)?.resolve(".abyssal/skills")?
         };
         let source = PathBuf::from(id);
         let mut result = super::skills::install(&source, &root, &settings, op == "update")?;
@@ -430,7 +430,7 @@ fn edit_shared(
     op: &str,
     args: &[String],
 ) -> Result<Value> {
-    let path = crate::jail::Jail::new(&cap.project)?.resolve(".rune/Mcp.toml")?;
+    let path = crate::jail::Jail::new(&cap.project)?.resolve(".abyssal/Mcp.toml")?;
     let mut data: Value = match read_bounded(&path, settings.max_message_bytes as u64) {
         Ok(bytes) => toml_edit::de::from_str(
             std::str::from_utf8(&bytes).map_err(|_| Error::invalid("Mcp.toml must be UTF-8"))?,
@@ -505,7 +505,7 @@ fn import_servers(path: &str, max: usize) -> Result<std::collections::BTreeMap<S
             .is_some_and(|h| h.as_object().is_none_or(|m| !m.is_empty()))
         {
             return Err(Error::invalid(
-                "Configure imported HTTP credentials through Rune's scoped authentication settings",
+                "Configure imported HTTP credentials through Abyssal's scoped authentication settings",
             ));
         }
         let mut server = Server {
@@ -571,7 +571,8 @@ mod tests {
 
     #[test]
     fn unknown_skills_and_mcp_ops_fail_before_item_lookup_and_list_all_valid_ops() {
-        let dir = std::env::temp_dir().join(format!("rune-cap-manage-test-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("abyss-cap-manage-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let home = dir.join("home");
         let project = dir.join("proj");

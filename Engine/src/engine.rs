@@ -51,7 +51,7 @@ pub struct Config {
     pub settings: Arc<Mutex<Settings>>,
     /// Offer only the tools that cannot change anything.
     pub read_only: bool,
-    /// One prompt, one answer, no tools on the wire (`rune -p`).
+    /// One prompt, one answer, no tools on the wire (`abyss -p`).
     pub one_shot: bool,
 }
 
@@ -73,7 +73,7 @@ impl Config {
         })
     }
 
-    /// The standard local layout: `$RUNE_HOME`, else `~/.rune/`.
+    /// The standard local layout: `$ABYSSAL_HOME`, else `~/.atoryn/abyssal/`.
     pub fn local(provider: Arc<dyn Provider>) -> Result<Config> {
         let db_path = Db::default_path()?;
         let data_dir = db_path
@@ -115,7 +115,7 @@ impl Engine {
         if let Some(store) = cfg.db_path.parent() {
             if crate::upgrade::pending(store)? {
                 return Err(Error::invalid(
-                    "this Rune home is still in an older format; it is upgraded before an engine opens it",
+                    "this Abyssal home is still in an older format; it is upgraded before an engine opens it",
                 ));
             }
         }
@@ -142,7 +142,7 @@ impl Engine {
         // rather than leaving a machine to fill with them.
         //
         // On a thread of its own, and this is the whole point: a machine
-        // that has not opened Rune for a day can be holding a gigabyte of them
+        // that has not opened Abyssal for a day can be holding a gigabyte of them
         // across a hundred thousand directories, and a launch that deletes
         // that much *before the first frame* is a launch that looks like a
         // hang. Nothing here is needed to answer the first request, so nothing
@@ -151,14 +151,14 @@ impl Engine {
         let sweep_home = home.clone();
         let sweep_after = limits.config.duration("storage.scratch_lifetime");
         let _ = std::thread::Builder::new()
-            .name("rune-scratch-sweep".into())
+            .name("abyss-scratch-sweep".into())
             .spawn(move || sweep_stale_scratch(&sweep_home, sweep_after));
         // And `run/` of what no process can be using: a deleted session's
         // files, and what a host of an earlier boot left (`store::run_files`).
         let sessions: std::collections::HashSet<i64> = db.session_ids().unwrap_or_default();
         let run_home = home.clone();
         let _ = std::thread::Builder::new()
-            .name("rune-run-sweep".into())
+            .name("abyss-run-sweep".into())
             .spawn(move || {
                 crate::store::run_files::sweep(&run_home, &sessions, crate::platform::boot_time())
             });
@@ -283,7 +283,7 @@ impl Engine {
                     let result=crate::capabilities::manage::execute(&state.capabilities,&state.registry,&request,&state.cancel,&|_,roots|state.mcp_roots_held(roots));
                     *panic::lock(&state.capabilities.input.operation)=None;
                     let result=result?;
-                    // MCP prompt content comes from outside; it is Rune's report
+                    // MCP prompt content comes from outside; it is Abyssal's report
                     // of what the user ran, never the user's own words, so no
                     // classifier reads it as the user's authorization.
                     use crate::store::sessions::{ContextKind, ContextMeta, NewMessage};
@@ -2253,7 +2253,7 @@ impl Engine {
     }
 
     /// Open a session, optionally insisting on a new identity for an interactive
-    /// window. Never attach an unqualified `rune` launch to somebody else's
+    /// window. Never attach an unqualified `abyss` launch to somebody else's
     /// empty (possibly streaming) session in the same project.
     fn open_with(&mut self, project: &str, fresh: bool) -> Result<Session> {
         let _ = self.rt.limits.config.reload_if_changed();
@@ -2620,7 +2620,7 @@ impl Engine {
             let old_prefix = crate::capabilities::mcp::credential_prefix(old_path);
             let new_prefix = crate::capabilities::mcp::credential_prefix(new_canon);
             if let Err(err) = secrets.migrate_prefixed(&old_prefix, &new_prefix, siblings > 0) {
-                eprintln!("rune: could not migrate MCP vault keys on relocate: {err}");
+                eprintln!("abyss: could not migrate MCP vault keys on relocate: {err}");
             } else {
                 panic::lock(&self.rt.settings).reload_secrets();
             }
@@ -3257,8 +3257,8 @@ impl Engine {
     /// Stop every running turn and wait for the threads to unwind.
     pub fn shutdown(&mut self) {
         for s in self.sessions.values() {
-            s.state.files.stop();
-            s.state.request_cancel_because("Rune shutting down");
+            s.state.files.stop_now();
+            s.state.request_cancel_because("Abyssal shutting down");
         }
         self.broker.clear();
         for (_, handle) in self.running.drain() {
@@ -3766,7 +3766,7 @@ impl crate::session::background::SessionWakeNotifier for EngineNotifier {
                 text: text.clone(),
                 media: Vec::new(),
                 committed: None,
-                origin: crate::session::Origin::Rune,
+                origin: crate::session::Origin::Abyssal,
                 arrived_at: std::time::Instant::now(),
             })
         });
@@ -3906,7 +3906,7 @@ mod tests {
     #[test]
     fn the_sweep_spares_an_open_sessions_scratch_and_clears_an_abandoned_one() {
         let home = std::env::temp_dir()
-            .join("rune-test")
+            .join("abyssal-test")
             .join(format!("scratch-sweep-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         let project = home.join("work/p");
@@ -3932,7 +3932,7 @@ mod tests {
 
     fn scratch_home(name: &str) -> (PathBuf, PathBuf) {
         let home = std::env::temp_dir()
-            .join("rune-test")
+            .join("abyssal-test")
             .join(format!("scratch-close-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         let project = home.join("work/p");
@@ -3998,7 +3998,7 @@ mod tests {
     }
 
     /// A link in a scratch folder's place is removed as a link: what it points
-    /// at is not Rune's to delete.
+    /// at is not Abyssal's to delete.
     #[test]
     fn a_link_in_a_scratch_folders_place_is_never_followed() {
         let (home, scratch) = scratch_home("link");
@@ -4042,12 +4042,12 @@ mod tests {
             static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
             let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let root = std::env::temp_dir()
-                .join("rune-test")
+                .join("abyssal-test")
                 .join(format!("engine-{tag}-{}-{seq}", std::process::id()));
             let _ = std::fs::remove_dir_all(&root);
             let data_dir = root.join("data");
             std::fs::create_dir_all(&data_dir).unwrap();
-            let db_path = root.join("home/rune.db");
+            let db_path = root.join("home/abyssal.db");
             let provider = Arc::new(crate::provider::scripted::Scripted::new(Vec::new()));
             let cfg = Config::at(db_path, data_dir, provider).unwrap();
             if !providers.is_empty() {
@@ -4147,7 +4147,7 @@ mod tests {
         let mut t = TestEngine::new("prompt-consume", vec![provider]);
         let project = t.project("app");
 
-        let file = std::env::temp_dir().join(format!("rune-consume-{}.jpg", std::process::id()));
+        let file = std::env::temp_dir().join(format!("abyss-consume-{}.jpg", std::process::id()));
         std::fs::write(&file, [0xFFu8, 0xD8, 0xFF, 0xD9]).unwrap();
         let attachment = crate::media::Attachment::at(&file).expect("attachment reads");
 
@@ -4664,7 +4664,7 @@ mod tests {
             text: text.into(),
             media: Vec::new(),
             committed: None,
-            origin: crate::session::Origin::Rune,
+            origin: crate::session::Origin::Abyssal,
             arrived_at: std::time::Instant::now(),
         }]);
         while t.events.try_recv().is_ok() {}
@@ -4772,7 +4772,7 @@ mod tests {
         use crate::store::sessions::{ContextKind, Role};
         let mut t = TestEngine::new("skill-mention-send", Vec::new());
         let project = t.project("app");
-        let skill_dir = std::path::Path::new(&project).join(".rune/skills/demo");
+        let skill_dir = std::path::Path::new(&project).join(".abyssal/skills/demo");
         std::fs::create_dir_all(&skill_dir).unwrap();
         std::fs::write(
             skill_dir.join("SKILL.md"),
@@ -4854,8 +4854,8 @@ mod tests {
     fn inject_skill_mentions_warns_and_continues_when_a_skill_file_cannot_be_read() {
         let mut t = TestEngine::new("skill-mention-broken", Vec::new());
         let project = t.project("app");
-        let broken_dir = std::path::Path::new(&project).join(".rune/skills/broken");
-        let ok_dir = std::path::Path::new(&project).join(".rune/skills/good");
+        let broken_dir = std::path::Path::new(&project).join(".abyssal/skills/broken");
+        let ok_dir = std::path::Path::new(&project).join(".abyssal/skills/good");
         std::fs::create_dir_all(&broken_dir).unwrap();
         std::fs::create_dir_all(&ok_dir).unwrap();
         std::fs::write(
@@ -5107,13 +5107,13 @@ mod tests {
     }
 
     fn run_in_isolated_process(exact_test_name: &str) -> bool {
-        if std::env::var_os("RUNE_STRESS_ISOLATED").is_some() {
+        if std::env::var_os("ABYSSAL_STRESS_ISOLATED").is_some() {
             return false;
         }
         let exe = std::env::current_exe().expect("test binary path");
         let status = std::process::Command::new(exe)
             .args(["--exact", exact_test_name, "--nocapture"])
-            .env("RUNE_STRESS_ISOLATED", "1")
+            .env("ABYSSAL_STRESS_ISOLATED", "1")
             .status()
             .expect("spawn isolated stress test");
         assert!(

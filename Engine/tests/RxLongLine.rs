@@ -5,7 +5,7 @@
 //! stack and killed the process with `SIGABRT` — not an error, an abort, and
 //! `panic::catch` cannot see it. These are the exact shapes that did it.
 
-use runeengine::scan::rx::Regex;
+use abyssalengine::scan::rx::Regex;
 
 /// What a minified bundle line or an embedded base64 blob actually looks like.
 fn minified(chars: usize) -> String {
@@ -133,7 +133,7 @@ fn one_hard_line_does_not_discard_the_rest_of_the_search() {
     // which is a run of a's the `$` refuses, forcing every possible split).
     use std::io::Write;
 
-    let dir = std::env::temp_dir().join(format!("rune-rx-skip-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("abyss-rx-skip-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("haystack.txt");
     let mut f = std::fs::File::create(&file).unwrap();

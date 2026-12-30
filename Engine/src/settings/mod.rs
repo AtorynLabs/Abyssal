@@ -1,10 +1,10 @@
 //! Everything the user configures: providers, keys, and per-session model knobs.
 //!
-//! Two files under `~/.rune/`, each with one job and different rules:
+//! Two files under `~/.atoryn/abyssal/`, each with one job and different rules:
 //!
 //! | file | holds | if it is broken |
 //! |---|---|---|
-//! | `rune.toml` ([`configuration`]) | engine limits, endpoints and models | named error, the engine refuses to start |
+//! | `abyssal.toml` ([`configuration`]) | engine limits, endpoints and models | named error, the engine refuses to start |
 //! | `secrets.vault` ([`secrets`], [`vault`]) | API keys, encrypted, `0600` | named error, nothing starts |
 //!
 //! The split is not tidiness. Limits are enforced by the engine, so a value the
@@ -49,7 +49,7 @@ pub struct Settings {
 impl Settings {
     /// The settings in `home`, with the providers' model catalogue kept in
     /// the store's database at `db` — named, never assumed to sit beside
-    /// `rune.toml`.
+    /// `abyssal.toml`.
     pub fn load(home: &Path, db: &Path) -> Result<Settings> {
         let config = configuration::Shared::load(home)?;
         let catalogue = crate::store::catalogue::Catalogue::at(db, config.clone());
@@ -65,7 +65,7 @@ impl Settings {
     /// Re-read the credential store from disk.
     ///
     /// A key is added by whichever process the user happened to be in — quite
-    /// often a second terminal running `rune -provider key` — and that process
+    /// often a second terminal running `abyss -provider key` — and that process
     /// writes the vault and exits. A long-lived engine therefore holds a copy
     /// of the store that stopped being true the moment the other process
     /// exited. Called when a session is opened and before every turn.
@@ -85,7 +85,7 @@ impl Settings {
     }
 
     /// Re-read the provider list and cached model metadata from disk, ensuring
-    /// changes from other processes (such as `rune -provider add`) are immediately
+    /// changes from other processes (such as `abyss -provider add`) are immediately
     /// available in real time without restarting the engine.
     ///
     /// What disk holds is taken whole — a list emptied by another process is
@@ -142,7 +142,7 @@ impl Settings {
         match self.secrets.get(name) {
             Some(k) => Ok(Some(k.to_string())),
             None => Err(Error::invalid(format!(
-                "{} — add a key for `{}` in Settings › Connections or with `rune -provider key {} <key>`",
+                "{} — add a key for `{}` in Settings › Connections or with `abyss -provider key {} <key>`",
                 self.secrets.key_state(name).note(name),
                 p.name,
                 p.name
@@ -289,7 +289,8 @@ mod tests {
     use super::*;
 
     fn home(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("rune-settings-{tag}-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("abyssal-settings-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -301,7 +302,7 @@ mod tests {
     fn a_store_that_cannot_be_opened_never_stops_a_start_and_says_why_a_key_is_missing() {
         let h = home("damaged-store");
         std::fs::write(h.join(secrets::VAULT_FILE), b"not a sealed store at all").unwrap();
-        let mut s = Settings::load(&h, &h.join("rune.db")).unwrap();
+        let mut s = Settings::load(&h, &h.join("abyssal.db")).unwrap();
         s.providers
             .add(providers::preset("mimo").unwrap().build("sk-x"))
             .unwrap();
@@ -320,14 +321,14 @@ mod tests {
     #[test]
     fn a_fresh_install_has_no_defaults_rather_than_a_broken_one() {
         let h = home("fresh");
-        let s = Settings::load(&h, &h.join("rune.db")).unwrap();
+        let s = Settings::load(&h, &h.join("abyssal.db")).unwrap();
         assert!(s.defaults().is_none());
     }
 
     #[test]
     fn a_provider_without_its_key_says_what_to_run() {
         let h = home("nokey");
-        let mut s = Settings::load(&h, &h.join("rune.db")).unwrap();
+        let mut s = Settings::load(&h, &h.join("abyssal.db")).unwrap();
         s.providers
             .add(providers::preset("mimo").unwrap().build("sk-x"))
             .unwrap();
@@ -335,7 +336,7 @@ mod tests {
             .headers_for(s.providers.active().unwrap())
             .unwrap_err()
             .to_string();
-        assert!(e.contains("rune -provider key mimo"), "{e}");
+        assert!(e.contains("abyss -provider key mimo"), "{e}");
         assert!(e.contains("Key missing"), "{e}");
         assert!(!e.contains("invalid: invalid"), "{e}");
     }
@@ -343,7 +344,7 @@ mod tests {
     #[test]
     fn headers_carry_the_credential_in_the_shape_the_provider_wants() {
         let h = home("hdr");
-        let mut s = Settings::load(&h, &h.join("rune.db")).unwrap();
+        let mut s = Settings::load(&h, &h.join("abyssal.db")).unwrap();
         s.providers
             .add(providers::preset("mimo").unwrap().build("sk-x"))
             .unwrap();
@@ -367,7 +368,7 @@ mod tests {
     #[test]
     fn a_keyless_provider_needs_no_key_and_that_is_not_an_error() {
         let h = home("keyless");
-        let mut s = Settings::load(&h, &h.join("rune.db")).unwrap();
+        let mut s = Settings::load(&h, &h.join("abyssal.db")).unwrap();
         s.providers
             .add(providers::preset("ollama").unwrap().build(""))
             .unwrap();
@@ -386,7 +387,7 @@ mod tests {
     #[test]
     fn token_saver_defaults_off_and_the_owner_can_hand_compression_back() {
         let h = home("saver");
-        let mut s = Settings::load(&h, &h.join("rune.db")).unwrap();
+        let mut s = Settings::load(&h, &h.join("abyssal.db")).unwrap();
         s.providers
             .add(providers::preset("ollama").unwrap().build(""))
             .unwrap();
@@ -399,9 +400,9 @@ mod tests {
         );
 
         let mut toml = h.clone();
-        toml.push("rune.toml");
+        toml.push("abyssal.toml");
         std::fs::write(&toml, "[network]\ntoken_saver = \"on\"\n").unwrap();
-        let mut s = Settings::load(&h, &h.join("rune.db")).unwrap();
+        let mut s = Settings::load(&h, &h.join("abyssal.db")).unwrap();
         s.providers
             .add(providers::preset("ollama").unwrap().build(""))
             .unwrap();

@@ -38,7 +38,7 @@ impl CacheWatch {
 }
 
 /// Below this, providers do not cache a prefix at all, so a miss means nothing.
-/// Rune's own threshold for raising the alarm, not a vendor's figure.
+/// Abyssal's own threshold for raising the alarm, not a vendor's figure.
 const MIN_CACHEABLE: u64 = 4096;
 
 #[cfg(test)]

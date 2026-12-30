@@ -58,7 +58,7 @@ impl Tool for CallMcpTool {
             "arguments".into(),
             json!({
                 "type": "object",
-                "description": "JSON arguments object matching ONLY the remote tool's declared input schema; never inject Rune proxy fields like `action` or `reason` unless the remote schema declares them."
+                "description": "JSON arguments object matching ONLY the remote tool's declared input schema; never inject Abyssal proxy fields like `action` or `reason` unless the remote schema declares them."
             }),
         );
         ToolDecl {

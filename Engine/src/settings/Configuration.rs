@@ -4,7 +4,7 @@ use crate::error::{Error, Result};
 use serde_json::{json, Value};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-pub const FILE: &str = "rune.toml";
+pub const FILE: &str = "abyssal.toml";
 const MAX_CONFIG_BYTES: u64 = 8 * 1024 * 1024;
 #[derive(Clone, Copy)]
 pub enum Kind {
@@ -33,8 +33,8 @@ pub struct Field {
 }
 use Kind::*;
 pub const FIELDS: &[Field] = &[
-Field {key:"capabilities",default:"{}",kind:Capabilities,help:"Scoped skills, product workflows, MCP definitions and catalogue byte budgets. Managed by rune -skills and rune -mcp."},
-Field {key:"shortcuts",default:"{}",kind:Shortcuts,help:"Custom keyboard shortcut overrides (non-default chords only). Configure in Settings > Appearance or edit [shortcuts] in rune.toml if an OS shortcut conflicts."},
+Field {key:"capabilities",default:"{}",kind:Capabilities,help:"Scoped skills, product workflows, MCP definitions and catalogue byte budgets. Managed by abyss -skills and abyss -mcp."},
+Field {key:"shortcuts",default:"{}",kind:Shortcuts,help:"Custom keyboard shortcut overrides (non-default chords only). Configure in Settings > Appearance or edit [shortcuts] in abyssal.toml if an OS shortcut conflicts."},
 Field { key:"skills.max_catalog_size", default:"\"8KiB\"", kind:Size, help:"UTF-8 byte limit for skill-summary catalogue text when capabilities.catalog_bytes is not explicitly set. Not model tokens; full guides remain discoverable." },
 Field{key:"network.max_stream_size",default:"\"16MiB\"",kind:Size,help:"Maximum accumulated wire bytes in one model response."},
 Field { key:"sanitizer.enabled", default:"true", kind:Bool, help:"Extract original user instructions before eligible classifier review by default. Set false to opt out; never runs for human-authorized, excluded, or inactive classifier actions." },
@@ -45,17 +45,17 @@ Field { key:"sanitizer.max_output_tokens", default:"4096", kind:Count(256,100000
 Field { key:"sanitizer.max_batch_size", default:"\"64KiB\"", kind:Size, help:"Maximum quoted source-text bytes in one extraction batch. Not a token count or a guarantee that a model accepts the batch; provider payload limits also apply." },
 Field{key:"generation",default:"null",kind:Generation,help:"Global generation defaults; keys match session generation settings. Stop is an exact string array."},
 Field { key:"checkpoint.max_file_size", default:"\"64MiB\"", kind:Size, help:"Maximum snapshot size; larger writes fail before mutation." },
-Field { key:"checkpoint.refresh_interval", default:"\"1s\"", kind:Duration, help:"Content refresh cadence for files already tracked by an open session; Rune writes publish immediately." },
+Field { key:"checkpoint.refresh_interval", default:"\"1s\"", kind:Duration, help:"Content refresh cadence for files already tracked by an open session; Abyssal writes publish immediately." },
 Field { key:"checkpoint.diff.max_cells", default:"1000000", kind:Count(100,10000000), help:"Myers diff work budget per piece; past it the diff is anchored on unique lines." },
 Field { key:"checkpoint.diff.context", default:"3", kind:Count(0,100), help:"Context lines in diffs." },
  Field { key:"plan.reminder_tools", default:"8", kind:Count(0,1000), help:"Tool calls between plan reminders in one turn; zero turns the tool cadence off. A reminder hands the agent its plan back as a system notice between calls." },
  Field { key:"plan.reminder_seconds", default:"\"15m\"", kind:Duration, help:"Wall-clock time between plan reminders in one turn; zero turns the time trigger off. Whichever comes first, the tool cadence or this, fires the reminder; rewriting the plan restarts both." },
-Field { key:"terminal.command_timeout", default:"\"120s\"", kind:Duration, help:"How long Rune waits for a foreground command before moving it to the background; the command continues running." },
+Field { key:"terminal.command_timeout", default:"\"120s\"", kind:Duration, help:"How long Abyssal waits for a foreground command before moving it to the background; the command continues running." },
 Field { key:"terminal.shell", default:"\"auto\"", kind:Text, help:"Shell for commands: auto (bash where this machine has it, else /bin/sh; on Windows PowerShell 7, else Windows PowerShell, else cmd) or an absolute executable. Each shell gets a command the way it reads one: POSIX shells -c, PowerShell an encoded script, cmd /C." },
 Field { key:"terminal.term", default:"\"xterm-256color\"", kind:Text, help:"TERM supplied to tool processes." },
 Field { key:"terminal.inherit_environment", default:"false", kind:Bool, help:"Inherit all environment variables instead of the development allowlist." },
 Field { key:"terminal.flush_interval", default:"\"150ms\"", kind:Duration, help:"Live output flush interval." },
-Field { key:"terminal.input_wait_delay", default:"\"2s\"", kind:Duration, help:"How long a command must print nothing before Rune asks the system whether it is blocked waiting for typed input (checked once per quiet spell, on platforms that can tell)." },
+Field { key:"terminal.input_wait_delay", default:"\"2s\"", kind:Duration, help:"How long a command must print nothing before Abyssal asks the system whether it is blocked waiting for typed input (checked once per quiet spell, on platforms that can tell)." },
 Field { key:"terminal.drain_after_exit", default:"\"200ms\"", kind:Duration, help:"PTY output drain after exit." },
 Field { key:"terminal.cancel_grace", default:"\"200ms\"", kind:Duration, help:"Termination grace after cancellation." },
 Field { key:"terminal.timeout_grace", default:"\"2s\"", kind:Duration, help:"Termination grace after timeout." },
@@ -132,7 +132,7 @@ Field { key:"web_search.provider", default:"null", kind:Connection, help:"The se
 Field { key:"web_search.timeout", default:"\"60s\"", kind:Duration, help:"Search request timeout." },
 Field { key:"web_search.results", default:"8", kind:Count(1,100), help:"Maximum returned search results." },
 Field { key:"web_search.max_output_chars", default:"100000", kind:Count(100,10000000), help:"Maximum model-visible characters for web search results." },
-Field { key:"web_fetch.provider", default:"null", kind:Connection, help:"The fetch provider chosen in Tools: a connection or connection:route for a gateway. Omit to use Rune's built-in reader. A missing provider makes fetch unavailable, never another serving." },
+Field { key:"web_fetch.provider", default:"null", kind:Connection, help:"The fetch provider chosen in Tools: a connection or connection:route for a gateway. Omit to use Abyssal's built-in reader. A missing provider makes fetch unavailable, never another serving." },
 Field { key:"web_fetch.timeout", default:"\"60s\"", kind:Duration, help:"Public page request timeout." },
 Field { key:"web_fetch.max_output_chars", default:"100000", kind:Count(100,10000000), help:"Maximum model-visible characters for fetched pages." },
 Field { key:"attachments.max_text_chars", default:"60000", kind:Count(100,10000000), help:"Maximum inline text characters." },
@@ -168,7 +168,7 @@ Field { key:"ui.counter_min_duration", default:"\"120ms\"", kind:Duration, help:
 Field { key:"ui.counter_max_duration", default:"\"1400ms\"", kind:Duration, help:"Maximum counter animation duration." },
 ];
 
-/// Values that are Rune's own working constants, not settings (owner,
+/// Values that are Abyssal's own working constants, not settings (owner,
 /// 2026-11-08): a wrong one breaks the program itself — a frame interval that
 /// burns a core, an escape wait that splits an arrow key into two keys, an SSE
 /// ceiling that cuts a stream, a storage wait that fails under its own lock.
@@ -176,7 +176,7 @@ Field { key:"ui.counter_max_duration", default:"\"1400ms\"", kind:Duration, help
 /// They stay in [`FIELDS`], because every default lives in that one table and
 /// the code reads them through it. What they lose is the ability to be written:
 /// no Settings row ever showed them, and now `-config set`, a hand edit of
-/// rune.toml and the editor's own save are all refused, so nothing can put a
+/// abyssal.toml and the editor's own save are all refused, so nothing can put a
 /// person's file and the program at odds over them. The website and the
 /// official help do not document them; `-config explain` says plainly what they
 /// are.
@@ -188,7 +188,7 @@ pub const FIXED: &[&str] = &[
     "network.catalog_timeout",
     "network.catalog_ttl",
     "network.catalog_max_pages",
-    // The terminal Rune drives: its size, its drains, its quiet-spell probe.
+    // The terminal Abyssal drives: its size, its drains, its quiet-spell probe.
     "terminal.rows",
     "terminal.columns",
     "terminal.term",
@@ -228,7 +228,7 @@ pub const FIXED: &[&str] = &[
     "ui.stop_lifetime",
 ];
 
-/// Whether this key is one of Rune's own working constants rather than a
+/// Whether this key is one of Abyssal's own working constants rather than a
 /// setting.
 pub fn is_fixed(key: &str) -> bool {
     FIXED.contains(&key)
@@ -238,7 +238,7 @@ pub fn is_fixed(key: &str) -> bool {
 /// value, so the answer never depends on which door the edit came through.
 fn fixed_error(key: &str) -> Error {
     Error::invalid(format!(
-        "{key} is one of Rune's own constants, not a setting; it cannot be changed"
+        "{key} is one of Abyssal's own constants, not a setting; it cannot be changed"
     ))
 }
 
@@ -829,7 +829,7 @@ impl Configuration {
             .ok_or_else(|| Error::invalid(format!("unknown configuration key {key}")))?;
         if is_fixed(field.key) {
             return Ok(format!(
-                "{key} = {}\n{}\nFixed value: one of Rune's own constants, not a setting; it cannot be changed.",
+                "{key} = {}\n{}\nFixed value: one of Abyssal's own constants, not a setting; it cannot be changed.",
                 self.get(key),
                 field.help
             ));
@@ -903,7 +903,7 @@ impl Configuration {
             };
             if &current != *expected {
                 return Err(Error::invalid(
-                    "configuration section changed externally; reload Rune before saving",
+                    "configuration section changed externally; reload Abyssal before saving",
                 ));
             }
         }
@@ -972,7 +972,7 @@ impl Configuration {
 /// the old value until they drop it, which is exactly the operation-boundary
 /// semantics an in-flight model request needs.
 ///
-/// Every process follows the file by itself: `rune.toml` is shared by every
+/// Every process follows the file by itself: `abyssal.toml` is shared by every
 /// window, host and command of the home, and a value one of them saved held in
 /// another only after something there happened to reload — a draft window's
 /// Settings never did, nor a host with no window (owner, 2026-10-14). So a read
@@ -1030,7 +1030,7 @@ impl Shared {
         }))
     }
 
-    /// Load `rune.toml` from `home` into a fresh shared handle.
+    /// Load `abyssal.toml` from `home` into a fresh shared handle.
     pub fn load(home: &Path) -> Result<Shared> {
         Ok(Shared::new(Configuration::load(home)?))
     }
@@ -1056,7 +1056,7 @@ impl Shared {
         self.0.generation.load(std::sync::atomic::Ordering::Acquire)
     }
 
-    /// Re-read `rune.toml` from disk and swap it in atomically. One reload path.
+    /// Re-read `abyssal.toml` from disk and swap it in atomically. One reload path.
     pub fn reload(&self) -> Result<()> {
         let home = self.0.current.load_full().home.clone();
         if home.as_os_str().is_empty() {
@@ -1326,7 +1326,7 @@ fn layout(document: &mut toml_edit::DocumentMut) -> Result<()> {
     layout_keeping(document, None)
 }
 
-/// `rune.toml` text laid out exactly as a save through [`Configuration::edit`]
+/// `abyssal.toml` text laid out exactly as a save through [`Configuration::edit`]
 /// would write it — every value and comment the person wrote kept, in the
 /// usual order, and no default written for them. For an upgrade step that
 /// rewrites a file nobody is editing.
@@ -1436,7 +1436,7 @@ fn layout_keeping(document: &mut toml_edit::DocumentMut, keep: Option<&str>) -> 
 
 /// A section whose last key went (a choice reset to its default) leaves no
 /// empty `[header]` behind — unless the person wrote a comment of their own
-/// above it, which is theirs and stays, header and all. Rune's own `# ── ...`
+/// above it, which is theirs and stays, header and all. Abyssal's own `# ── ...`
 /// section banners (and an optional one-line template description right under
 /// them) are treated as part of the generated section, not user notes.
 fn drop_empty_tables(document: &mut toml_edit::DocumentMut) {
@@ -1456,7 +1456,7 @@ fn drop_empty_tables(document: &mut toml_edit::DocumentMut) {
         if comment_lines.is_empty() {
             return false;
         }
-        // Rune's generated section banners start with `# ── ` (sometimes with
+        // Abyssal's generated section banners start with `# ── ` (sometimes with
         // one descriptive subtitle line right below). If all lines belong to
         // that banner, the section has no custom user comment.
         if comment_lines
@@ -1504,7 +1504,7 @@ pub fn read_bounded(path: &Path, max: u64) -> Result<Vec<u8>> {
     }
     Ok(bytes)
 }
-/// The identity of every file the loaded configuration depends on: `rune.toml`
+/// The identity of every file the loaded configuration depends on: `abyssal.toml`
 /// itself, the vault its providers' keys come from, and the classifier policy.
 ///
 /// `None` for a file that does not exist — an install never configured. One
@@ -1528,7 +1528,8 @@ fn document_stamp(home: &Path) -> Stamp {
 fn read_document(home: &Path) -> Result<Value> {
     match read_bounded(&home.join(FILE), MAX_CONFIG_BYTES) {
         Ok(bytes) => toml_edit::de::from_str(
-            std::str::from_utf8(&bytes).map_err(|_| Error::invalid("rune.toml must be UTF-8"))?,
+            std::str::from_utf8(&bytes)
+                .map_err(|_| Error::invalid("abyssal.toml must be UTF-8"))?,
         )
         .map_err(|e| Error::invalid(format!("{FILE}: {e}"))),
         // Never configured: every field at its default.
@@ -1609,7 +1610,7 @@ fn validate_tree(value: &Value, path: &str) -> Result<()> {
         return if value == 1 {
             Ok(())
         } else {
-            Err(Error::invalid("unsupported rune.toml version"))
+            Err(Error::invalid("unsupported abyssal.toml version"))
         };
     }
     if let Some(field) = FIELDS.iter().find(|f| f.key == path) {
@@ -2107,8 +2108,8 @@ mod tests {
     }
 
     #[test]
-    fn a_fixed_value_can_never_be_saved_into_rune_toml() {
-        let home = std::env::temp_dir().join(format!("rune-fixed-values-{}", std::process::id()));
+    fn a_fixed_value_can_never_be_saved_into_abyssal_toml() {
+        let home = std::env::temp_dir().join(format!("abyss-fixed-values-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(&home).unwrap();
         for key in ["ui.escape_timeout", "terminal.rows"] {
@@ -2137,7 +2138,7 @@ mod tests {
     /// its stamp untouched; a document that does not load is still kept out.
     #[test]
     fn a_save_read_too_soon_is_still_followed() {
-        let home = std::env::temp_dir().join(format!("rune-follow-{}", std::process::id()));
+        let home = std::env::temp_dir().join(format!("abyss-follow-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(&home).unwrap();
         let file = home.join(FILE);
@@ -2189,7 +2190,7 @@ mod tests {
     #[test]
     fn related_web_choices_are_one_write_and_stale_expectations_write_nothing() {
         let home = std::env::temp_dir().join(format!(
-            "rune-config-web-transaction-{}",
+            "abyss-config-web-transaction-{}",
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&home);
@@ -2312,7 +2313,7 @@ mod tests {
 
     #[test]
     fn configuration_preserves_comments_and_rejects_invalid_edits() {
-        let home = std::env::temp_dir().join("rune-test").join(format!(
+        let home = std::env::temp_dir().join("abyssal-test").join(format!(
             "toml-config-{}-{}",
             std::process::id(),
             crate::store::now_ms()
@@ -2481,7 +2482,7 @@ mod tests {
         assert_eq!(before.number("instructions.max_chars"), 32768);
 
         let mut changed = (*before).clone();
-        // Emulate what SettingsSet does after writing rune.toml.
+        // Emulate what SettingsSet does after writing abyssal.toml.
         let raw = serde_json::json!({"instructions": {"max_chars": 500}});
         let mut values = changed.values().clone();
         values["instructions"] = raw["instructions"].clone();
@@ -2492,7 +2493,7 @@ mod tests {
         assert_eq!(shared.number("instructions.max_chars"), 500);
         assert_eq!(before.number("instructions.max_chars"), 32768);
 
-        let home = std::env::temp_dir().join(format!("rune-stamp-{}", std::process::id()));
+        let home = std::env::temp_dir().join(format!("abyss-stamp-{}", std::process::id()));
         std::fs::create_dir_all(&home).unwrap();
         let path = home.join(FILE);
         std::fs::write(&path, "[instructions]\nmax_chars = 500\n").unwrap();
@@ -2682,11 +2683,11 @@ mod tests {
             .is_null());
         assert!(Configuration::parse_value("classifier.thinking", "banana").is_err());
 
-        let home = std::env::temp_dir().join(format!("rune-cfg-think-{}", std::process::id()));
+        let home = std::env::temp_dir().join(format!("abyss-cfg-think-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(&home).unwrap();
         std::fs::write(
-            home.join("rune.toml"),
+            home.join("abyssal.toml"),
             "[classifier]\nthinking = \"invalid_mode\"\n",
         )
         .unwrap();
@@ -2704,7 +2705,7 @@ mod tests {
             json!([{"provider":"9router","id":"ag/claude-opus-4-6-thinking","enabled":false}])
         );
 
-        let home = std::env::temp_dir().join(format!("rune-cfg-sa-{}", std::process::id()));
+        let home = std::env::temp_dir().join(format!("abyss-cfg-sa-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(&home).unwrap();
         Configuration::edit(&home, Some("sub_agent.models"), Some(parsed), false, None).unwrap();
@@ -2728,7 +2729,8 @@ mod tests {
         assert!(!is_fixed("ui.auto_scroll"));
         assert_eq!(timing("ui.auto_scroll"), Timing::Immediate);
 
-        let home = std::env::temp_dir().join(format!("rune-cfg-autoscroll-{}", std::process::id()));
+        let home =
+            std::env::temp_dir().join(format!("abyss-cfg-autoscroll-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(&home).unwrap();
         let parsed = Configuration::parse_value("ui.auto_scroll", "false").unwrap();

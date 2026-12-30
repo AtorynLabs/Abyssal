@@ -66,7 +66,7 @@ const ARCHITECTURE: Option<u32> = Some(0xc000_00b7);
 #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
 const ARCHITECTURE: Option<u32> = None;
 
-/// What every filter of Rune's begins with: another architecture's calls
+/// What every filter of Abyssal's begins with: another architecture's calls
 /// end the process (their numbers mean other calls), x32's numbers and
 /// `io_uring` are answered as absent; the call's number is then loaded.
 fn prelude() -> io::Result<Vec<Op>> {
@@ -98,7 +98,7 @@ fn prelude() -> io::Result<Vec<Op>> {
 }
 
 /// The refusal: every Unix socket a command would create is refused — for a
-/// kernel where Rune cannot supervise its connections (`services`).
+/// kernel where Abyssal cannot supervise its connections (`services`).
 fn program() -> io::Result<Vec<libc::sock_filter>> {
     let mut ops = prelude()?;
     ops.extend([
@@ -122,12 +122,12 @@ fn program() -> io::Result<Vec<libc::sock_filter>> {
 }
 
 /// The supervision: every `connect`, and every `sendto` that names an
-/// address, waits for Rune's supervisor (`services`), which makes the
+/// address, waits for Abyssal's supervisor (`services`), which makes the
 /// connection itself — a command's own socket at once, another program's
 /// only once the person allowed it. Sockets are created freely. A `sendto`
 /// without an address (an ordinary send on a connected socket) is not
 /// stopped: the filter reads its fifth argument, a pointer, as two words
-/// (little-endian on both architectures Rune confines). `sendmsg` and
+/// (little-endian on both architectures Abyssal confines). `sendmsg` and
 /// `sendmmsg` carry their address inside the message, which a filter cannot
 /// read, so every one of them waits and the supervisor sends it.
 fn supervision_program() -> io::Result<Vec<libc::sock_filter>> {
@@ -286,7 +286,7 @@ mod tests {
     use std::path::Path;
 
     fn scratch(tag: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("rune-seccomp-{tag}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("abyss-seccomp-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir.canonicalize().unwrap()
@@ -385,7 +385,7 @@ mod tests {
 
     /// Bug of 0.6.7: package files were read with `openat2`, which a kernel
     /// before 5.6 and many container profiles refuse (ENOSYS / EPERM) — every
-    /// skill, Rune's own help included, then failed as if a link were found.
+    /// skill, Abyssal's own help included, then failed as if a link were found.
     /// Here `openat2` is refused for this thread, as such a system refuses it,
     /// and the read still works.
     #[test]

@@ -1,4 +1,4 @@
-//! Processes on Unix: how a command Rune starts is launched and placed, how
+//! Processes on Unix: how a command Abyssal starts is launched and placed, how
 //! its tree is stopped, how this process becomes a newer build. What differs
 //! between Unix kernels — confining a command, finding a tree's members, a
 //! process's start, this program's own file — is the OS's (`os::…`).
@@ -53,7 +53,7 @@ fn in_child(
     let (mut steps, watch) = os::ChildSteps::new(placement)?;
     unsafe {
         command.pre_exec(move || {
-            // First: no lock of Rune's stays taken by a command still
+            // First: no lock of Abyssal's stays taken by a command still
             // starting (`kept.rs`).
             super::kept::close_in_child();
             leave_session()?;
@@ -89,7 +89,7 @@ pub fn spawn_on_terminal(
     Ok(Process(child))
 }
 
-/// Start `launch` with pipes for its stdin, stdout and stderr — a server Rune
+/// Start `launch` with pipes for its stdin, stdout and stderr — a server Abyssal
 /// speaks to — leading a session of its own, under `placement`. Stopped when
 /// dropped. Called inside the async runtime its pipes are read on.
 pub fn spawn_piped(launch: &Launch, placement: Placement<'_>) -> io::Result<PipedProcess> {
@@ -125,7 +125,7 @@ pub fn spawn_detached(launch: &Launch, log: std::fs::File) -> io::Result<Process
     Ok(Process(child))
 }
 
-/// A process Rune started and watches through its handle.
+/// A process Abyssal started and watches through its handle.
 pub struct Process(std::process::Child);
 
 impl Process {
@@ -151,20 +151,20 @@ impl Process {
 
     /// Watched by pid from here on, never through this handle ([`reap`],
     /// [`group_alive`], [`terminate_tree`]): a task outlives the program that
-    /// started it when Rune upgrades in place. Nothing is stopped or waited
+    /// started it when Abyssal upgrades in place. Nothing is stopped or waited
     /// for here.
     pub fn into_pid(self) -> i32 {
         self.id()
     }
 }
 
-/// A server process Rune speaks to over pipes ([`spawn_piped`]).
+/// A server process Abyssal speaks to over pipes ([`spawn_piped`]).
 pub struct PipedProcess(tokio::process::Child);
 
-/// Rune's end of a server's stdin.
+/// Abyssal's end of a server's stdin.
 pub struct PipeWriter(tokio::process::ChildStdin);
 
-/// Rune's end of a server's stdout or stderr.
+/// Abyssal's end of a server's stdout or stderr.
 pub struct PipeReader(Reading);
 
 enum Reading {
@@ -296,7 +296,7 @@ pub fn at_start() {
 }
 
 /// A command-line program is expected to die quietly when its reader goes
-/// away: `rune -session | head` prints three lines and stops. Rust ignores
+/// away: `abyss -session | head` prints three lines and stops. Rust ignores
 /// `SIGPIPE` at startup, which turns that ordinary shell idiom into a crash
 /// report; this puts the default back.
 fn exit_on_broken_pipe() {
@@ -420,7 +420,7 @@ pub(in crate::platform) fn kill_group(pid: i32, signal: i32) -> io::Result<()> {
 ///
 /// Signal 0 performs the permission and existence checks without delivering
 /// anything, so this is the cheap way to ask "is it still running?" — including
-/// for a group Rune no longer holds a handle to.
+/// for a group Abyssal no longer holds a handle to.
 pub fn group_alive(pid: i32) -> bool {
     pid > 0 && unsafe { libc::killpg(pid, 0) == 0 }
 }
@@ -446,7 +446,7 @@ pub fn terminate_group(pid: i32, grace_ms: u64) {
 /// starts — including what leaves its process group or session (`setsid`,
 /// `nohup … &`, a daemon's double fork), which a signal to the group never
 /// reaches.
-pub const TREE_VAR: &str = "RUNE_PROCESS_TREE";
+pub const TREE_VAR: &str = "ABYSSAL_PROCESS_TREE";
 
 /// A mark no other tree carries: this process, the time, and randomness — so
 /// a number reused since, or a tree of another session, never matches.
@@ -508,7 +508,7 @@ mod tests {
         let dir = std::env::temp_dir()
             .canonicalize()
             .unwrap()
-            .join(format!("rune-process-{tag}-{}", std::process::id()));
+            .join(format!("abyss-process-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -591,7 +591,7 @@ mod tests {
         let dir = scratch("launch");
         let out = dir.join("out");
         let script = format!(
-            "printf '%s|%s|%s|%s|%s' \"$0\" \"$(pwd -P)\" \"${{RUNE_TEST_SET-unset}}\" \"${{HOME-gone}}\" \"${{{TREE_VAR}-none}}\" > '{}'",
+            "printf '%s|%s|%s|%s|%s' \"$0\" \"$(pwd -P)\" \"${{ABYSSAL_TEST_SET-unset}}\" \"${{HOME-gone}}\" \"${{{TREE_VAR}-none}}\" > '{}'",
             out.display()
         );
         let run = |launch: Launch, placement: Placement<'_>| {
@@ -604,7 +604,7 @@ mod tests {
             drop(pty);
             std::fs::read_to_string(&out).unwrap()
         };
-        // This test binary itself may run under a Rune terminal, which exports
+        // This test binary itself may run under a Abyssal terminal, which exports
         // the tree mark. A launch inherits the ambient environment by design, so
         // with no placement mark the value seen is the ambient one (or `none`).
         let ambient = std::env::var(TREE_VAR).ok();
@@ -612,7 +612,7 @@ mod tests {
             sh(&script)
                 .arg("first arg")
                 .dir(&dir)
-                .env("RUNE_TEST_SET", "set")
+                .env("ABYSSAL_TEST_SET", "set")
         };
         let kept = run(base(), Placement::default());
         assert!(
@@ -625,7 +625,7 @@ mod tests {
             None => assert!(kept.ends_with("|none"), "{kept}"),
         }
         let cleared = run(
-            base().clear_env().env("RUNE_TEST_SET", "set"),
+            base().clear_env().env("ABYSSAL_TEST_SET", "set"),
             Placement::default(),
         );
         assert_eq!(

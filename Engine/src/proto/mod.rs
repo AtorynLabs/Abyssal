@@ -1,4 +1,4 @@
-//! The wire protocol between a frontend (RuneCli, later RuneStudio) and the engine.
+//! The wire protocol between a frontend (AbyssalCli, later AbyssalStudio) and the engine.
 //!
 //! Two directions, both line-delimited JSON:
 //!   frontend → engine : [`Command`], tagged by `"cmd"`
@@ -326,7 +326,7 @@ pub enum Command {
     },
 
     /// What the model holds that the conversation does not show: the system
-    /// prompt, the tools declared, the messages Rune wrote into the session
+    /// prompt, the tools declared, the messages Abyssal wrote into the session
     /// (the opening context, status updates, notices, notifications, skill and
     /// MCP prompts), the summary of a compressed past, and the values in
     /// `<status>` now. Read only; it changes nothing.
@@ -615,7 +615,7 @@ pub enum Command {
         file: String,
     },
 
-    /// Configured providers, the presets Rune knows, and which keys are stored.
+    /// Configured providers, the presets Abyssal knows, and which keys are stored.
     /// Never returns a key itself.
     #[serde(rename = "provider.list")]
     ProviderList {
@@ -633,7 +633,7 @@ pub enum Command {
         /// `name`, so `provider.add {name: "mimo"}` does the obvious thing.
         #[serde(default)]
         preset: Option<String>,
-        /// For an endpoint Rune has never heard of, or to override a preset.
+        /// For an endpoint Abyssal has never heard of, or to override a preset.
         #[serde(default)]
         base_url: Option<String>,
         #[serde(default)]
@@ -1075,7 +1075,7 @@ pub enum Event {
         sandbox: SandboxReport,
     },
 
-    /// `rune -host` is about to become the installed release, in the same
+    /// `abyss -host` is about to become the installed release, in the same
     /// process, on the same stdin and stdout. Sent after the ack of every
     /// command it accepted: a frontend keeps every command it has no ack for
     /// and sends it again once the successor's `ready` arrives. The sessions
@@ -1127,7 +1127,7 @@ pub enum Event {
         turn: i64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         text: Option<String>,
-        /// The turn opens on a notification of Rune's (a background task
+        /// The turn opens on a notification of Abyssal's (a background task
         /// ended), not on something the user wrote.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         notification: bool,
@@ -1143,7 +1143,7 @@ pub enum Event {
         at: i64,
     },
 
-    /// Something Rune told the model behind the conversation that a person
+    /// Something Abyssal told the model behind the conversation that a person
     /// sees too: a status value that changed, a file the session was handed
     /// (`AGENTS.md`, the memory index, the skill list) that changed since, a
     /// note about the memory, files the user put back. Said as its context
@@ -1530,7 +1530,7 @@ pub enum Event {
     },
 
     /// Something the user may want to know that the turn does not depend on:
-    /// the context Rune told the model, a status update, a retry, a cache miss,
+    /// the context Abyssal told the model, a status update, a retry, a cache miss,
     /// a compaction, a title that could not be made, a request's cost. Written
     /// to the session's log (`session.logs`) and shown there, never in the
     /// conversation; a turn goes on exactly as it was.
@@ -1791,8 +1791,8 @@ pub struct LogEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn: Option<i64>,
     /// The raw payload behind the sentence, when there is one: a provider's
-    /// error body or usage frame, or the exact text Rune injected. Frontends
-    /// show it verbatim; nothing Rune computed is stored here as if it came
+    /// error body or usage frame, or the exact text Abyssal injected. Frontends
+    /// show it verbatim; nothing Abyssal computed is stored here as if it came
     /// from the endpoint.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<Value>,

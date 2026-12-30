@@ -19,7 +19,7 @@
 //! times per file. With a batch array the whole value arrives in one piece and
 //! they jump straight to the final number — correct either way, and never faked.
 
-use runeengine::proto::Decision;
+use abyssalengine::proto::Decision;
 use std::time::Instant;
 
 use serde_json::Value;
@@ -50,7 +50,7 @@ impl ToolState {
 }
 
 pub struct Tool {
-    pub shell: Option<runeengine::shell::ShellInfo>,
+    pub shell: Option<abyssalengine::shell::ShellInfo>,
     pub id: String,
     pub name: String,
     pub action: String,
@@ -60,7 +60,7 @@ pub struct Tool {
     pub state: ToolState,
     /// Plain live screen snapshot, never raw control sequences.
     pub output: String,
-    pub terminal: Option<runeengine::terminal_screen::Screen>,
+    pub terminal: Option<abyssalengine::terminal_screen::Screen>,
     pub output_revision: u64,
     pub summary: String,
     /// What the model was given back. The transcript would be a list of
@@ -225,15 +225,15 @@ impl Tool {
                 .is_some_and(|d| d["manual_shell"] == Value::Bool(true))
     }
 
-    pub fn queued_manual(command: &str, shell: Option<runeengine::shell::ShellInfo>) -> Tool {
+    pub fn queued_manual(command: &str, shell: Option<abyssalengine::shell::ShellInfo>) -> Tool {
         let mut tool = Tool::new(
             "manual-queued".into(),
             "terminal_use".into(),
-            runeengine::session::manual_shell::USER_COMMAND_ACTION.into(),
+            abyssalengine::session::manual_shell::USER_COMMAND_ACTION.into(),
         );
         tool.shell = shell;
         tool.args = Some(serde_json::json!({
-            "action": runeengine::session::manual_shell::USER_COMMAND_ACTION,
+            "action": abyssalengine::session::manual_shell::USER_COMMAND_ACTION,
             "command": command,
         }));
         tool.detail = Some(serde_json::json!({ "manual_shell": true }));
@@ -279,7 +279,7 @@ impl Tool {
             .as_ref()
             .map_or(0, |screen| screen.occupied_rows_peak);
         let screen = self.terminal.get_or_insert_with(|| {
-            runeengine::terminal_screen::Screen::with_prefix(
+            abyssalengine::terminal_screen::Screen::with_prefix(
                 rows,
                 cols,
                 500_000,
@@ -454,7 +454,7 @@ pub enum Block {
     User {
         text: String,
         time: Option<String>,
-        media: Vec<runeengine::media::Attachment>,
+        media: Vec<abyssalengine::media::Attachment>,
         /// A display-only fold: the stored/model-visible message stays whole.
         open: bool,
     },
@@ -468,7 +468,7 @@ pub enum Block {
         /// The tokens Anthropic reported of it, where a door asked it to
         /// count (`Event::ThinkingTokens`): the sum so far while it runs, the
         /// billed count once it came. `None` measures it by its text's words
-        /// (owner, 2026-10-23: no count of Rune's own).
+        /// (owner, 2026-10-23: no count of Abyssal's own).
         tokens: Option<u64>,
         /// The count on screen climbing to `tokens`, as Claude Code's does
         /// ([`super::thinking_count::Chase`]); `None` shows `tokens` as it is
@@ -484,7 +484,7 @@ pub enum Block {
         text: String,
         bad: bool,
     },
-    /// A notification of Rune's own — a background task ended — told apart from
+    /// A notification of Abyssal's own — a background task ended — told apart from
     /// the user's words by the engine (a context row, or a turn that opens on
     /// one), never by what its text happens to say.
     Notification {
@@ -509,15 +509,15 @@ pub enum Block {
     },
 }
 
-/// A notification row as the model reads it: Rune's own line inside its tag,
+/// A notification row as the model reads it: Abyssal's own line inside its tag,
 /// and the output the task left below it, outside.
 ///
 /// One place decides where the tag ends, because the row is drawn by a person's
 /// eye and read by the model from the same bytes: the words inside the tag are
-/// Rune's, the words after it are the process's (defused by the engine).
+/// Abyssal's, the words after it are the process's (defused by the engine).
 ///
-/// Owner, 2026-11-08: the tag is shown, never hidden. A person reads Rune's row
-/// with its `<system_notification>` envelope exactly as stored, so what Rune
+/// Owner, 2026-11-08: the tag is shown, never hidden. A person reads Abyssal's row
+/// with its `<system_notification>` envelope exactly as stored, so what Abyssal
 /// says and what a process printed are told apart by the words themselves. The
 /// `<process_output>` envelope is the one thing taken off: the drawing gives
 /// those rows their own heading instead (`Task_Output`, beside the box's own `System_Notification`), because a
@@ -848,7 +848,7 @@ impl Block {
     pub fn user_timed(
         text: impl Into<String>,
         time: Option<String>,
-        media: Vec<runeengine::media::Attachment>,
+        media: Vec<abyssalengine::media::Attachment>,
     ) -> Block {
         Block::User {
             text: text.into(),
@@ -1260,7 +1260,7 @@ mod tests {
 
     /// A notification is read in the shape every build stored it: today's, the
     /// output in its `<process_output>` block; 0.11.3's, the output after a
-    /// blank line; an older ping, the line alone. Rune's row keeps its tag for
+    /// blank line; an older ping, the line alone. Abyssal's row keeps its tag for
     /// the eye (owner, 2026-11-08); the output's envelope becomes a heading —
     /// and an envelope the process printed itself arrives defused and stays the
     /// process's text.

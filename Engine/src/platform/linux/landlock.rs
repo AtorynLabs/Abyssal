@@ -292,7 +292,7 @@ mod tests {
         assert!(rs.allow(Path::new("/tmp"), all_fs_rights(v)).unwrap());
         // A path that does not exist is skipped, not fatal.
         assert!(!rs
-            .allow(Path::new("/nonexistent-rune-test"), FS_READ_FILE)
+            .allow(Path::new("/nonexistent-abyssal-test"), FS_READ_FILE)
             .unwrap());
     }
 }

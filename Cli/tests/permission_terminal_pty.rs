@@ -1,6 +1,6 @@
 //! Exercise the real UI binary, not just card helpers: a long permission must
 //! retain its answers, wheel events must reach its body, and PTY spinner frames
-//! must replace one cell without leaking terminal controls into Rune's frame.
+//! must replace one cell without leaking terminal controls into Abyssal's frame.
 
 use std::{
     io,
@@ -9,7 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use runeengine::{platform, terminal_screen::Screen};
+use abyssalengine::{platform, terminal_screen::Screen};
 use serde_json::json;
 
 struct Window {
@@ -43,7 +43,7 @@ impl Window {
         static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
         let serial = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let base = std::env::temp_dir().join(format!(
-            "rune-permission-vt-{}-{serial}",
+            "abyss-permission-vt-{}-{serial}",
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&base);
@@ -52,7 +52,7 @@ impl Window {
         std::fs::create_dir_all(&home).unwrap();
         std::fs::create_dir_all(&project).unwrap();
         std::fs::write(
-            home.join("rune.toml"),
+            home.join("abyssal.toml"),
             r#"
 [host]
 idle_lifetime = "1s"
@@ -73,7 +73,7 @@ context = 32768
         )
         .unwrap();
         // Its commands are POSIX: Git Bash runs them on Windows.
-        runeengine::testing::posix_shell_for_tests(&home);
+        abyssalengine::testing::posix_shell_for_tests(&home);
         let body: String = (0..380)
             .map(|i| format!("// source-row-{i:03}\n"))
             .collect();
@@ -92,12 +92,12 @@ context = 32768
         let script = home.join("fixture.json");
         std::fs::write(&script, fixture.to_string()).unwrap();
         let (pty, slave) = platform::open_pty(rows, cols).unwrap();
-        let executable = std::env::var_os("RUNE_TEST_BINARY")
-            .unwrap_or_else(|| env!("CARGO_BIN_EXE_rune").into());
+        let executable = std::env::var_os("ABYSSAL_TEST_BINARY")
+            .unwrap_or_else(|| env!("CARGO_BIN_EXE_abyss").into());
         if turns > 0 {
             use std::io::{BufRead, BufReader, Write};
             let mut host = Command::new(&executable)
-                .env("RUNE_HOME", &home)
+                .env("ABYSSAL_HOME", &home)
                 .args(["-host", "-script"])
                 .arg(&script)
                 .stdin(Stdio::piped())
@@ -140,7 +140,7 @@ context = 32768
             assert!(host.wait().unwrap().success());
         }
         let mut launch = platform::Launch::new(executable)
-            .env("RUNE_HOME", &home)
+            .env("ABYSSAL_HOME", &home)
             .env("TERM", "xterm-256color")
             .arg("-project")
             .arg(&project)
@@ -209,8 +209,9 @@ context = 32768
         // Windows's ConPTY is the UI's terminal: it answers the UI's status
         // query (`ESC [ 5 n`) itself, so the query never reaches this end. A
         // frame is complete there once its output went quiet.
-        let settled =
-            quiet && self.fresh && runeengine::platform::OS == runeengine::platform::Os::Windows;
+        let settled = quiet
+            && self.fresh
+            && abyssalengine::platform::OS == abyssalengine::platform::Os::Windows;
         if reports > 0 || settled {
             self.fresh = false;
         }
@@ -256,7 +257,7 @@ context = 32768
             }
             assert!(
                 self.child.try_wait().unwrap().is_none(),
-                "Rune exited during {label}: {text}"
+                "Abyssal exited during {label}: {text}"
             );
             assert!(Instant::now() < deadline, "timeout {label}: {text}");
         }
@@ -447,7 +448,7 @@ fn undo_and_context_are_readable_and_navigation_follows_split_reflow() {
         text.contains("wheel scroll")
             || text.contains("inspection_and_discovery")
             || text.contains("<instruction>")
-            || text.contains("You are Rune")
+            || text.contains("You are Abyssal")
             || text.contains("working_method")
     });
 }

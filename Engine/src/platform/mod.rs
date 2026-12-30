@@ -1,4 +1,4 @@
-//! Everything Rune asks of the operating system, behind one contract.
+//! Everything Abyssal asks of the operating system, behind one contract.
 //!
 //! Outside this folder the workspace is portable Rust: no `libc`, no
 //! `std::os`, no `extern "C"`, no `cfg` on an OS, no reading `/proc` — the
@@ -19,7 +19,7 @@
 //!                                                (sandbox paths, protected prefixes, …)
 //!
 //! Terminals of commands (pty)
-//!   open_pty(rows, cols) -> (Pty, PtySlave)      both ends private to Rune (never inherited)
+//!   open_pty(rows, cols) -> (Pty, PtySlave)      both ends private to Abyssal (never inherited)
 //!   Pty: read_timeout, write_all, size, resize
 //!        input_wait() -> Option<InputWait>       its program blocked reading it (a fact, never parsed)
 //!        line_mode() -> Option<bool>             reads a line at Enter
@@ -48,9 +48,9 @@
 //!   running_program() -> FileIdentity            the file this process was started from
 //!   installed_program() -> PathBuf               where a release puts the next build
 //!   program_launch(path) -> Launch, program_command(path) -> Command
-//!                                                start Rune again as this process was started:
+//!                                                start Abyssal again as this process was started:
 //!                                                through the same loader and its options when
-//!                                                it was (Linux `ld-linux … ./rune`)
+//!                                                it was (Linux `ld-linux … ./abyss`)
 //!   exit_code(ExitStatus) -> i32
 //!   at_start()                                   first in main: a broken pipe ends quietly;
 //!                                                what the OS must note before anything changes
@@ -153,7 +153,7 @@
 //!   set_modified, posix_shell (Windows: Git Bash where installed)
 //! ```
 //!
-//! Every descriptor Rune opens is private to it unless handed on by name:
+//! Every descriptor Abyssal opens is private to it unless handed on by name:
 //! a live upgrade `exec`s a newer build in place, and a background command
 //! keeps running through it only because its terminal is handed on and
 //! adopted (`session::background`).
@@ -179,7 +179,7 @@ pub use ledger::{recorded_grants, Forgotten, RecordedGrant};
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
-/// The operating systems Rune runs on. Decisions above the platform that
+/// The operating systems Abyssal runs on. Decisions above the platform that
 /// name an OS's paths keep one table per OS and read the one in force
 /// through [`OS`]: a runtime value, so every table is compiled and tested
 /// everywhere — a `cfg` would hide the others from every machine but one.
@@ -301,7 +301,7 @@ pub struct ServiceCall {
 /// caller's to remember.
 pub type ServiceAsk = std::sync::Arc<dyn Fn(&ServiceCall) -> bool + Send + Sync>;
 
-/// Where a command Rune starts runs, and under what. Every placed command
+/// Where a command Abyssal starts runs, and under what. Every placed command
 /// leads a session (Windows: a process group and a job) of its own — out of
 /// reach of the terminal's `Ctrl+C` and stoppable as one tree.
 #[derive(Clone, Copy, Default)]
@@ -395,7 +395,7 @@ pub struct LocalTime {
 }
 
 /// [`program_launch`] as a command of the standard library's, for the
-/// places that `exec` or wait on a Rune build themselves.
+/// places that `exec` or wait on a Abyssal build themselves.
 pub fn program_command(program: &Path) -> std::process::Command {
     let launch = program_launch(program);
     let mut command = std::process::Command::new(&launch.program);
@@ -492,7 +492,7 @@ pub use windows::*;
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 compile_error!(
-    "Rune implements Linux, macOS and Windows. Add Engine/src/platform/<os>/ \
+    "Abyssal implements Linux, macOS and Windows. Add Engine/src/platform/<os>/ \
      satisfying the contract documented in platform/mod.rs, then extend the cfg here. \
      No stub is provided on purpose: an untested stub that compiles is worse than a \
      build error that tells you exactly what is missing."

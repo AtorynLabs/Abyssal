@@ -1,4 +1,4 @@
-//! `rune -host` — the protocol on stdin and stdout, one JSON object per line.
+//! `abyss -host` — the protocol on stdin and stdout, one JSON object per line.
 //!
 //! This is what a GUI frontend spawns. It was the whole of this binary before
 //! there was a terminal UI, and it stays exactly as it was: the screen is one
@@ -10,12 +10,12 @@
 
 use std::io::Write;
 
-use runeengine::Command;
+use abyssalengine::Command;
 
 use crate::driver::Driver;
 
 /// Serve the protocol on stdin and stdout. `handed`, `tasks` and `input` are
-/// what the previous `rune -host` in this process handed over when it
+/// what the previous `abyss -host` in this process handed over when it
 /// activated this build (`crate::handover`): its sessions, opened again here
 /// instead of a new one for `project`; their background tasks, taken over
 /// still running; and the bytes it had read of a command not yet whole.
@@ -23,7 +23,7 @@ pub fn run(
     mut driver: Driver,
     project: Option<String>,
     handed: Vec<i64>,
-    tasks: Vec<runeengine::session::background::SessionTasks>,
+    tasks: Vec<abyssalengine::session::background::SessionTasks>,
     input: Vec<u8>,
 ) -> Result<(), String> {
     let events = std::mem::replace(&mut driver.events, std::sync::mpsc::channel().1);
@@ -41,7 +41,7 @@ pub fn run(
                     }
                     let _ = out.flush();
                 }
-                Err(e) => eprintln!("rune: could not encode event: {e}"),
+                Err(e) => eprintln!("abyss: could not encode event: {e}"),
             }
         }
     });
@@ -80,14 +80,14 @@ pub fn run(
             // its scratch is the stand-in itself, which already exists and is
             // granted anyway.
             let cwd = crate::driver::here()?;
-            let probe = runeengine::sandbox::Sandbox::probe(
-                &runeengine::sandbox::Policy::for_project(&cwd, &cwd),
+            let probe = abyssalengine::sandbox::Sandbox::probe(
+                &abyssalengine::sandbox::Policy::for_project(&cwd, &cwd),
             );
             driver.engine.announce(&probe);
         }
     }
     for error in driver.engine.adopt_tasks(tasks) {
-        eprintln!("rune: {error}");
+        eprintln!("abyss: {error}");
     }
     // Only now, with what the build before handed on taken over: a task
     // that is neither here nor handed on was lost, and the model is told.
@@ -100,7 +100,7 @@ pub fn run(
         Ok(Served::Upgrading { tasks, pending }) => {
             // After the ack of every command accepted so far: the frontend
             // sends again whatever has none, once the successor is `ready`.
-            driver.engine.notify(runeengine::Event::Upgrading);
+            driver.engine.notify(abyssalengine::Event::Upgrading);
             (Some(tasks), pending)
         }
         Err(error) => {
@@ -137,7 +137,7 @@ enum Served {
     /// An installed release is to take over: the tasks let go of for it, and
     /// the bytes read of a command not yet whole.
     Upgrading {
-        tasks: Vec<runeengine::session::background::SessionTasks>,
+        tasks: Vec<abyssalengine::session::background::SessionTasks>,
         pending: Vec<u8>,
     },
 }
@@ -153,7 +153,7 @@ fn serve(
     installed: &mut Installed,
     mut pending: Vec<u8>,
 ) -> Result<Served, String> {
-    let limit = runeengine::limits::MAX_TOOL_ARG_BYTES;
+    let limit = abyssalengine::limits::MAX_TOOL_ARG_BYTES;
     let mut chunk = vec![0u8; 64 * 1024];
     let mut closed = false;
     let mut last_mem_check = std::time::Instant::now();
@@ -161,7 +161,7 @@ fn serve(
         if last_mem_check.elapsed() >= std::time::Duration::from_secs(60) {
             last_mem_check = std::time::Instant::now();
             if driver.engine.idle()
-                || runeengine::platform::process_rss_bytes()
+                || abyssalengine::platform::process_rss_bytes()
                     .is_some_and(|rss| rss > 256 * 1024 * 1024)
             {
                 driver.engine.trim_memory();
@@ -201,12 +201,12 @@ fn serve(
             match driver.engine.release_tasks() {
                 Ok(tasks) => return Ok(Served::Upgrading { tasks, pending }),
                 Err(error) => {
-                    eprintln!("rune: not upgrading yet: {error}");
+                    eprintln!("abyss: not upgrading yet: {error}");
                     installed.hold_back();
                 }
             }
         }
-        match runeengine::platform::read_stdin_timeout(&mut chunk, 500) {
+        match abyssalengine::platform::read_stdin_timeout(&mut chunk, 500) {
             Ok(Some(0)) => closed = true,
             Ok(Some(n)) => pending.extend_from_slice(&chunk[..n]),
             Ok(None) => {}
@@ -239,15 +239,15 @@ pub fn detached(
     project: String,
     session: i64,
     handed: Vec<i64>,
-    tasks: Vec<runeengine::session::background::SessionTasks>,
+    tasks: Vec<abyssalengine::session::background::SessionTasks>,
     owners: Vec<crate::handover::Owner>,
 ) -> Result<(), String> {
-    runeengine::platform::ignore_broken_pipe();
-    runeengine::platform::install_shutdown_signal();
+    abyssalengine::platform::ignore_broken_pipe();
+    abyssalengine::platform::install_shutdown_signal();
     // Never keep the detached host's CWD inside the user's project directory
     // on Windows (an open CWD prevents renaming or deleting the folder).
-    if runeengine::platform::OS == runeengine::platform::Os::Windows {
-        if let Ok(home) = runeengine::store::Db::home_dir() {
+    if abyssalengine::platform::OS == abyssalengine::platform::Os::Windows {
+        if let Ok(home) = abyssalengine::store::Db::home_dir() {
             let _ = std::env::set_current_dir(home);
         }
     }
@@ -263,7 +263,7 @@ pub fn detached(
         // way to a newer build. Stepping aside is the answer, not a failure:
         // the window that started this one connects to that host instead.
         Err(crate::session_ipc::NotStarted::Owned) => {
-            eprintln!("rune: session #{session} already has a host; this one steps aside");
+            eprintln!("abyss: session #{session} already has a host; this one steps aside");
             std::process::exit(crate::session_ipc::OWNED_ELSEWHERE);
         }
         Err(crate::session_ipc::NotStarted::Failed(why)) => return Err(why),
@@ -299,7 +299,7 @@ pub fn detached(
         }
     }
     for error in driver.engine.adopt_tasks(tasks) {
-        eprintln!("rune: {error}");
+        eprintln!("abyss: {error}");
     }
     // Suspend the primary session AND every handed child session before
     // settling background tasks so Ended(Lost) projects immediately while AI
@@ -325,7 +325,7 @@ pub fn detached(
     let mut handed_tasks = Vec::new();
     let mut departed = Departed::default();
     while let Some(ref host) = driver.host {
-        if runeengine::platform::shutdown_requested() {
+        if abyssalengine::platform::shutdown_requested() {
             break;
         }
         // The socket the windows reach must still be this host's file: one
@@ -337,7 +337,7 @@ pub fn detached(
             if driver.engine.idle() {
                 driver.engine.trim_memory();
             }
-            if let Some(rss) = runeengine::platform::process_rss_bytes() {
+            if let Some(rss) = abyssalengine::platform::process_rss_bytes() {
                 const SOFT_TRIM_BYTES: u64 = 256 * 1024 * 1024;
                 const WARN_BYTES: u64 = 512 * 1024 * 1024;
                 if rss > SOFT_TRIM_BYTES {
@@ -349,7 +349,7 @@ pub fn detached(
                 {
                     last_mem_warn = Some(std::time::Instant::now());
                     eprintln!(
-                        "rune: memory watchdog: detached host RSS {} MiB (sessions: {})",
+                        "abyss: memory watchdog: detached host RSS {} MiB (sessions: {})",
                         rss / (1024 * 1024),
                         host.sessions().len()
                     );
@@ -361,7 +361,7 @@ pub fn detached(
         // could outlast their patience. A background task is not waited out:
         // it is handed to the successor still running.
         if !host.is_busy() && driver.engine.idle() && installed.newer() {
-            let _admission = runeengine::panic::lock(&crate::session_ipc::ADMISSION_GATE);
+            let _admission = abyssalengine::panic::lock(&crate::session_ipc::ADMISSION_GATE);
             match msg_rx.try_recv() {
                 Ok(crate::ui::Msg::RemoteCommand(cmd)) => {
                     drop(_admission);
@@ -381,7 +381,7 @@ pub fn detached(
                     match driver.engine.release_tasks() {
                         Ok(tasks) => handed_tasks = tasks,
                         Err(error) => {
-                            eprintln!("rune: not upgrading yet: {error}");
+                            eprintln!("abyss: not upgrading yet: {error}");
                             installed.hold_back();
                             continue;
                         }
@@ -426,7 +426,7 @@ pub fn detached(
                 // coming: its lock is let go, so the session is not held by a
                 // host that will never serve it.
                 crate::session_ipc::expire_adopted(std::time::Duration::from_secs(30));
-                let admission = runeengine::panic::lock(&crate::session_ipc::ADMISSION_GATE);
+                let admission = abyssalengine::panic::lock(&crate::session_ipc::ADMISSION_GATE);
                 let lifetime = crate::ui::runtime_configuration().duration("host.idle_lifetime");
                 let detached: Vec<_> = host
                     .sessions()
@@ -511,7 +511,7 @@ pub fn detached(
         for id in sessions.iter().rev() {
             driver
                 .engine
-                .notify(runeengine::proto::Event::HostUpgrading { session: *id });
+                .notify(abyssalengine::proto::Event::HostUpgrading { session: *id });
         }
         if let Some(host) = driver.host.as_ref() {
             host.drain(std::time::Instant::now() + std::time::Duration::from_secs(5));
@@ -624,23 +624,23 @@ impl Departed {
 ///
 /// A host hands itself over to the installed build once that is another file
 /// — a release installed over this one — which answers that it can take this
-/// home over (`rune -upgrade-check`, asked once per installed file).
+/// home over (`abyss -upgrade-check`, asked once per installed file).
 struct Installed {
     executable: std::path::PathBuf,
     /// The file this process was started from.
-    running: Option<runeengine::platform::FileIdentity>,
+    running: Option<abyssalengine::platform::FileIdentity>,
     /// The home the installed build is asked about: this process's own.
     database: Option<std::path::PathBuf>,
     /// After a hand-over could not start, the next try waits until then.
     held_back_until: Option<std::time::Instant>,
     /// Avoid repeating the same readiness failure notice every 500ms.
-    last_refused: std::cell::Cell<Option<runeengine::platform::FileIdentity>>,
+    last_refused: std::cell::Cell<Option<abyssalengine::platform::FileIdentity>>,
 }
 
 impl Installed {
     fn here(driver: &Driver) -> Result<Installed, String> {
         let executable = crate::build::installed()?;
-        let running = Some(runeengine::platform::running_program().map_err(|e| e.to_string())?);
+        let running = Some(abyssalengine::platform::running_program().map_err(|e| e.to_string())?);
         #[cfg(not(test))]
         let database = Some(driver.db_path.clone());
         #[cfg(test)]
@@ -662,7 +662,7 @@ impl Installed {
     fn newer(&self) -> bool {
         // Where a process cannot become another program (Windows), the host
         // serves on, and the newer build is the next host's.
-        if !runeengine::platform::REPLACES_IN_PLACE {
+        if !abyssalengine::platform::REPLACES_IN_PLACE {
             return false;
         }
         let Some(running) = self.running else {
@@ -674,7 +674,7 @@ impl Installed {
         {
             return false;
         }
-        let Ok(installed) = runeengine::platform::FileIdentity::of_path(&self.executable) else {
+        let Ok(installed) = abyssalengine::platform::FileIdentity::of_path(&self.executable) else {
             return false;
         };
         if installed == running {
@@ -693,7 +693,7 @@ impl Installed {
                 .as_deref()
                 .unwrap_or("readiness probe failed");
             eprintln!(
-                "rune: installed build at {} is not ready for live handover: {reason}",
+                "abyss: installed build at {} is not ready for live handover: {reason}",
                 self.executable.display()
             );
         }
@@ -713,7 +713,7 @@ impl Installed {
     fn exec(
         &self,
         mut record: crate::handover::Handover,
-        owners: Vec<(i64, runeengine::lock::Lock)>,
+        owners: Vec<(i64, abyssalengine::lock::Lock)>,
     ) -> String {
         if crate::build::readiness(&self.executable, self.database.as_deref()).adopts_owners {
             for (session, lock) in owners {
@@ -721,16 +721,16 @@ impl Installed {
                 // inherit it, and the successor closes it on exec again. One
                 // that cannot be kept open is let go here: the successor's
                 // host locks its session anew, as for a build that adopts none.
-                if let Ok(fd) = runeengine::platform::hand_on(lock.into_file()) {
+                if let Ok(fd) = abyssalengine::platform::hand_on(lock.into_file()) {
                     record.owners.push(crate::handover::Owner { session, fd });
                 }
             }
         } else {
             drop(owners);
         }
-        let mut successor = runeengine::platform::program_command(&self.executable);
+        let mut successor = abyssalengine::platform::program_command(&self.executable);
         successor.args(std::env::args_os().skip(1));
         let error = crate::handover::exec(record, &mut successor);
-        format!("could not activate the installed Rune: {error}")
+        format!("could not activate the installed Abyssal: {error}")
     }
 }

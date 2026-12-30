@@ -65,7 +65,7 @@ fn let_go(connection: Arc<Connection>) {
     let flushing = Arc::clone(&connection);
     let told = Arc::clone(&done);
     let flusher = std::thread::Builder::new()
-        .name("rune-pipe-let-go".into())
+        .name("abyss-pipe-let-go".into())
         .spawn(move || {
             let handle = flushing.host_handle();
             unsafe { FlushFileBuffers(handle) };
@@ -79,7 +79,7 @@ fn let_go(connection: Arc<Connection>) {
         return;
     }
     let _ = std::thread::Builder::new()
-        .name("rune-pipe-linger".into())
+        .name("abyss-pipe-linger".into())
         .spawn(move || {
             let (flushed, changed) = &*done;
             let waited =
@@ -94,7 +94,7 @@ fn let_go(connection: Arc<Connection>) {
 }
 
 /// What a meeting file starts with; the pipe's name follows.
-const MAGIC: &str = "rune-local-pipe 1\n";
+const MAGIC: &str = "abyss-local-pipe 1\n";
 
 /// A local socket a session host listens on.
 pub struct LocalListener(Arc<Listening>);
@@ -248,7 +248,7 @@ fn instance(name: &[u16], first: bool) -> io::Result<OwnedHandle> {
 fn random_name() -> String {
     use rand::RngCore;
     format!(
-        r"\\.\pipe\rune-{}-{:016x}{:016x}",
+        r"\\.\pipe\abyssal-{}-{:016x}{:016x}",
         std::process::id(),
         rand::rngs::OsRng.next_u64(),
         rand::rngs::OsRng.next_u64()
@@ -649,10 +649,10 @@ fn meeting_name(path: &Path) -> io::Result<Option<String>> {
             format!("{} is not a local socket", path.display()),
         )
     })?;
-    if !name.starts_with(r"\\.\pipe\rune-") || name.contains(['\r', '\n', '\0']) {
+    if !name.starts_with(r"\\.\pipe\abyss-") || name.contains(['\r', '\n', '\0']) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            format!("{} names no pipe of Rune's", path.display()),
+            format!("{} names no pipe of Abyssal's", path.display()),
         ));
     }
     Ok(Some(name.to_string()))
@@ -669,7 +669,7 @@ mod tests {
     use super::*;
 
     fn scratch(tag: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("rune-pipe-{tag}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("abyss-pipe-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir

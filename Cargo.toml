@@ -1,11 +1,11 @@
-# Rune — local agentic coding engine.
+# Abyssal — local agentic coding engine.
 # Workspace root. See AGENTS.md and docs/architecture.md for binding contracts.
 [workspace]
 resolver = "2"
 members  = ["Engine", "Cli"]
 
 [workspace.package]
-version = "0.14.0"
+version = "1.0.0"
 edition = "2021"
 
 # Dependency policy: a crate earns its place only when we would use most of it and
@@ -67,7 +67,7 @@ arc-swap   = { version = "1", default-features = false }
 # VT parsing and the terminal grid are one feature, not an ANSI stripper. AVT
 # also drains scrollback into text so a chatty build cannot retain huge grids.
 avt        = { version = "=0.18.0" }
-# Credential storage: a local master key (~/.rune/master.key, 0600) holds the
+# Credential storage: a local master key (~/.atoryn/abyssal/master.key, 0600) holds the
 # key; API keys are AES-256-GCM-encrypted at rest in secrets.vault, never plaintext
 # JSON. No home-grown crypto — these earn their place under the dependency policy.
 aes-gcm    = { version = "0.10", default-features = false, features = ["aes", "alloc"] }

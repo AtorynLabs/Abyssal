@@ -5,11 +5,11 @@
 //! the command again once the copy is made.
 //!
 //! Descriptors the command passes (`SCM_RIGHTS`) are its numbers, meaningless
-//! in Rune: each is taken from the command (`pidfd_getfd`) and the copy names
-//! Rune's descriptor for the same open file. Credentials (`SCM_CREDENTIALS`)
-//! name the sender, and the sender is now Rune: the kernel accepts only the
-//! sending process's own, so they say Rune's process — as the credentials the
-//! kernel attaches by itself to whatever Rune sends for the command already do.
+//! in Abyssal: each is taken from the command (`pidfd_getfd`) and the copy names
+//! Abyssal's descriptor for the same open file. Credentials (`SCM_CREDENTIALS`)
+//! name the sender, and the sender is now Abyssal: the kernel accepts only the
+//! sending process's own, so they say Abyssal's process — as the credentials the
+//! kernel attaches by itself to whatever Abyssal sends for the command already do.
 
 use std::mem::size_of;
 use std::os::fd::{AsRawFd, OwnedFd};
@@ -19,16 +19,16 @@ use super::services::{pidfd_getfd, read_memory, MOST_SENT};
 /// The most iovecs one message may have (the kernel's `UIO_MAXIOV`).
 const MOST_PARTS: usize = 1024;
 /// The most control data copied; the kernel's own allowance (`optmem_max`)
-/// is smaller on every kernel Rune knows.
+/// is smaller on every kernel Abyssal knows.
 const MOST_CONTROL: usize = 1 << 17;
 
-/// One message as the command wrote it, ready to send from Rune.
+/// One message as the command wrote it, ready to send from Abyssal.
 pub(super) struct Message {
     /// The address it names; empty when it names none.
     pub name: Vec<u8>,
     pub data: Vec<u8>,
     pub control: Vec<u8>,
-    /// The command's passed descriptors, open in Rune until the send.
+    /// The command's passed descriptors, open in Abyssal until the send.
     _passed: Vec<OwnedFd>,
 }
 
@@ -95,8 +95,8 @@ impl Message {
     }
 }
 
-/// Make the command's control messages Rune's: its passed descriptors become
-/// Rune's for the same files, its credentials Rune's process. A malformed
+/// Make the command's control messages Abyssal's: its passed descriptors become
+/// Abyssal's for the same files, its credentials Abyssal's process. A malformed
 /// list is left for the kernel to refuse; walking it stops where it ends.
 fn translate(control: &mut [u8], process: &OwnedFd) -> Result<Vec<OwnedFd>, i32> {
     let head = size_of::<libc::cmsghdr>();
@@ -152,8 +152,8 @@ mod tests {
         bytes
     }
 
-    /// A passed descriptor becomes Rune's own for the same file; credentials
-    /// name Rune's process; anything else is left as written.
+    /// A passed descriptor becomes Abyssal's own for the same file; credentials
+    /// name Abyssal's process; anything else is left as written.
     #[test]
     fn passed_descriptors_and_credentials_become_runes() {
         let me = super::super::services::pidfd_open(std::process::id() as i32).unwrap();
@@ -187,7 +187,7 @@ mod tests {
         assert_eq!(ours, passed[0].as_raw_fd());
         assert_ne!(
             ours, theirs,
-            "Rune's own descriptor, not the number written"
+            "Abyssal's own descriptor, not the number written"
         );
         let same = |fd: i32| std::fs::read_link(format!("/proc/self/fd/{fd}")).unwrap();
         assert_eq!(same(ours), same(theirs));

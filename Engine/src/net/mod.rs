@@ -2,7 +2,7 @@
 //!
 //! Everything that leaves this machine leaves through here: the model provider
 //! and the web tools' services ([`crate::web`]), and nothing else. Keeping it to one file is what
-//! makes "what does Rune talk to?" a question with a readable answer — which
+//! makes "what does Abyssal talk to?" a question with a readable answer — which
 //! matters more, not less, now that the source is public.
 //!
 //! # What is borrowed and what is not
@@ -149,7 +149,7 @@ impl Http {
             .timeout_send_body(timeout)
             .http_status_as_error(false)
             .max_redirects(if public_only { 0 } else { 10 })
-            .user_agent(concat!("rune/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("abyss/", env!("CARGO_PKG_VERSION")))
             .build();
         let connector = ConnectProxyConnector::default()
             .chain(TcpConnector::default())

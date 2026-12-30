@@ -1,6 +1,6 @@
 //! Format 20 → 21: one 9router connection.
 //!
-//! Rune 0.8.2 and 0.8.3 reached Claude Code's models on 9router through a
+//! Abyssal 0.8.2 and 0.8.3 reached Claude Code's models on 9router through a
 //! second connection of the same router speaking its Anthropic door, with a
 //! key of its own. The one connection now sends each model through the door
 //! that counts it whole (`ProviderConfig::dialect_for`; owner, 2026-10-23),
@@ -51,7 +51,7 @@ struct Fold {
 
 fn parse(text: &str) -> Result<toml_edit::DocumentMut> {
     text.parse()
-        .map_err(|e| Error::invalid(format!("rune.toml: {e}")))
+        .map_err(|e| Error::invalid(format!("abyssal.toml: {e}")))
 }
 
 fn folds(doc: &toml_edit::DocumentMut) -> Vec<Fold> {
@@ -84,7 +84,7 @@ fn folds(doc: &toml_edit::DocumentMut) -> Vec<Fold> {
         .collect()
 }
 
-/// `rune.toml` with every Anthropic-door 9router connection folded.
+/// `abyssal.toml` with every Anthropic-door 9router connection folded.
 pub(super) fn config(text: &str) -> Result<String> {
     let mut doc = parse(text)?;
     let folds = folds(&doc);
@@ -280,7 +280,7 @@ fn database(
     plan: &mut Plan,
     renames: &[(String, String)],
 ) -> Result<()> {
-    let path = store.join("rune.db");
+    let path = store.join("abyssal.db");
     if !path.is_file() {
         return Ok(());
     }

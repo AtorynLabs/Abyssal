@@ -3,10 +3,10 @@
 //!
 //! A program built for a newer C library than a system has is run there by
 //! starting a newer library's loader on it — `ld-linux-x86-64.so.2
-//! --library-path <dir> ./rune` (a Debian 12 container,
+//! --library-path <dir> ./abyss` (a Debian 12 container,
 //! 2026-10-20). The kernel then runs the loader: `/proc/self/exe` names the
-//! loader, and every place that starts Rune again (a session host, a newer
-//! build, the upgrade check, the way back) started the loader with Rune's
+//! loader, and every place that starts Abyssal again (a session host, a newer
+//! build, the upgrade check, the way back) started the loader with Abyssal's
 //! arguments, which it took for a program to load — exit 127 and a session
 //! that never opened.
 //!
@@ -14,7 +14,7 @@
 //! (`/proc/self/maps`, the mapping holding [`remember`]), never by the
 //! loader's name, and the loader's own options are read from the command
 //! line as it was typed (`/proc/self/cmdline` keeps the loader's part; the
-//! program's `argv` starts after it). Rune is started again the same way:
+//! program's `argv` starts after it). Abyssal is started again the same way:
 //! the same loader, the same options, then the program (`program_launch`).
 //! A program started by its own path is left exactly as before.
 
@@ -56,7 +56,7 @@ pub(super) fn through() -> Option<&'static Through> {
     STARTED.get_or_init(detect).as_ref()
 }
 
-/// How to start the Rune program at `program` the way this one was started.
+/// How to start the Abyssal program at `program` the way this one was started.
 pub fn program_launch(program: &Path) -> Launch {
     match through() {
         Some(through) => Launch::new(&through.loader)
@@ -157,8 +157,8 @@ mod tests {
     use super::*;
 
     const MAPS: &str = "\
-5581e2a00000-5581e2a10000 r--p 00000000 08:02 1048 /home/user/rune
-5581e2a10000-5581e2b20000 r-xp 00010000 08:02 1048 /home/user/rune (deleted)
+5581e2a00000-5581e2a10000 r--p 00000000 08:02 1048 /home/user/abyss
+5581e2a10000-5581e2b20000 r-xp 00010000 08:02 1048 /home/user/abyss (deleted)
 7f0000000000-7f0000001000 rw-p 00000000 00:00 0
 7f1000000000-7f1000020000 r-xp 00001000 fd:01 77 /home/user/.local/glibc-2.39/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2
 7ffc00000000-7ffc00021000 rw-p 00000000 00:00 0                          [stack]
@@ -172,7 +172,7 @@ mod tests {
                 major: 8,
                 minor: 2,
                 inode: 1048,
-                path: PathBuf::from("/home/user/rune"),
+                path: PathBuf::from("/home/user/abyss"),
             })
         );
         assert_eq!(
@@ -189,24 +189,24 @@ mod tests {
     #[test]
     fn the_program_is_found_after_whatever_options_its_loader_took() {
         let argv = |list: &[&str]| list.iter().map(OsString::from).collect::<Vec<_>>();
-        let is_rune = |arg: &OsStr| arg == "./rune";
+        let is_rune = |arg: &OsStr| arg == "./abyss";
         let typed = argv(&[
             "/g/ld.so",
             "--library-path",
             "/g/lib",
-            "./rune",
+            "./abyss",
             "-resume",
             "4",
         ]);
         assert_eq!(program_index(&typed, is_rune), Some(3));
         assert_eq!(
-            program_index(&argv(&["/g/ld.so", "./rune"]), is_rune),
+            program_index(&argv(&["/g/ld.so", "./abyss"]), is_rune),
             Some(1)
         );
-        let argv0 = argv(&["/g/ld.so", "--argv0", "rune", "--inhibit-cache", "./rune"]);
+        let argv0 = argv(&["/g/ld.so", "--argv0", "abyss", "--inhibit-cache", "./abyss"]);
         assert_eq!(program_index(&argv0, is_rune), Some(4));
         assert_eq!(
-            program_index(&argv(&["./rune"]), is_rune),
+            program_index(&argv(&["./abyss"]), is_rune),
             None,
             "the loader is first"
         );
@@ -217,8 +217,8 @@ mod tests {
     #[test]
     fn a_program_started_by_its_own_path_is_started_again_by_it() {
         assert!(through().is_none());
-        let launch = program_launch(Path::new("/opt/rune"));
-        assert_eq!(launch.program, PathBuf::from("/opt/rune"));
+        let launch = program_launch(Path::new("/opt/abyss"));
+        assert_eq!(launch.program, PathBuf::from("/opt/abyss"));
         assert!(launch.args.is_empty());
     }
 }

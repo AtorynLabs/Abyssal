@@ -15,7 +15,7 @@
 
 use std::time::Instant;
 
-use runeengine::Command;
+use abyssalengine::Command;
 
 #[cfg(test)]
 use super::ansi;
@@ -34,13 +34,13 @@ pub const COMMANDS: [(&str, &str, &str); 29] = [
     (
         "skills",
         "[list|show|install|update|reload]",
-        "manage project, personal and Rune product skills",
+        "manage project, personal and Abyssal product skills",
     ),
     ("skill", "<id>", "insert an @skill mention in the composer"),
     (
         "mcp",
         "[list|add|connect|status]",
-        "manage MCP connections in Rune",
+        "manage MCP connections in Abyssal",
     ),
     ("new", "", "start a fresh session in this workspace"),
     ("set", "key=value", "change one setting"),
@@ -109,7 +109,7 @@ pub const COMMANDS: [(&str, &str, &str); 29] = [
     (
         "context",
         "",
-        "what the model holds besides the conversation: system prompt, tools, messages Rune wrote",
+        "what the model holds besides the conversation: system prompt, tools, messages Abyssal wrote",
     ),
     (
         "undo",
@@ -581,7 +581,7 @@ pub fn palette_items_in(input: &str, cursor: usize, cwd: Option<&str>) -> Vec<Pa
 
 fn palette_eval_in(input: &str, cursor: usize, cwd: Option<&str>) -> PaletteEval {
     let base_dir = resolve_base_dir(cwd);
-    if runeengine::session::manual_shell::command(input).is_some() {
+    if abyssalengine::session::manual_shell::command(input).is_some() {
         return evaluate_shell_input(input, cursor, &base_dir).unwrap_or(PaletteEval {
             items: PaletteList::empty(),
             watched_dir: None,
@@ -706,7 +706,7 @@ fn cached_shell_commands() -> (u64, std::sync::Arc<Vec<CachedShellCmd>>) {
         }
     }
 
-    let windows = runeengine::platform::OS == runeengine::platform::Os::Windows;
+    let windows = abyssalengine::platform::OS == abyssalengine::platform::Os::Windows;
     let builtins: &[&str] = if windows {
         &[
             "cd",
@@ -1021,7 +1021,7 @@ pub(super) fn list_directories(dir: &std::path::Path, include_hidden: bool) -> V
 }
 
 fn unescape_path_arg(raw_token: &str) -> String {
-    let windows = runeengine::platform::OS == runeengine::platform::Os::Windows;
+    let windows = abyssalengine::platform::OS == abyssalengine::platform::Os::Windows;
     let trimmed = raw_token.trim();
     let quote_char = trimmed.chars().next().filter(|&c| c == '"' || c == '\'');
     let inner = if let Some(q) = quote_char {
@@ -1051,13 +1051,13 @@ fn resolve_path_arg(raw_token: &str, base_dir: &std::path::Path) -> std::path::P
 fn resolve_dir_path(dir_slice: &str, base_dir: &std::path::Path) -> std::path::PathBuf {
     let trimmed = dir_slice.trim_end_matches(['/', '\\']);
     if trimmed == "~" {
-        return runeengine::platform::home_dir().unwrap_or_else(|| base_dir.to_path_buf());
+        return abyssalengine::platform::home_dir().unwrap_or_else(|| base_dir.to_path_buf());
     }
     if let Some(rest) = dir_slice
         .strip_prefix("~/")
         .or_else(|| dir_slice.strip_prefix("~\\"))
     {
-        if let Some(home) = runeengine::platform::home_dir() {
+        if let Some(home) = abyssalengine::platform::home_dir() {
             return home.join(rest);
         }
     }
@@ -1081,7 +1081,7 @@ fn complete_path_items(
     is_shell: bool,
     watched_dir: &mut Option<(std::path::PathBuf, Option<std::time::SystemTime>)>,
 ) -> Option<PathMatchSet> {
-    let windows = runeengine::platform::OS == runeengine::platform::Os::Windows;
+    let windows = abyssalengine::platform::OS == abyssalengine::platform::Os::Windows;
     let quote_char = raw_token.chars().next().filter(|&c| c == '"' || c == '\'');
     let inner_raw = if let Some(q) = quote_char {
         let rest = &raw_token[q.len_utf8()..];
@@ -1103,7 +1103,7 @@ fn complete_path_items(
 
     let (dir_to_read, display_dir_prefix, name_prefix) = if clean == "~" {
         (
-            runeengine::platform::home_dir().unwrap_or_else(|| base_dir.to_path_buf()),
+            abyssalengine::platform::home_dir().unwrap_or_else(|| base_dir.to_path_buf()),
             format!("~{sep}"),
             "",
         )
@@ -1221,7 +1221,7 @@ fn evaluate_shell_input(
         return None;
     }
 
-    let windows = runeengine::platform::OS == runeengine::platform::Os::Windows;
+    let windows = abyssalengine::platform::OS == abyssalengine::platform::Os::Windows;
     let mut quote: Option<char> = None;
     let mut escaped = false;
     let mut seg_start = after_bang;
@@ -1778,7 +1778,7 @@ fn evaluate_slash_slice(
             let first_lower = first.to_ascii_lowercase();
             let has_more = words.next().is_some();
             let args_after_sub = {
-                let parsed = runeengine::perm::denylist::tokens(after_trimmed);
+                let parsed = abyssalengine::perm::denylist::tokens(after_trimmed);
                 if parsed.is_empty() {
                     after_trimmed.split_whitespace().count().saturating_sub(1)
                 } else {
@@ -2022,13 +2022,13 @@ fn freeform_args_valid(verb: &str, after: &str) -> bool {
             if has_eq {
                 stripped == "model"
                     || stripped == "classifier.reload"
-                    || runeengine::settings::configuration::FIELDS
+                    || abyssalengine::settings::configuration::FIELDS
                         .iter()
                         .any(|f| f.key == stripped)
             } else {
                 "classifier.reload".starts_with(&key_lower)
                     || stripped == "model"
-                    || runeengine::settings::configuration::FIELDS
+                    || abyssalengine::settings::configuration::FIELDS
                         .iter()
                         .any(|f| f.key.starts_with(stripped))
             }
@@ -2144,7 +2144,7 @@ fn paths_in_in(text: &str, base_dir: Option<&std::path::Path>) -> Option<Vec<std
     if lines.is_empty() {
         return None;
     }
-    let windows = runeengine::platform::OS == runeengine::platform::Os::Windows;
+    let windows = abyssalengine::platform::OS == abyssalengine::platform::Os::Windows;
     let mut out = Vec::new();
     for line in lines {
         // A generic terminal can hand us one path per line, a quoted path, or
@@ -2155,7 +2155,7 @@ fn paths_in_in(text: &str, base_dir: Option<&std::path::Path>) -> Option<Vec<std
         let tokens = if windows {
             windows_words(line)
         } else {
-            runeengine::perm::denylist::tokens(line)
+            abyssalengine::perm::denylist::tokens(line)
         };
         for token in tokens {
             let bare = token
@@ -2238,14 +2238,14 @@ fn shellexpand(path: &str) -> String {
     let path_owned;
     let path = match path.strip_prefix("~\\") {
         // Windows spells the same `~\x`.
-        Some(rest) if runeengine::platform::OS == runeengine::platform::Os::Windows => {
+        Some(rest) if abyssalengine::platform::OS == abyssalengine::platform::Os::Windows => {
             path_owned = format!("~/{rest}");
             path_owned.as_str()
         }
         _ => path,
     };
     match path.strip_prefix("~/") {
-        Some(rest) => match runeengine::platform::home_dir()
+        Some(rest) => match abyssalengine::platform::home_dir()
             .as_deref()
             .and_then(std::path::Path::to_str)
         {
@@ -3459,7 +3459,7 @@ impl App {
         // else changes what has been typed, and therefore what the list holds.
         let choosing = matches!(key, Key::Up | Key::Down);
         let shell_start = |s: &str| -> usize {
-            if runeengine::session::manual_shell::command(s).is_some() {
+            if abyssalengine::session::manual_shell::command(s).is_some() {
                 if s.starts_with("! ") && s.len() > 2 {
                     2
                 } else {
@@ -3992,7 +3992,7 @@ impl App {
     pub fn attach(&mut self, paths: &[std::path::PathBuf], d: &mut Driver) {
         let mut added = 0;
         for path in paths {
-            match runeengine::media::Attachment::at(path) {
+            match abyssalengine::media::Attachment::at(path) {
                 Ok(file) => {
                     if self.attached.iter().any(|a| a.path == file.path) {
                         continue;
@@ -4033,9 +4033,9 @@ impl App {
 
     pub(super) fn submit(&mut self, d: &mut Driver) {
         settings::flush_deferred(self, d, true);
-        let manual_shell = runeengine::session::manual_shell::command(&self.input).is_some();
+        let manual_shell = abyssalengine::session::manual_shell::command(&self.input).is_some();
         if manual_shell {
-            if let Err(error) = runeengine::session::manual_shell::validate(&self.input) {
+            if let Err(error) = abyssalengine::session::manual_shell::validate(&self.input) {
                 self.note(error.to_string());
                 return;
             }
@@ -4045,7 +4045,7 @@ impl App {
             }
         }
         let bang_after_whitespace =
-            runeengine::session::manual_shell::command(self.input.trim_start()).is_some();
+            abyssalengine::session::manual_shell::command(self.input.trim_start()).is_some();
         let text = if manual_shell || bang_after_whitespace {
             self.input.clone()
         } else {
@@ -4291,10 +4291,10 @@ impl App {
             // (Poin 3): `TurnStart` adopts this very block in place and
             // `ToolCall` settles it — no `Block::User`, no duplicate box.
             if self.working() {
-                let shell_program = runeengine::tools::terminal::shell(
+                let shell_program = abyssalengine::tools::terminal::shell(
                     &super::runtime_configuration().text("terminal.shell"),
                 );
-                let shell = runeengine::shell::ShellInfo::new(&shell_program);
+                let shell = abyssalengine::shell::ShellInfo::new(&shell_program);
                 let block = Block::of(Tool::queued_manual(&text, Some(shell)));
                 let steer = super::QueuedSteer {
                     text: text.clone(),
@@ -4331,7 +4331,7 @@ impl App {
                         id,
                         session,
                         text,
-                        submission: runeengine::platform::new_tree_mark(),
+                        submission: abyssalengine::platform::new_tree_mark(),
                         branch: Some(active_branch.clone()),
                     }
                 } else {
@@ -4432,9 +4432,9 @@ impl App {
                     );
                     return;
                 };
-                let parsed = runeengine::perm::denylist::tokens(command);
+                let parsed = abyssalengine::perm::denylist::tokens(command);
                 let rest: Vec<_> = parsed.iter().skip(1).map(String::as_str).collect();
-                let request = runeengine::capabilities::manage::Request {
+                let request = abyssalengine::capabilities::manage::Request {
                     group: verb.into(),
                     operation: rest.first().copied().unwrap_or("list").into(),
                     arguments: rest.iter().skip(1).map(|s| s.to_string()).collect(),
@@ -4749,7 +4749,7 @@ impl App {
                 super::rewind::open(self, d);
             }
             "logs" => {
-                use runeengine::proto::LogLevel;
+                use abyssalengine::proto::LogLevel;
                 let floor = match rest.first().copied() {
                     None | Some("all") => LogLevel::Info,
                     Some("warn" | "warnings") => LogLevel::Warn,
@@ -4990,7 +4990,7 @@ mod tests {
     /// Build the real ask-user modal the way the engine sends it — not a
     /// hand-made fixture, so the test drives the screen the user actually gets.
     fn ask(app: &mut App, questions: serde_json::Value) {
-        app.on_event(runeengine::Event::QuestionsRequest {
+        app.on_event(abyssalengine::Event::QuestionsRequest {
             session: app.session.unwrap(),
             id: "tool1".into(),
             req: "p1".into(),
@@ -5087,7 +5087,7 @@ mod tests {
     fn ctrl_g_toggles_settings_from_permission_card_and_restores_it() {
         let mut d = test_driver("permission-ctrl-g");
         let mut app = App::for_test();
-        app.on_event(runeengine::Event::PermissionRequest {
+        app.on_event(abyssalengine::Event::PermissionRequest {
             session: app.session.unwrap(),
             tool: "delete_file".into(),
             req: "req-1".into(),
@@ -5937,7 +5937,7 @@ mod tests {
         assert!(app.queued_prompt.is_some());
         assert_eq!(
             app.confirmation_status(Instant::now()),
-            Some("press ctrl+c again to leave Rune · esc twice to stop AI")
+            Some("press ctrl+c again to leave Abyssal · esc twice to stop AI")
         );
         app.on_key(Key::Ctrl('c'), &mut d);
         assert!(app.quit);
@@ -6008,7 +6008,7 @@ mod tests {
         let mut app = App::for_test();
         let mut driver = test_driver("esc-retry-footer");
         app.busy = true;
-        app.on_event(runeengine::proto::Event::Retrying {
+        app.on_event(abyssalengine::proto::Event::Retrying {
             session: app.session.unwrap(),
             attempt: 1,
             of: 3,
@@ -6770,7 +6770,7 @@ mod tests {
     /// file being handed over. A paste with a word in it is a paste.
     #[test]
     fn a_paste_of_real_paths_attaches_and_a_paste_of_prose_does_not() {
-        let dir = std::env::temp_dir().join(format!("rune-drop-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("abyss-drop-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let one = dir.join("shot.png");
         std::fs::write(&one, b"\x89PNG\r\n\x1a\n\x00").unwrap();
@@ -6787,8 +6787,8 @@ mod tests {
         // A file URI as each OS writes one: `file:///home/x`, `file:///C:/x`.
         let uri = |host: &str, path: &std::path::Path| {
             let text = path.display().to_string().replace(' ', "%20");
-            match runeengine::platform::OS {
-                runeengine::platform::Os::Windows => {
+            match abyssalengine::platform::OS {
+                abyssalengine::platform::Os::Windows => {
                     format!("file://{host}/{}", text.replace('\\', "/"))
                 }
                 _ => format!("file://{host}{text}"),
@@ -6801,7 +6801,7 @@ mod tests {
             found.map(|paths| {
                 paths
                     .iter()
-                    .map(|p| runeengine::platform::canonical(p).unwrap())
+                    .map(|p| abyssalengine::platform::canonical(p).unwrap())
                     .collect::<Vec<_>>()
             })
         };
@@ -6859,14 +6859,14 @@ mod tests {
     #[test]
     fn an_unbracketed_file_manager_path_is_attached_when_sent() {
         let mut d = crate::ui::test_driver("unbracketed-drop");
-        let dir = std::env::temp_dir().join(format!("rune-unbracketed-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("abyss-unbracketed-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("copied screenshot.png");
         std::fs::write(&file, b"\x89PNG\r\n\x1a\n\0").unwrap();
         let mut app = App::for_test();
         let text = file.display().to_string().replace(' ', "%20");
-        app.input = match runeengine::platform::OS {
-            runeengine::platform::Os::Windows => {
+        app.input = match abyssalengine::platform::OS {
+            abyssalengine::platform::Os::Windows => {
                 format!("file://localhost/{}", text.replace('\\', "/"))
             }
             _ => format!("file://localhost{text}"),
@@ -6877,7 +6877,7 @@ mod tests {
         assert_eq!(app.attached.len(), 1);
         assert_eq!(
             app.attached[0].path,
-            runeengine::platform::canonical(&file)
+            abyssalengine::platform::canonical(&file)
                 .unwrap()
                 .display()
                 .to_string()
@@ -6891,7 +6891,7 @@ mod tests {
     #[test]
     fn an_attachment_can_be_taken_back_before_it_is_sent() {
         let mut d = crate::ui::test_driver("attach");
-        let dir = std::env::temp_dir().join(format!("rune-attach-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("abyss-attach-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let f = dir.join("notes.md");
         std::fs::write(&f, b"# hi\n").unwrap();
@@ -7346,7 +7346,7 @@ mod tests {
 
     #[test]
     fn tab_cycles_permission_mode_in_composer_without_leaking_from_menus() {
-        let dir = std::env::temp_dir().join(format!("rune-tab-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("abyss-tab-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let mut d = crate::ui::test_driver("tab-mode");
         let mut app = App::for_test();
@@ -7449,7 +7449,8 @@ mod tests {
 
     #[test]
     fn classifier_slash_command_autocomplete_and_execution() {
-        let dir = std::env::temp_dir().join(format!("rune-classifier-test-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("abyss-classifier-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let mut d = crate::ui::test_driver("classifier-slash");
         let mut app = App::for_test();
@@ -7830,7 +7831,7 @@ mod tests {
 
     #[test]
     fn large_directory_autocomplete_keeps_all_options_scrolls_fast_and_updates_live() {
-        let dir = std::env::temp_dir().join(format!("rune-perf-palette-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("abyss-perf-palette-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("skill_pkg")).unwrap();
         std::fs::write(
@@ -7902,7 +7903,7 @@ mod tests {
 
         // 5. `/attach` with spaces executes on Enter relative to app.project
         //    (backslash-escaped on Unix, quoted on Windows where `\` is a path separator)
-        app.input = if runeengine::platform::OS == runeengine::platform::Os::Windows {
+        app.input = if abyssalengine::platform::OS == abyssalengine::platform::Os::Windows {
             "/attach \"my spaced file.txt\""
         } else {
             "/attach my\\ spaced\\ file.txt"
@@ -8127,7 +8128,7 @@ mod tests {
 
     #[test]
     fn shell_and_slash_path_autocomplete_scenarios() {
-        let dir = std::env::temp_dir().join(format!("rune-autocomplete-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("abyss-autocomplete-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("subfolder/inner")).unwrap();
         std::fs::write(dir.join("subfolder/file1.txt"), "hello").unwrap();
@@ -8582,7 +8583,7 @@ mod tests {
         );
 
         // Tool completes normally and reports result into app.blocks[0]
-        app.on_event(runeengine::proto::Event::ToolResult {
+        app.on_event(abyssalengine::proto::Event::ToolResult {
             session: app.session.unwrap(),
             id: "t1".into(),
             ok: true,
@@ -8602,7 +8603,7 @@ mod tests {
         // took it.
         let sent = app.awaiting.len();
         app.busy = false;
-        app.on_event(runeengine::proto::Event::TurnStart {
+        app.on_event(abyssalengine::proto::Event::TurnStart {
             session: app.session.unwrap(),
             turn: 2,
             text: Some("new request during tool".into()),
@@ -8665,7 +8666,7 @@ mod tests {
         // The engine starts the waiting message itself; the window only
         // recognises it.
         app.busy = false;
-        app.on_event(runeengine::proto::Event::TurnStart {
+        app.on_event(abyssalengine::proto::Event::TurnStart {
             session: app.session.unwrap(),
             turn: 2,
             text: Some("steer request".into()),
@@ -8695,7 +8696,7 @@ mod tests {
             .expect("the message was sent");
         assert!(app.queued_prompt.is_some());
         press(&mut app, &mut d, &typed("typed since"));
-        app.on_event(runeengine::proto::Event::Ack {
+        app.on_event(abyssalengine::proto::Event::Ack {
             id,
             ok: false,
             error: Some("invalid: an attachment is gone".into()),
@@ -8744,7 +8745,7 @@ mod tests {
         let mut app = App::for_test();
         app.session = None;
 
-        let dir = std::env::temp_dir().join(format!("rune-promote-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("abyss-promote-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("attach.jpg");
@@ -8753,17 +8754,17 @@ mod tests {
 
         app.input = "promote this prompt".into();
         app.cursor = app.input.len();
-        app.composition.submitted = Some(runeengine::store::composer::Composer {
+        app.composition.submitted = Some(abyssalengine::store::composer::Composer {
             text: app.input.clone(),
             attachments: vec![
-                runeengine::media::Attachment::at(&file)
+                abyssalengine::media::Attachment::at(&file)
                     .expect("attachment reads")
                     .path,
             ],
             ..Default::default()
         });
         app.awaiting.insert(17, Awaiting::Promoted);
-        app.on_event(runeengine::proto::Event::Ack {
+        app.on_event(abyssalengine::proto::Event::Ack {
             id: 17,
             ok: true,
             error: None,
@@ -8799,7 +8800,7 @@ mod tests {
         }));
         app.session = None;
 
-        let dir = std::env::temp_dir().join(format!("rune-double-enter-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("abyss-double-enter-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         app.project = dir.display().to_string();
@@ -8811,7 +8812,7 @@ mod tests {
                 token: None,
             })
             .expect("a draft opens");
-        let mut draft: runeengine::store::drafts::Draft =
+        let mut draft: abyssalengine::store::drafts::Draft =
             serde_json::from_value(open["draft"].clone()).unwrap();
         // Adopting a draft brings its settings with it; give it the model this
         // window is configured to send with.
@@ -8893,17 +8894,17 @@ mod tests {
         }));
         app.session = None;
 
-        let dir = std::env::temp_dir().join(format!("rune-refused-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("abyss-refused-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("attach.jpg");
         std::fs::write(&file, [0xFFu8, 0xD8, 0xFF, 0xD9]).unwrap();
 
         // The message went out and left the composer behind it.
-        app.composition.submitted = Some(runeengine::store::composer::Composer {
+        app.composition.submitted = Some(abyssalengine::store::composer::Composer {
             text: "sent words".into(),
             attachments: vec![
-                runeengine::media::Attachment::at(&file)
+                abyssalengine::media::Attachment::at(&file)
                     .expect("attachment reads")
                     .path,
             ],
@@ -8916,7 +8917,7 @@ mod tests {
         app.input = "typed since".into();
         app.cursor = app.input.len();
 
-        app.on_event(runeengine::Event::Ack {
+        app.on_event(abyssalengine::Event::Ack {
             id: 7,
             ok: false,
             error: Some("invalid: Select a configured model before sending.".into()),
@@ -8976,7 +8977,7 @@ mod tests {
 
     #[test]
     fn explicit_stop_does_not_duplicate_queued_prompt_across_agentic_phases() {
-        use runeengine::proto::{Event, StopReason};
+        use abyssalengine::proto::{Event, StopReason};
 
         for phase in [
             "tool_running",
@@ -9065,8 +9066,8 @@ mod tests {
             app.on_event(Event::Composer {
                 session,
                 request: 0,
-                composer: Box::new(runeengine::store::composer::Composer {
-                    pending: vec![runeengine::store::composer::PendingPrompt {
+                composer: Box::new(abyssalengine::store::composer::Composer {
+                    pending: vec![abyssalengine::store::composer::PendingPrompt {
                         manual_shell: false,
                         id: 99,
                         message_id: None,
@@ -9133,12 +9134,12 @@ mod tests {
         ));
 
         // Incoming ToolCall for t1 settles args into app.blocks[0], does NOT create duplicate block!
-        app.on_event(runeengine::proto::Event::ToolCall {
+        app.on_event(abyssalengine::proto::Event::ToolCall {
             session: app.session.unwrap(),
             id: "t1".into(),
             name: "search_text".into(),
             action: "Searching code".into(),
-            args: serde_json::json!({"query": "Rune"}),
+            args: serde_json::json!({"query": "Abyssal"}),
             at: 0,
         });
         assert_eq!(
@@ -9148,7 +9149,7 @@ mod tests {
         );
 
         // Incoming ToolResult for t1 with error updates app.blocks[0], does NOT create duplicate block!
-        app.on_event(runeengine::proto::Event::ToolResult {
+        app.on_event(abyssalengine::proto::Event::ToolResult {
             session: app.session.unwrap(),
             id: "t1".into(),
             ok: false,
@@ -9203,7 +9204,7 @@ mod tests {
         // text and turn. Every echo must land on the block already on screen: the
         // bug this pins is a tenth block holding all six lines joined by \n.
         for (i, message) in typed_messages.iter().enumerate() {
-            app.on_event(runeengine::proto::Event::TurnStart {
+            app.on_event(abyssalengine::proto::Event::TurnStart {
                 session: app.session.unwrap(),
                 turn: 100 + i as i64,
                 text: Some((*message).into()),
@@ -9250,7 +9251,7 @@ mod tests {
             .position(|b| matches!(b, super::super::blocks::Block::User { .. }))
             .expect("the queued message is on screen");
 
-        app.on_event(runeengine::proto::Event::TurnStart {
+        app.on_event(abyssalengine::proto::Event::TurnStart {
             session,
             turn: 2,
             text: Some("pesan baru".into()),
@@ -9258,7 +9259,7 @@ mod tests {
             media: Vec::new(),
             at: 0,
         });
-        app.on_event(runeengine::proto::Event::Text {
+        app.on_event(abyssalengine::proto::Event::Text {
             session,
             delta: "jawaban".into(),
         });
@@ -9314,7 +9315,7 @@ mod tests {
         ));
 
         // Assistant final response delta arrives
-        app.on_event(runeengine::proto::Event::Text {
+        app.on_event(abyssalengine::proto::Event::Text {
             session: app.session.unwrap(),
             delta: "Results: 3 tools done.".into(),
         });
@@ -9346,7 +9347,7 @@ mod tests {
         ));
 
         // Second delta appends to the new Block::Text at index 2
-        app.on_event(runeengine::proto::Event::Text {
+        app.on_event(abyssalengine::proto::Event::Text {
             session: app.session.unwrap(),
             delta: " All good!".into(),
         });
@@ -9365,7 +9366,7 @@ mod tests {
         assert!(app.turn_started.is_none());
 
         // First prompt starts Turn 1 from idle
-        app.on_event(runeengine::proto::Event::TurnStart {
+        app.on_event(abyssalengine::proto::Event::TurnStart {
             session: app.session.unwrap(),
             turn: 1,
             text: Some("Initial task".into()),
@@ -9383,7 +9384,7 @@ mod tests {
         let elapsed_before = first_start.elapsed();
 
         // While busy, a mid-turn steer turn arrives via TurnStart
-        app.on_event(runeengine::proto::Event::TurnStart {
+        app.on_event(abyssalengine::proto::Event::TurnStart {
             session: app.session.unwrap(),
             turn: 2,
             text: Some("Steer response".into()),
@@ -9402,10 +9403,10 @@ mod tests {
         assert!(second_start.elapsed() >= elapsed_before);
 
         // Turn ends via Done
-        app.on_event(runeengine::proto::Event::Done {
+        app.on_event(abyssalengine::proto::Event::Done {
             session: app.session.unwrap(),
             turn: 2,
-            stop: runeengine::proto::StopReason::End,
+            stop: abyssalengine::proto::StopReason::End,
         });
         assert!(!app.busy);
         assert!(
@@ -9414,7 +9415,7 @@ mod tests {
         );
 
         // Next prompt starts a fresh timer from idle
-        app.on_event(runeengine::proto::Event::TurnStart {
+        app.on_event(abyssalengine::proto::Event::TurnStart {
             session: app.session.unwrap(),
             turn: 3,
             text: Some("Next prompt".into()),
@@ -9431,7 +9432,7 @@ mod tests {
     fn session_active_seconds_clock_runs_when_resumed_or_new() {
         let mut app = App::for_test();
         app.accumulated_seconds = 10;
-        app.run_started_at = runeengine::store::now_ms() - 2500;
+        app.run_started_at = abyssalengine::store::now_ms() - 2500;
         let active = app.current_active_seconds();
         assert!(
             active >= 12,
@@ -9805,7 +9806,7 @@ mod tests {
     #[test]
     fn logs_show_jump_to_latest_and_keep_selection_wheel_while_detail_is_open() {
         use super::super::draw::JUMP_HINT;
-        use runeengine::proto::{LogEntry, LogLevel};
+        use abyssalengine::proto::{LogEntry, LogLevel};
         let mut d = test_driver("logs-jump-latest");
         let mut app = App::for_test();
         app.panel = Panel::Logs;
@@ -9986,7 +9987,7 @@ mod tests {
 
     #[test]
     fn opening_draft_panel_in_active_session_never_hijacks_composer_or_promotes_new_session() {
-        let dir = std::env::temp_dir().join(format!("rune-draft-hijack-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("abyss-draft-hijack-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let mut d = test_driver("draft-hijack-guard");
@@ -10075,7 +10076,7 @@ mod tests {
         let mut d = super::super::test_driver("sub-agent-readonly");
         let mut app = App::for_test();
         app.session = Some(7);
-        app.sub_agents.push(runeengine::proto::SubAgentSummary {
+        app.sub_agents.push(abyssalengine::proto::SubAgentSummary {
             id: "sa_1".into(),
             name: "auditor".into(),
             model: "openai:worker".into(),
@@ -10147,15 +10148,15 @@ mod tests {
             .contains("permission mode"));
 
         // SubAgentEvent routes live text for sa_1, ignores sa_2 and parent text
-        app.on_event(runeengine::proto::Event::SubAgentEvent {
+        app.on_event(abyssalengine::proto::Event::SubAgentEvent {
             session: 7,
             sub_agent_id: "sa_1".into(),
-            event: Box::new(runeengine::proto::Event::Text {
+            event: Box::new(abyssalengine::proto::Event::Text {
                 session: 7,
                 delta: "live worker text".into(),
             }),
         });
-        app.on_event(runeengine::proto::Event::Text {
+        app.on_event(abyssalengine::proto::Event::Text {
             session: 7,
             delta: "parent leak".into(),
         });
@@ -10171,7 +10172,7 @@ mod tests {
         assert!(!joined.contains("parent leak"));
 
         // Parent permission request raises alert banner without breaking sub-agent view
-        app.on_event(runeengine::proto::Event::PermissionRequest {
+        app.on_event(abyssalengine::proto::Event::PermissionRequest {
             session: 7,
             req: "p1".into(),
             tool: "terminal_use".into(),
@@ -10232,16 +10233,16 @@ mod tests {
     fn skill_command_inserts_mention_without_panel_and_deleting_it_cancels() {
         let mut d = super::super::test_driver("skill-mention-slash");
         let mut app = App::for_test();
-        app.input = "/skill rune-sub-agents:67298328b8c06745".into();
+        app.input = "/skill abyssal-sub-agents:67298328b8c06745".into();
         app.cursor = app.input.len();
         app.submit(&mut d);
-        assert_eq!(app.input, "@rune-sub-agents ");
+        assert_eq!(app.input, "@abyssal-sub-agents ");
         assert_eq!(app.cursor, app.input.len());
         assert_eq!(app.panel, Panel::None);
         assert_eq!(super::super::ansi::mention_ranges(&app.input).len(), 1);
         assert_eq!(
-            runeengine::capabilities::skills::mentions(&app.input),
-            vec!["rune-sub-agents".to_string()]
+            abyssalengine::capabilities::skills::mentions(&app.input),
+            vec!["abyssal-sub-agents".to_string()]
         );
         // Backspacing the whole token cancels it; a partial suffix does not parse.
         for _ in 0..app.input.len() {
@@ -10250,8 +10251,8 @@ mod tests {
         assert!(app.input.is_empty());
         assert!(super::super::ansi::mention_ranges(&app.input).is_empty());
         assert_ne!(
-            runeengine::capabilities::skills::mentions("@rune-sub-agent"),
-            vec!["rune-sub-agents".to_string()],
+            abyssalengine::capabilities::skills::mentions("@abyss-sub-agent"),
+            vec!["abyssal-sub-agents".to_string()],
             "a partial name no longer resolves the original skill"
         );
         d.engine.shutdown();
@@ -10263,7 +10264,7 @@ mod tests {
     fn skill_command_refuses_a_name_the_catalogue_does_not_hold() {
         let mut d = super::super::test_driver("skill-mention-unknown");
         let mut app = App::for_test();
-        app.skill_names.insert("rune-sub-agents".into());
+        app.skill_names.insert("abyssal-sub-agents".into());
         app.input = "/skill not-a-real-skill".into();
         app.cursor = app.input.len();
         app.submit(&mut d);
@@ -10279,10 +10280,10 @@ mod tests {
         );
 
         // A real name still inserts.
-        app.input = "/skill rune-sub-agents".into();
+        app.input = "/skill abyssal-sub-agents".into();
         app.cursor = app.input.len();
         app.submit(&mut d);
-        assert_eq!(app.input, "@rune-sub-agents ");
+        assert_eq!(app.input, "@abyssal-sub-agents ");
 
         // With no catalogue known the command cannot verify: it inserts and
         // lets the engine resolve at send, as before.
@@ -10315,7 +10316,7 @@ mod tests {
         app.input = "keep this orchestrator draft".into();
         app.cursor = 9;
         app.history_draft = "older history draft".into();
-        app.attached.push(runeengine::media::Attachment {
+        app.attached.push(abyssalengine::media::Attachment {
             name: "spec.md".into(),
             path: "/tmp/spec.md".into(),
             ..Default::default()
@@ -10366,7 +10367,7 @@ mod tests {
         app.input = "draft on main".into();
         app.cursor = app.input.len();
 
-        app.on_event(runeengine::proto::Event::SessionBranchChanged {
+        app.on_event(abyssalengine::proto::Event::SessionBranchChanged {
             session: 7,
             branch: "alt".into(),
             label: None,
@@ -10570,7 +10571,7 @@ mod tests {
         assert!(app.compact_cancelling);
         assert!(app.busy);
         assert_eq!(app.blocks[0].tool().unwrap().state, ToolState::Running);
-        app.on_event(runeengine::Event::Compacting {
+        app.on_event(abyssalengine::Event::Compacting {
             session: 1,
             id: String::new(),
             active: false,

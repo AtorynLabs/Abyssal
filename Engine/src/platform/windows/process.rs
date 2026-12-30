@@ -1,4 +1,4 @@
-//! Processes on Windows: how a command Rune starts is launched and placed,
+//! Processes on Windows: how a command Abyssal starts is launched and placed,
 //! how its tree is stopped, what identifies a process, and the file this
 //! program runs from.
 //!
@@ -6,7 +6,7 @@
 //! `CreateProcessW` — or `CreateProcessAsUserW` with a confinement's
 //! restricted token — suspended, put in a job object, and only then let run:
 //! nothing it starts can leave the job, so a stop reaches the whole tree
-//! (`terminate_tree`). Rune finds the program itself, on `PATH` with
+//! (`terminate_tree`). Abyssal finds the program itself, on `PATH` with
 //! `PATHEXT`, and never in the folder it was started from, where Windows
 //! would look first: a `pwsh.exe` left in a project is never run in place
 //! of the real one.
@@ -65,7 +65,7 @@ use crate::platform::{Launch, Placement};
 
 /// The environment variable that marks every process of one command's tree —
 /// set as on every OS, though on Windows the tree is its job.
-pub const TREE_VAR: &str = "RUNE_PROCESS_TREE";
+pub const TREE_VAR: &str = "ABYSSAL_PROCESS_TREE";
 
 /// A mark no other tree carries: this process, the time, and randomness.
 pub fn new_tree_mark() -> String {
@@ -83,7 +83,7 @@ pub fn new_tree_mark() -> String {
 /// The name of the job a tree marked `mark` runs in, in this logon
 /// session's namespace — how a stop finds it by its mark alone.
 fn job_name(mark: &str) -> io::Result<Vec<u16>> {
-    wide(OsStr::new(&format!(r"Local\RuneTree-{mark}")))
+    wide(OsStr::new(&format!(r"Local\AbyssalTree-{mark}")))
 }
 
 /// The value of `name` in `launch`'s environment as the program will see
@@ -718,21 +718,21 @@ pub fn spawn_on_terminal(
     ))
 }
 
-/// One pipe for a server's standard stream: Rune's end overlapped (read and
+/// One pipe for a server's standard stream: Abyssal's end overlapped (read and
 /// written asynchronously), the child's end inheritable. Named uniquely, the
 /// first and only instance, refusing other machines, and only this user's.
-fn server_pipe(rune_writes: bool) -> io::Result<(OwnedHandle, OwnedHandle)> {
+fn server_pipe(abyssal_writes: bool) -> io::Result<(OwnedHandle, OwnedHandle)> {
     use rand::RngCore;
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let name = format!(
-        r"\\.\pipe\rune-{}-{}-{:016x}",
+        r"\\.\pipe\abyssal-{}-{}-{:016x}",
         unsafe { GetCurrentProcessId() },
         NEXT.fetch_add(1, Ordering::Relaxed),
         rand::rngs::OsRng.next_u64()
     );
     let name = wide(OsStr::new(&name))?;
-    let direction = if rune_writes {
+    let direction = if abyssal_writes {
         PIPE_ACCESS_OUTBOUND
     } else {
         PIPE_ACCESS_INBOUND
@@ -757,7 +757,7 @@ fn server_pipe(rune_writes: bool) -> io::Result<(OwnedHandle, OwnedHandle)> {
     let theirs = owned(unsafe {
         CreateFileW(
             name.as_ptr(),
-            if rune_writes {
+            if abyssal_writes {
                 GENERIC_READ
             } else {
                 GENERIC_WRITE
@@ -773,7 +773,7 @@ fn server_pipe(rune_writes: bool) -> io::Result<(OwnedHandle, OwnedHandle)> {
 }
 
 /// Start `launch` with pipes for its stdin, stdout and stderr — a server
-/// Rune speaks to — in a job that ends with it, under `placement`. Called
+/// Abyssal speaks to — in a job that ends with it, under `placement`. Called
 /// inside the async runtime its pipes are read on.
 pub fn spawn_piped(launch: &Launch, placement: Placement<'_>) -> io::Result<PipedProcess> {
     let (stdin_ours, stdin_theirs) = server_pipe(true)?;
@@ -790,7 +790,7 @@ pub fn spawn_piped(launch: &Launch, placement: Placement<'_>) -> io::Result<Pipe
         CREATE_NO_WINDOW,
         true,
     )?;
-    // The child holds its ends now; ours are Rune's alone.
+    // The child holds its ends now; ours are Abyssal's alone.
     drop((stdin_theirs, stdout_theirs, stderr_theirs));
     let pipe =
         |handle: OwnedHandle| -> io::Result<tokio::net::windows::named_pipe::NamedPipeServer> {
@@ -856,10 +856,10 @@ pub fn spawn_detached(launch: &Launch, log: File) -> io::Result<Process> {
     Ok(Process::new(pid, process, None))
 }
 
-/// The processes Rune started and no longer watches through a [`Process`]:
+/// The processes Abyssal started and no longer watches through a [`Process`]:
 /// kept by pid with their handles until they are reaped, as a Unix kernel
 /// keeps an ended child until its parent collects it — so a pid is never
-/// another process's before Rune has read how its own ended.
+/// another process's before Abyssal has read how its own ended.
 fn children() -> &'static Mutex<HashMap<u32, Child>> {
     static CHILDREN: OnceLock<Mutex<HashMap<u32, Child>>> = OnceLock::new();
     CHILDREN.get_or_init(Default::default)
@@ -870,7 +870,7 @@ struct Child {
     job: Option<OwnedHandle>,
 }
 
-/// A process Rune started and watches through its handle.
+/// A process Abyssal started and watches through its handle.
 pub struct Process {
     pid: u32,
     child: Option<Child>,
@@ -958,7 +958,7 @@ fn ended(process: HANDLE, ms: u32) -> io::Result<Option<i32>> {
     }
 }
 
-/// A server process Rune speaks to over pipes ([`spawn_piped`]); its tree
+/// A server process Abyssal speaks to over pipes ([`spawn_piped`]); its tree
 /// ends when this is dropped.
 pub struct PipedProcess {
     pid: u32,
@@ -969,10 +969,10 @@ pub struct PipedProcess {
     stderr: Option<PipeReader>,
 }
 
-/// Rune's end of a server's stdin.
+/// Abyssal's end of a server's stdin.
 pub struct PipeWriter(tokio::net::windows::named_pipe::NamedPipeServer);
 
-/// Rune's end of a server's stdout or stderr.
+/// Abyssal's end of a server's stdout or stderr.
 pub struct PipeReader(tokio::net::windows::named_pipe::NamedPipeServer);
 
 impl PipedProcess {
@@ -993,7 +993,7 @@ impl PipedProcess {
     }
 
     /// Stop it and what it started: its job ended. Windows has no polite
-    /// request a process outside Rune's console would hear, so `grace_ms`
+    /// request a process outside Abyssal's console would hear, so `grace_ms`
     /// waits for nothing.
     pub fn stop(&mut self, _grace_ms: u64) {
         unsafe { TerminateJobObject(self.job.as_raw_handle(), 1) };
@@ -1062,7 +1062,7 @@ pub fn replace_process(
 }
 
 /// The exit code of child `pid` once it has ended, reaping it (`Ok(None)`
-/// while it runs, with `wait` false). Only a process Rune started and keeps
+/// while it runs, with `wait` false). Only a process Abyssal started and keeps
 /// by pid is its to reap.
 pub fn reap(pid: i32, wait: bool) -> io::Result<Option<i32>> {
     if pid <= 0 {
@@ -1076,7 +1076,7 @@ pub fn reap(pid: i32, wait: bool) -> io::Result<Option<i32>> {
         let Some(child) = kept.get(&(pid as u32)) else {
             return Err(io::Error::new(
                 io::ErrorKind::NotFound,
-                format!("process {pid} is not a child Rune keeps"),
+                format!("process {pid} is not a child Abyssal keeps"),
             ));
         };
         child.process.try_clone()?
@@ -1088,8 +1088,8 @@ pub fn reap(pid: i32, wait: bool) -> io::Result<Option<i32>> {
     Ok(code)
 }
 
-/// Whether `pid`, which Rune keeps, has ended (`Some(true)`: ended, not yet
-/// reaped); `None` when Rune does not keep it. For tests.
+/// Whether `pid`, which Abyssal keeps, has ended (`Some(true)`: ended, not yet
+/// reaped); `None` when Abyssal does not keep it. For tests.
 #[cfg(any(test, feature = "test-support"))]
 pub(super) fn kept_ended(pid: i32) -> Option<bool> {
     let kept = crate::panic::lock(children());
@@ -1113,7 +1113,7 @@ pub fn reap_exited() -> usize {
     0
 }
 
-/// The job Rune keeps `pid` in, or the process itself, opened for `access`.
+/// The job Abyssal keeps `pid` in, or the process itself, opened for `access`.
 fn job_of(pid: i32) -> Option<OwnedHandle> {
     crate::panic::lock(children())
         .get(&(pid as u32))
@@ -1164,7 +1164,7 @@ pub fn group_alive(pid: i32) -> bool {
 }
 
 /// Stop the tree `pid` leads: its job ended (or the process, when it has
-/// none). Windows has no polite request a process outside Rune's console
+/// none). Windows has no polite request a process outside Abyssal's console
 /// would hear, so the stop is immediate; `grace_ms` is how long its end is
 /// waited for.
 pub fn terminate_group(pid: i32, grace_ms: u64) {
@@ -1407,7 +1407,7 @@ pub fn installed_program() -> io::Result<PathBuf> {
     std::env::current_exe()
 }
 
-/// How to start the Rune program at `program` the way this one was started:
+/// How to start the Abyssal program at `program` the way this one was started:
 /// by its path — Windows loads a program itself, with no loader one could name.
 pub fn program_launch(program: &std::path::Path) -> crate::platform::Launch {
     crate::platform::Launch::new(program)
@@ -1486,7 +1486,10 @@ mod tests {
             .env("PATH", r"C:\other");
         let block = environment(&launch, Some("m1"), false).unwrap();
         let text = String::from_utf16_lossy(&block);
-        assert_eq!(text, "A=1\0b=2\0PATH=C:\\other\0RUNE_PROCESS_TREE=m1\0\0");
+        assert_eq!(
+            text,
+            "A=1\0b=2\0PATH=C:\\other\0ABYSSAL_PROCESS_TREE=m1\0\0"
+        );
         assert!(environment(
             &Launch::new("x").clear_env().env("BAD", "a\0b"),
             None,
@@ -1529,10 +1532,10 @@ mod tests {
     }
 
     /// A program is found on PATH with PATHEXT; a relative PATH folder —
-    /// which would mean wherever Rune was started — is never searched.
+    /// which would mean wherever Abyssal was started — is never searched.
     #[test]
     fn a_program_is_found_on_path_never_in_a_relative_folder() {
-        let dir = std::env::temp_dir().join(format!("rune-resolve-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("abyss-resolve-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("bin")).unwrap();
         std::fs::write(dir.join("bin").join("tool.exe"), "").unwrap();
@@ -1557,7 +1560,7 @@ mod tests {
 
     #[test]
     fn a_detached_process_is_reaped_by_pid_once() {
-        let dir = std::env::temp_dir().join(format!("rune-detached-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("abyss-detached-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let log = File::create(dir.join("log")).unwrap();
         let child =

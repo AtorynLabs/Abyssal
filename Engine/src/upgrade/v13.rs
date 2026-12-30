@@ -20,7 +20,7 @@ pub(super) fn apply(store: &Path, settings: &Path, backup: &Path, plan: &mut Pla
 }
 
 fn promotions(store: &Path, backup: &Path, plan: &mut Plan) -> Result<()> {
-    let path = store.join("rune.db");
+    let path = store.join("abyssal.db");
     if !path.is_file() {
         return Ok(());
     }
@@ -138,7 +138,7 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         let backup = root.join("backup");
         std::fs::create_dir_all(&backup).unwrap();
-        let db = rusqlite::Connection::open(root.join("rune.db")).unwrap();
+        let db = rusqlite::Connection::open(root.join("abyssal.db")).unwrap();
         db.execute(
             "CREATE TABLE promotions(token TEXT PRIMARY KEY,journal TEXT)",
             [],
@@ -150,7 +150,7 @@ mod tests {
         drop(db);
         let mut plan = Plan::default();
         promotions(&root, &backup, &mut plan).unwrap();
-        let db = rusqlite::Connection::open(root.join("rune.db")).unwrap();
+        let db = rusqlite::Connection::open(root.join("abyssal.db")).unwrap();
         let updated: String = db
             .query_row("SELECT journal FROM promotions", [], |row| row.get(0))
             .unwrap();
@@ -175,7 +175,7 @@ mod tests {
         std::fs::create_dir_all(home.join("projects/p/sessions/1")).unwrap();
         std::fs::create_dir_all(&backup).unwrap();
         let config = "[classifier]\nmax_evidence_size = \"512KiB\"\n";
-        std::fs::write(home.join("rune.toml"), config).unwrap();
+        std::fs::write(home.join("abyssal.toml"), config).unwrap();
         let path = home.join("projects/p/sessions/1/session.jsonl");
         let old = b"{\"id\":1,\"role\":\"user\",\"content\":\"keep exactly\"}\n";
         std::fs::write(&path, old).unwrap();
@@ -196,11 +196,11 @@ mod tests {
             crate::settings::secrets::atomic_write(live, &std::fs::read(saved).unwrap()).unwrap();
         }
         if let Some(saved) = &plan.config {
-            std::fs::copy(saved, home.join("rune.toml")).unwrap();
+            std::fs::copy(saved, home.join("abyssal.toml")).unwrap();
         }
         assert_eq!(std::fs::read(&path).unwrap(), old);
         assert_eq!(
-            std::fs::read_to_string(home.join("rune.toml")).unwrap(),
+            std::fs::read_to_string(home.join("abyssal.toml")).unwrap(),
             config
         );
         let _ = std::fs::remove_dir_all(root);

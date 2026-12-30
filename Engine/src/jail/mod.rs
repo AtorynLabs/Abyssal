@@ -73,7 +73,7 @@ impl Jail {
 
     /// Build a placeholder jail for a resumed session whose recorded workspace
     /// directory no longer exists. It never grants access to a vanished root;
-    /// `@memory` still lives under Rune's home and remains readable.
+    /// `@memory` still lives under Abyssal's home and remains readable.
     pub fn missing<P: AsRef<Path>>(root: P) -> Jail {
         Jail {
             root: normalize(root.as_ref()),
@@ -86,7 +86,7 @@ impl Jail {
 
     /// Open a jail for an existing session: normal when the workspace directory
     /// still exists, or [`Jail::missing`] when it was moved/deleted so
-    /// `rune -resume` still opens the session cleanly.
+    /// `abyss -resume` still opens the session cleanly.
     pub fn for_session<P: AsRef<Path>>(root: P) -> Result<Jail> {
         let root = root.as_ref();
         match std::fs::metadata(root) {
@@ -320,7 +320,7 @@ enum Spelt {
     Written,
 }
 
-/// A path inside the workspace as Rune shows it on every OS: its names
+/// A path inside the workspace as Abyssal shows it on every OS: its names
 /// joined by `/`, as the file walk names them (`scan::walk`) — never
 /// `sub\file.txt` beside `sub/file.txt`, nor `@memory/a\b`.
 fn slashed(relative: &Path) -> String {
@@ -372,7 +372,7 @@ pub(crate) fn normalize(path: &Path) -> PathBuf {
 /// before it exists: its longest existing ancestor canonicalised, the rest
 /// joined on. `path` itself when not even an ancestor can be read.
 ///
-/// A folder Rune keeps things in is named this way once, where it is chosen
+/// A folder Abyssal keeps things in is named this way once, where it is chosen
 /// (`store::Db::home_dir`), so every path derived from it compares equal to
 /// what the jail and the kernel resolve — a home reached through a link
 /// (`/home` → `/var/home` on Fedora Atomic) is no second spelling.
@@ -454,8 +454,8 @@ mod tests {
     }
 
     fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join("rune-test").join(format!(
-            "runejail-{}-{}",
+        let dir = std::env::temp_dir().join("abyssal-test").join(format!(
+            "abyssaljail-{}-{}",
             std::process::id(),
             name
         ));
@@ -581,7 +581,7 @@ mod tests {
         let theirs = store.join("memory/bbbb");
         std::fs::create_dir_all(&mine).unwrap();
         std::fs::create_dir_all(&theirs).unwrap();
-        std::fs::write(store.join("rune.db"), b"pretend").unwrap();
+        std::fs::write(store.join("abyssal.db"), b"pretend").unwrap();
         let annex = crate::platform::canonical(&mine).unwrap();
         (
             Jail::new(&dir).unwrap().with_annex(annex.clone()),
@@ -618,7 +618,7 @@ mod tests {
     fn dotdot_cannot_ride_out_of_the_annex() {
         let (j, _, _) = annexed("annexdotdot");
         assert!(j.resolve("@memory/../bbbb/MEMORY.md").is_err());
-        assert!(j.resolve("@memory/../../rune.db").is_err());
+        assert!(j.resolve("@memory/../../abyssal.db").is_err());
         assert!(j.resolve("@memory/../..").is_err());
     }
 
@@ -628,7 +628,9 @@ mod tests {
         assert!(j
             .resolve(store.join("memory/bbbb").to_str().unwrap())
             .is_err());
-        assert!(j.resolve(store.join("rune.db").to_str().unwrap()).is_err());
+        assert!(j
+            .resolve(store.join("abyssal.db").to_str().unwrap())
+            .is_err());
         assert!(j.resolve(store.to_str().unwrap()).is_err());
     }
 
@@ -636,7 +638,7 @@ mod tests {
     fn a_symlink_out_of_the_annex_is_refused() {
         let (j, annex, store) = annexed("annexsymlink");
         crate::platform::fixture::symlink(&store, annex.join("out")).unwrap();
-        assert!(j.resolve("@memory/out/rune.db").is_err());
+        assert!(j.resolve("@memory/out/abyssal.db").is_err());
         assert!(j.resolve("@memory/out").is_err());
     }
 
@@ -656,7 +658,7 @@ mod tests {
         let (j, annex, store) = annexed("annexcontains");
         assert!(j.contains(&annex.join("MEMORY.md")));
         assert!(j.contains(&j.root().join("src/main.rs")));
-        assert!(!j.contains(&store.join("rune.db")));
+        assert!(!j.contains(&store.join("abyssal.db")));
         assert!(!j.contains(&store.join("memory/bbbb/MEMORY.md")));
     }
 

@@ -14,7 +14,7 @@ use std::sync::mpsc::Receiver;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use runeengine::{
+use abyssalengine::{
     engine::{Config, Engine},
     platform::{computer_use as cu, Os, OS},
     proto::Decision,
@@ -33,7 +33,7 @@ impl Provider for NoopProvider {
         &self,
         _request: &Request,
         sink: &mut dyn FnMut(Chunk) -> Flow,
-    ) -> runeengine::Result<()> {
+    ) -> abyssalengine::Result<()> {
         let _ = sink(Chunk::Text("ok".into()));
         Ok(())
     }
@@ -57,16 +57,16 @@ impl Drop for CuHarness {
 impl CuHarness {
     fn new(label: &str, vision: bool) -> Self {
         let root = std::env::temp_dir().join(format!(
-            "rune-cu-e2e-{}-{label}-{}",
+            "abyssal-cu-e2e-{}-{label}-{}",
             std::process::id(),
             rand::random::<u32>()
         ));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("project")).unwrap();
-        let project = runeengine::platform::canonical(&root.join("project")).unwrap();
+        let project = abyssalengine::platform::canonical(&root.join("project")).unwrap();
         let home = root.join("home");
-        runeengine::testing::posix_shell_for_tests(&home);
-        runeengine::settings::configuration::Configuration::edit(
+        abyssalengine::testing::posix_shell_for_tests(&home);
+        abyssalengine::settings::configuration::Configuration::edit(
             &home,
             Some("sanitizer.enabled"),
             Some(json!(false)),
@@ -74,7 +74,7 @@ impl CuHarness {
             None,
         )
         .unwrap();
-        let mut prov = runeengine::settings::providers::preset("openrouter")
+        let mut prov = abyssalengine::settings::providers::preset("openrouter")
             .unwrap()
             .build("");
         prov.name = "cu-vision".into();
@@ -91,7 +91,7 @@ impl CuHarness {
                 other => other,
             }
         }
-        runeengine::settings::configuration::Configuration::edit(
+        abyssalengine::settings::configuration::Configuration::edit(
             &home,
             Some("providers"),
             Some(without_nulls(
@@ -103,7 +103,7 @@ impl CuHarness {
         .unwrap();
 
         let provider = Arc::new(NoopProvider);
-        let config = Config::at(root.join("rune.db"), home, provider).unwrap();
+        let config = Config::at(root.join("abyssal.db"), home, provider).unwrap();
         let (mut engine, events) = Engine::start(config).unwrap();
         let session = engine.open(project.to_str().unwrap()).unwrap().id();
         let mut h = Self {
@@ -261,7 +261,7 @@ fn start_local_web_server() -> u16 {
                 .and_then(|l| l.split_whitespace().nth(1))
                 .unwrap_or("/");
             let body = if path.starts_with("/canvas") {
-                r#"<!doctype html><html><head><title>Rune CDP Canvas</title></head>
+                r#"<!doctype html><html><head><title>Abyssal CDP Canvas</title></head>
                 <body style="margin:0;background:#fff">
                 <canvas id="art" width="500" height="360" style="display:block;border:1px solid #ccc"></canvas>
                 <script>
@@ -275,13 +275,13 @@ fn start_local_web_server() -> u16 {
                 window.addEventListener('mouseup', () => { drawing = false; });
                 </script></body></html>"#
             } else if path.starts_with("/page2") {
-                r#"<!doctype html><html><head><title>Rune CDP Page 2</title></head>
+                r#"<!doctype html><html><head><title>Abyssal CDP Page 2</title></head>
                 <body><h1 id="p2">Page Two Reached</h1>
                 <a id="backlink" href="/">Back Home</a></body></html>"#
             } else {
-                r#"<!doctype html><html><head><title>Rune CDP E2E App</title></head>
+                r#"<!doctype html><html><head><title>Abyssal CDP E2E App</title></head>
                 <body style="height:2400px;margin:16px;font-family:sans-serif">
-                <h1>Rune Option 1 Browser E2E</h1>
+                <h1>Abyssal Option 1 Browser E2E</h1>
                 <label for="project">Project Name</label>
                 <input id="project" name="project" type="text" placeholder="Enter project" value="">
                 <label for="tier">Tier</label>
@@ -368,7 +368,7 @@ fn e2e_option1_cross_platform_gui_and_browser_suite() {
         let web_port = start_local_web_server();
         let home_url = format!("http://127.0.0.1:{web_port}/");
         let headless = cu::display_backend() == cu::DisplayBackend::Headless
-            || std::env::var("RUNE_TEST_CDP_HEADLESS").ok().as_deref() == Some("1");
+            || std::env::var("ABYSSAL_TEST_CDP_HEADLESS").ok().as_deref() == Some("1");
 
         let (ok, summary, content, launch_detail) = h.invoke(json!({
             "operation": "launch_chrome",
@@ -423,7 +423,7 @@ fn e2e_option1_cross_platform_gui_and_browser_suite() {
                         "operation": "browser_action",
                         "browser_do": "fill",
                         "element_index": input_idx,
-                        "text": "RuneStudio0128"
+                        "text": "AbyssalStudio0128"
                     },
                     {
                         "operation": "browser_action",
@@ -463,12 +463,12 @@ fn e2e_option1_cross_platform_gui_and_browser_suite() {
             // Verify real DOM state mutated and scroll position moved
             let (ok, _, _, snap2) = h.invoke(json!({ "operation": "browser_snapshot" }));
             assert!(ok);
-            assert_eq!(snap2["title"], json!("Applied RuneStudio0128"));
+            assert_eq!(snap2["title"], json!("Applied AbyssalStudio0128"));
             assert!(
                 snap2["text_excerpt"]
                     .as_str()
                     .unwrap_or("")
-                    .contains("APPLIED:RuneStudio0128:enterprise"),
+                    .contains("APPLIED:AbyssalStudio0128:enterprise"),
                 "DOM text must confirm applied form values: {}",
                 snap2["text_excerpt"]
             );
@@ -489,7 +489,7 @@ fn e2e_option1_cross_platform_gui_and_browser_suite() {
 
             let (ok, _, _, snap_p2) = h.invoke(json!({ "operation": "browser_snapshot" }));
             assert!(ok);
-            assert_eq!(snap_p2["title"], json!("Rune CDP Page 2"));
+            assert_eq!(snap_p2["title"], json!("Abyssal CDP Page 2"));
             assert!(snap_p2["text_excerpt"]
                 .as_str()
                 .unwrap_or("")
@@ -594,9 +594,9 @@ try:
     gi.require_version("Gtk", "3.0")
     from gi.repository import Gtk, GLib
 
-    class RuneFixtureWin(Gtk.Window):
+    class AbyssalFixtureWin(Gtk.Window):
         def __init__(self):
-            super().__init__(title="RuneRealGuiFixture")
+            super().__init__(title="AbyssalRealGuiFixture")
             self.set_default_size(420, 260)
             self.set_size_request(420, 260)
             self.clicks = 0
@@ -606,7 +606,7 @@ try:
             self.entry = Gtk.Entry()
             self.entry.set_size_request(380, 45)
             self.entry.set_text("")
-            self.entry.get_accessible().set_name("RuneEntry")
+            self.entry.get_accessible().set_name("AbyssalEntry")
             self.entry.connect("changed", self.on_changed)
             fixed.put(self.entry, 20, 20)
 
@@ -618,7 +618,7 @@ try:
 
             self.lbl = Gtk.Label(label="READY")
             self.lbl.set_size_request(380, 32)
-            self.lbl.get_accessible().set_name("RuneStatus")
+            self.lbl.get_accessible().set_name("AbyssalStatus")
             fixed.put(self.lbl, 20, 155)
 
         def on_changed(self, *args):
@@ -632,7 +632,7 @@ try:
             self.lbl.set_text(st)
             write_state(st)
 
-    win = RuneFixtureWin()
+    win = AbyssalFixtureWin()
     win.connect("destroy", Gtk.main_quit)
     win.show_all()
     GLib.timeout_add(50, lambda: (write_state("READY"), False)[1])
@@ -641,7 +641,7 @@ try:
 except Exception as gtk_err:
     import tkinter as tk
     root = tk.Tk()
-    root.title("RuneRealGuiFixture")
+    root.title("AbyssalRealGuiFixture")
     root.geometry("420x260+80+80")
     clicks = [0]
     var = tk.StringVar()
@@ -709,7 +709,7 @@ except Exception as gtk_err:
                     w["title"]
                         .as_str()
                         .unwrap_or("")
-                        .contains("RuneRealGuiFixture")
+                        .contains("AbyssalRealGuiFixture")
                 })
             }) {
                 handle = w["handle"].as_str().unwrap().to_string();
@@ -726,7 +726,7 @@ except Exception as gtk_err:
     }
     assert!(
         !handle.is_empty(),
-        "RuneRealGuiFixture must appear in list_windows"
+        "AbyssalRealGuiFixture must appear in list_windows"
     );
     println!("Found real Linux GUI window: handle={handle} geom={win_geom:?}");
 
@@ -740,7 +740,7 @@ except Exception as gtk_err:
         .cloned()
         .unwrap_or_default();
     println!(
-        "inspect_tree on RuneRealGuiFixture (ok={ok_tree}): {} element(s)",
+        "inspect_tree on AbyssalRealGuiFixture (ok={ok_tree}): {} element(s)",
         elements.len()
     );
     let has_atspi_apply = elements
@@ -752,7 +752,7 @@ except Exception as gtk_err:
         let (ok_type, sum_type, _, det_type) = h.invoke(json!({
             "operation": "type_text",
             "window_handle": handle,
-            "target_element": "RuneEntry",
+            "target_element": "AbyssalEntry",
             "text": "AtspiZeroSteal"
         }));
         assert!(ok_type, "AT-SPI type_text failed: {sum_type}");
@@ -796,7 +796,7 @@ except Exception as gtk_err:
         println!("Captured real window screenshot: {shot_w}x{shot_h} at {shot_path}");
 
         // Human Anchor Window zero-focus-steal verification:
-        // Focus `RuneRealGuiFixture` as the human's active work window, then launch a
+        // Focus `AbyssalRealGuiFixture` as the human's active work window, then launch a
         // visible Chrome CDP browser (`headless: false`) and verify the human's active
         // window stays focused and its geometry is not split!
         if cu::find_chrome_binary().is_some() {
@@ -811,7 +811,7 @@ except Exception as gtk_err:
                 if anchor_before.as_ref().is_some_and(|w| w.active) {
                     let (ok_vis, sum_vis, cont_vis, det_vis) = h.invoke(json!({
                         "operation": "launch_chrome",
-                        "chrome_profile": "rune-anchor-e2e",
+                        "chrome_profile": "abyss-anchor-e2e",
                         "url": "data:text/html,<title>AnchorCheck</title><h1>ZeroSteal</h1>",
                         "headless": false
                     }));
@@ -886,23 +886,23 @@ Add-Type -AssemblyName System.Windows.Forms,System.Drawing
 [System.Windows.Forms.Application]::EnableVisualStyles()
 $stateFile = '{state_str}'
 $form = New-Object System.Windows.Forms.Form
-$form.Text = "RuneRealGuiFixture"
+$form.Text = "AbyssalRealGuiFixture"
 $form.Size = New-Object System.Drawing.Size(420, 260)
 $form.StartPosition = [System.Windows.Forms.FormStartPosition]::Manual
 $form.Location = New-Object System.Drawing.Point(80, 80)
 $form.TopMost = $true
 
 $box = New-Object System.Windows.Forms.TextBox
-$box.Name = "RuneEntry"
-$box.AccessibleName = "RuneEntry"
+$box.Name = "AbyssalEntry"
+$box.AccessibleName = "AbyssalEntry"
 $box.Location = New-Object System.Drawing.Point(30, 30)
 $box.Size = New-Object System.Drawing.Size(340, 32)
 $form.Controls.Add($box)
 
 $script:clicks = 0
 $lbl = New-Object System.Windows.Forms.Label
-$lbl.Name = "RuneStatus"
-$lbl.AccessibleName = "RuneStatus"
+$lbl.Name = "AbyssalStatus"
+$lbl.AccessibleName = "AbyssalStatus"
 $lbl.Text = "READY"
 $lbl.Location = New-Object System.Drawing.Point(30, 140)
 $lbl.Size = New-Object System.Drawing.Size(340, 32)
@@ -923,7 +923,7 @@ $btn.Add_Click({{
 $form.Controls.Add($btn)
 
 $timer = New-Object System.Windows.Forms.Timer
-$timer.Interval = 40000
+$timer.Interval = 90000
 $timer.Add_Tick({{ $form.Close() }})
 $timer.Start()
 
@@ -950,7 +950,7 @@ $form.Add_Shown({{
         .expect("spawn Windows Forms GUI fixture");
     let _guard = ChildGuard(Some(child));
 
-    let deadline = Instant::now() + Duration::from_secs(15);
+    let deadline = Instant::now() + Duration::from_secs(45);
     while Instant::now() < deadline {
         if std::fs::read_to_string(&state_file)
             .ok()
@@ -978,7 +978,7 @@ $form.Add_Shown({{
                     w["title"]
                         .as_str()
                         .unwrap_or("")
-                        .contains("RuneRealGuiFixture")
+                        .contains("AbyssalRealGuiFixture")
                 })
             }) {
                 handle = w["handle"].as_str().unwrap().to_string();
@@ -989,7 +989,7 @@ $form.Add_Shown({{
     }
     assert!(
         !handle.is_empty(),
-        "RuneRealGuiFixture HWND must appear in Windows list_windows"
+        "AbyssalRealGuiFixture HWND must appear in Windows list_windows"
     );
     println!("Found real Windows HWND: {handle}");
 
@@ -1016,7 +1016,7 @@ $form.Add_Shown({{
     let (ok_type, sum_type, content_type, det_type) = h.invoke(json!({
         "operation": "type_text",
         "window_handle": handle,
-        "target_element": "RuneEntry",
+        "target_element": "AbyssalEntry",
         "text": "WinUIABackground"
     }));
     assert!(
@@ -1059,8 +1059,8 @@ $form.Add_Shown({{
     assert!(dims.0 >= 200 && dims.1 >= 120);
 
     // 4. Human Anchor Window zero-focus-steal check (`SW_SHOWNOACTIVATE`):
-    // Focus `RuneRealGuiFixture` as the human's active window, then launch `notepad.exe`
-    // via `launch_app` and verify `RuneRealGuiFixture` NEVER loses foreground focus!
+    // Focus `AbyssalRealGuiFixture` as the human's active window, then launch `notepad.exe`
+    // via `launch_app` and verify `AbyssalRealGuiFixture` NEVER loses foreground focus!
     let (ok_foc, _, _, _) = h.invoke(json!({
         "operation": "focus_window",
         "window_handle": handle

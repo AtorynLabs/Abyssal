@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Drive the INSTALLED rune binary over its host protocol and prove that three
+"""Drive the INSTALLED abyss binary over its host protocol and prove that three
 mid-turn steers land as three separate user messages in real history.
 
 This talks to the real process, not to an in-process engine: it is the only way
@@ -7,8 +7,8 @@ to be sure the artifact on disk behaves the way the tests claim.
 """
 import json, os, shutil, subprocess, sys, tempfile, time
 
-RUNE = os.path.expanduser("~/.local/bin/rune")
-base = tempfile.mkdtemp(prefix="rune-e2e-")
+ABYSSAL = os.path.expanduser("~/.local/bin/abyss")
+base = tempfile.mkdtemp(prefix="abyss-e2e-")
 project = os.path.join(base, "project")
 os.makedirs(project, exist_ok=True)
 with open(os.path.join(project, "file.txt"), "w") as f:
@@ -25,9 +25,9 @@ script = os.path.join(base, "fixture.json")
 with open(script, "w") as f:
     json.dump(fixture, f)
 
-env = dict(os.environ, RUNE_HOME=base)
+env = dict(os.environ, ABYSSAL_HOME=base)
 proc = subprocess.Popen(
-    [RUNE, "-host", "-db", os.path.join(base, "rune.db"), "-script", script],
+    [ABYSSAL, "-host", "-db", os.path.join(base, "abyssal.db"), "-script", script],
     env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
     stderr=None, text=True, bufsize=1,
 )

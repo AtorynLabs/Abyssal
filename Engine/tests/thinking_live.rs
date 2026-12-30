@@ -1,12 +1,12 @@
 //! Owner-approved live check (2026-10-14): what a person chooses for thinking
-//! reaches a router's upstream, and the thinking that comes back reaches Rune.
-//! The request is Rune's own (`ModelSettings::body` through `Live`), the answer
-//! is read by Rune's own stream parser; the key is copied into a throwaway
+//! reaches a router's upstream, and the thinking that comes back reaches Abyssal.
+//! The request is Abyssal's own (`ModelSettings::body` through `Live`), the answer
+//! is read by Abyssal's own stream parser; the key is copied into a throwaway
 //! home through the vault API and never printed.
 //!
-//! RUNE_LIVE_SETTINGS_HOME=~/.rune RUNE_LIVE_PROVIDER=9router \
-//! RUNE_LIVE_THINKING_CASES='ag/gemini-3.8-flash|high|text;cc/claude-opus-5||text' \
-//! cargo test -p runeengine --test thinking_live -- --ignored --nocapture
+//! ABYSSAL_LIVE_SETTINGS_HOME=~/.atoryn/abyssal ABYSSAL_LIVE_PROVIDER=9router \
+//! ABYSSAL_LIVE_THINKING_CASES='ag/gemini-3.8-flash|high|text;cc/claude-opus-5||text' \
+//! cargo test -p abyssalengine --test thinking_live -- --ignored --nocapture
 //!
 //! A case is `model|level|expect|sent`: level empty = thinking on with no level
 //! of its own, `off` = thinking off; expect `text` (thinking text arrives),
@@ -15,14 +15,14 @@
 //! 9router's Anthropic door, owner 2026-10-23),
 //! `quiet` (no thinking text may arrive) or `any` (the route decides — e.g. an
 //! "off" that stops thinking between tool calls only); `sent`, when given, is
-//! the `reasoning_effort` Rune must have sent, `-` that it sent none (a
+//! the `reasoning_effort` Abyssal must have sent, `-` that it sent none (a
 //! gateway route on its own level, "Route default", 2026-10-15). Each row
 //! reports the reasoning tokens the router counted, so a route default can be
-//! compared with the levels. `RUNE_LIVE_THINKING_UNCONFIGURED=1` reads every
+//! compared with the levels. `ABYSSAL_LIVE_THINKING_UNCONFIGURED=1` reads every
 //! model as the person has configured nothing for its thinking (no Alt+C
 //! options, levels or default), as a fresh home holds it.
-use runeengine::provider::{live::Live, Chunk, Flow, Message, Provider, Request};
-use runeengine::settings::{configuration::Configuration, ModelSettings, Settings};
+use abyssalengine::provider::{live::Live, Chunk, Flow, Message, Provider, Request};
+use abyssalengine::settings::{configuration::Configuration, ModelSettings, Settings};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -45,19 +45,19 @@ fn clean(v: Value) -> Value {
 #[test]
 #[ignore = "requires explicit owner-approved model and credentials"]
 fn thinking_choices_reach_the_router_and_its_thinking_comes_back() {
-    let owner = PathBuf::from(std::env::var_os("RUNE_LIVE_SETTINGS_HOME").unwrap());
-    let provider = std::env::var("RUNE_LIVE_PROVIDER").unwrap();
-    let cases = std::env::var("RUNE_LIVE_THINKING_CASES").unwrap();
-    let root = std::env::temp_dir().join(format!("RuneThinkingLive-{}", std::process::id()));
-    // `RUNE_LIVE_KEEP_HOME`: the throwaway home is made there and kept, its
+    let owner = PathBuf::from(std::env::var_os("ABYSSAL_LIVE_SETTINGS_HOME").unwrap());
+    let provider = std::env::var("ABYSSAL_LIVE_PROVIDER").unwrap();
+    let cases = std::env::var("ABYSSAL_LIVE_THINKING_CASES").unwrap();
+    let root = std::env::temp_dir().join(format!("AbyssalThinkingLive-{}", std::process::id()));
+    // `ABYSSAL_LIVE_KEEP_HOME`: the throwaway home is made there and kept, its
     // key included, for a window to be tried on it; whoever asked removes it.
-    let kept = std::env::var_os("RUNE_LIVE_KEEP_HOME").map(PathBuf::from);
+    let kept = std::env::var_os("ABYSSAL_LIVE_KEEP_HOME").map(PathBuf::from);
     let home = kept.clone().unwrap_or_else(|| root.join("home"));
     std::fs::create_dir_all(&root).unwrap();
     std::fs::create_dir_all(&home).unwrap();
-    let source = Settings::load(&owner, &owner.join("rune.db")).unwrap();
+    let source = Settings::load(&owner, &owner.join("abyssal.db")).unwrap();
     let mut cfg = source.providers.get(&provider).unwrap().clone();
-    if std::env::var_os("RUNE_LIVE_THINKING_UNCONFIGURED").is_some() {
+    if std::env::var_os("ABYSSAL_LIVE_THINKING_UNCONFIGURED").is_some() {
         for model in &mut cfg.models {
             model.reasoning_enabled = None;
             model.reasoning_options = None;
@@ -73,7 +73,7 @@ fn thinking_choices_reach_the_router_and_its_thinking_comes_back() {
         }
     }
     // An audit proxy in between, when asked for (never logs the key).
-    if let Ok(url) = std::env::var("RUNE_LIVE_BASE_URL") {
+    if let Ok(url) = std::env::var("ABYSSAL_LIVE_BASE_URL") {
         cfg.base_url = url;
     }
     Configuration::edit(
@@ -85,7 +85,7 @@ fn thinking_choices_reach_the_router_and_its_thinking_comes_back() {
     )
     .unwrap();
     if let Some(secret) = &cfg.secret {
-        runeengine::settings::Secrets::load(&home)
+        abyssalengine::settings::Secrets::load(&home)
             .unwrap()
             .append(secret, source.secrets.get(secret).unwrap())
             .unwrap();
@@ -100,7 +100,7 @@ fn thinking_choices_reach_the_router_and_its_thinking_comes_back() {
     .unwrap();
     // The throwaway home's own database: the owner's is only read, above.
     let settings = Arc::new(Mutex::new(
-        Settings::load(&home, &home.join("rune.db")).unwrap(),
+        Settings::load(&home, &home.join("abyssal.db")).unwrap(),
     ));
     let live = Live::new(settings.clone());
     let routed = settings

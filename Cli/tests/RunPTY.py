@@ -1,6 +1,6 @@
 """Run every PTY fixture against one build, as CI does on each OS.
 
-    python3 -I Cli/tests/RunPTY.py [path/to/rune]
+    python3 -I Cli/tests/RunPTY.py [path/to/abyss]
 
 Each fixture runs alone, in its own process, with a deadline; its output is
 printed when it fails. The Konsole fixtures drive a real Konsole window over
@@ -11,19 +11,19 @@ from pathlib import Path
 
 # A Windows console's own code page cannot print what the windows draw.
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-os.environ.setdefault("RUNE_NO_UPDATE_CHECK", "1")
+os.environ.setdefault("ABYSSAL_NO_UPDATE_CHECK", "1")
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import RuneTerminal
+import AbyssalTerminal
 
 BIN = sys.argv[1] if len(sys.argv) > 1 else str(
-    HERE.parents[1] / "target" / "debug" / ("rune.exe" if RuneTerminal.WINDOWS else "rune"))
-DESKTOP_ONLY = ("RuneKonsole",)
+    HERE.parents[1] / "target" / "debug" / ("abyss.exe" if AbyssalTerminal.WINDOWS else "abyss"))
+DESKTOP_ONLY = ("AbyssalKonsole",)
 DEADLINE = 1200
 
 failed = []
-for fixture in sorted(HERE.glob("Rune*.py")):
-    if fixture.stem == "RuneTerminal" or fixture.stem.startswith(DESKTOP_ONLY):
+for fixture in sorted(HERE.glob("Abyssal*.py")):
+    if fixture.stem == "AbyssalTerminal" or fixture.stem.startswith(DESKTOP_ONLY):
         continue
     began = time.monotonic()
     try:

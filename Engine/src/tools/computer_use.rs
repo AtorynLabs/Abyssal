@@ -309,7 +309,7 @@ impl Tool for ComputerUse {
                     },
                     "chrome_profile": {
                         "type": "string",
-                        "description": "Browser profile dir/name/email (or `rune-<name>`) for `launch_chrome` and routing `browser_*` operations separately."
+                        "description": "Browser profile dir/name/email (or `abyssal-<name>`) for `launch_chrome` and routing `browser_*` operations separately."
                     },
                     "guest": {
                         "type": "boolean",
@@ -557,7 +557,7 @@ impl Tool for ComputerUse {
         let cfg = self.0.config.snapshot();
         if !cfg.flag("computer_use.enabled") {
             return Err(Error::Denied(
-                "computer_use is disabled in rune.toml (`computer_use.enabled = false`). Set `computer_use.enabled = true` or remove the override to allow desktop automation.".into(),
+                "computer_use is disabled in abyssal.toml (`computer_use.enabled = false`). Set `computer_use.enabled = true` or remove the override to allow desktop automation.".into(),
             ));
         }
         let op = field_str(args, "operation")?.trim().to_ascii_lowercase();
@@ -933,7 +933,7 @@ impl ComputerUse {
             ..Default::default()
         };
         let mapping = format!(
-            " Use pixel coordinates directly from this {}x{} image (Rune maps them automatically).",
+            " Use pixel coordinates directly from this {}x{} image (Abyssal maps them automatically).",
             capture.width, capture.height
         );
         let target = capture
@@ -2151,23 +2151,23 @@ mod tests {
             &json!({"operation": " Click ", "x": 4, "y": 5}),
             Some("0x400001"),
             Some("tab-9"),
-            Some("rune-acct-a"),
+            Some("abyssal-acct-a"),
         )
         .unwrap();
         assert_eq!(step["operation"], json!("click"));
         assert_eq!(step["window_handle"], json!("0x400001"));
         assert_eq!(step["tab_id"], json!("tab-9"));
-        assert_eq!(step["chrome_profile"], json!("rune-acct-a"));
+        assert_eq!(step["chrome_profile"], json!("abyssal-acct-a"));
 
         let own = batch_step_args(
-            &json!({"operation": "type_text", "text": "hi", "window_handle": "own", "chrome_profile": "rune-acct-b"}),
+            &json!({"operation": "type_text", "text": "hi", "window_handle": "own", "chrome_profile": "abyssal-acct-b"}),
             Some("0x400001"),
             None,
-            Some("rune-acct-a"),
+            Some("abyssal-acct-a"),
         )
         .unwrap();
         assert_eq!(own["window_handle"], json!("own"));
-        assert_eq!(own["chrome_profile"], json!("rune-acct-b"));
+        assert_eq!(own["chrome_profile"], json!("abyssal-acct-b"));
 
         assert!(batch_step_args(&json!({"operation": "launch_app"}), None, None, None).is_err());
         assert!(batch_step_args(&json!({"x": 1}), None, None, None).is_err());

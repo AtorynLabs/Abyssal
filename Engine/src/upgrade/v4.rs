@@ -1,10 +1,10 @@
-//! Format 3 → 4 (Rune 0.2.8).
+//! Format 3 → 4 (Abyssal 0.2.8).
 //!
 //! The configuration: the stall limit (`network.stream_idle_timeout`) became
-//! the person's to set (owner, 2026-10-08), so `rune.toml` is laid out the way
+//! the person's to set (owner, 2026-10-08), so `abyssal.toml` is laid out the way
 //! a save writes it — every value and comment already there is kept. (Until
 //! format 16 a layout also wrote the default in; the file now holds choices
-//! only.) The layout: the names of what Rune keeps follow one
+//! only.) The layout: the names of what Abyssal keeps follow one
 //! spelling (owner, 2026-10-08) —
 //!
 //! * each session's `Composer.json` is `composer.json`, beside its `meta.json`
@@ -84,7 +84,7 @@ pub(super) fn check(settings: &Path, from: u32) -> Result<()> {
     super::validate(&config(&text)?)
 }
 
-/// `rune.toml` in format 4.
+/// `abyssal.toml` in format 4.
 pub(super) fn config(text: &str) -> Result<String> {
     crate::settings::configuration::laid_out(&super::v8::split(text)?)
 }

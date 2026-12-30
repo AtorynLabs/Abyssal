@@ -4,8 +4,8 @@
 //! twice costs nothing and a name can never disagree with what it points at.
 //!
 //! **Deliberately outside the project directory.** The obvious home would be
-//! `<project>/.rune/objects`, and it is where the design doc first put it — but
-//! the agent runs shell commands inside the project, and `rm -rf .rune` would
+//! `<project>/.abyssal/objects`, and it is where the design doc first put it — but
+//! the agent runs shell commands inside the project, and `rm -rf .abyssal` would
 //! then destroy the only undo history the user has. Keeping blobs in the engine's
 //! own data directory puts them outside every writable root the sandbox grants.
 
@@ -173,8 +173,8 @@ mod tests {
     use super::*;
 
     fn store(name: &str) -> Objects {
-        let dir = std::env::temp_dir().join("rune-test").join(format!(
-            "runeobj-{}-{}",
+        let dir = std::env::temp_dir().join("abyssal-test").join(format!(
+            "abyssalobj-{}-{}",
             std::process::id(),
             name
         ));

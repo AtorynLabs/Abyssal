@@ -3,7 +3,7 @@
 
 use super::{App, Awaiting};
 use crate::driver::Driver;
-use runeengine::{
+use abyssalengine::{
     store::{
         composer::{Composer, Edit},
         drafts::Draft,
@@ -45,7 +45,7 @@ pub struct State {
 pub struct Submit {
     pub manual_shell: bool,
     pub text: String,
-    pub media: Vec<runeengine::media::Attachment>,
+    pub media: Vec<abyssalengine::media::Attachment>,
     pub composer: Composer,
 }
 
@@ -95,7 +95,9 @@ impl App {
                     .iter()
                     .find(|attached| &attached.path == path)
                     .cloned()
-                    .or_else(|| runeengine::media::Attachment::at(std::path::Path::new(path)).ok())
+                    .or_else(|| {
+                        abyssalengine::media::Attachment::at(std::path::Path::new(path)).ok()
+                    })
             })
             .collect();
         // A mode or setting the user just changed is still on its way to the
@@ -866,7 +868,7 @@ mod tests {
         let mut d = crate::ui::test_driver("compaction-status");
         let mut app = App::for_test();
         let session = app.session.unwrap();
-        app.on_event(runeengine::Event::Compacting {
+        app.on_event(abyssalengine::Event::Compacting {
             session,
             id: "cmp_1".into(),
             active: true,
@@ -882,7 +884,7 @@ mod tests {
         app.on_key(super::super::input::Key::Esc, &mut d);
         assert!(!app.quit, "Stop must not leave the session");
         assert_eq!(app.status.as_deref(), Some("stopping…"));
-        app.on_event(runeengine::Event::Compacting {
+        app.on_event(abyssalengine::Event::Compacting {
             session,
             id: "cmp_1".into(),
             active: false,
@@ -894,7 +896,7 @@ mod tests {
         d.shutdown();
     }
 
-    /// Reproduced under load with real windows (RuneLiveProviderPTY): an Enter
+    /// Reproduced under load with real windows (AbyssalLiveProviderPTY): an Enter
     /// pressed while the host had not yet confirmed an edit kept the composer,
     /// so `/undo` typed next was glued on and sent as `patch both/undo`. The
     /// message is what was there at its Enter; what follows is the next one.
@@ -1010,7 +1012,7 @@ mod tests {
         let later = request + 10;
         app.composition.flight = Some((later, confirmed.clone(), app.composer_snapshot()));
         app.awaiting.insert(later, Awaiting::ComposerEdit);
-        app.on_event(runeengine::Event::Ack {
+        app.on_event(abyssalengine::Event::Ack {
             id: request,
             ok: true,
             error: None,
@@ -1137,7 +1139,7 @@ mod tests {
                 if event_first {
                     app.composer_event(0, consumed.clone());
                 }
-                app.on_event(runeengine::Event::Ack {
+                app.on_event(abyssalengine::Event::Ack {
                     id: request,
                     ok: true,
                     error: None,
@@ -1176,7 +1178,7 @@ mod tests {
                 media: Vec::new(),
             },
         );
-        app.on_event(runeengine::Event::Ack {
+        app.on_event(abyssalengine::Event::Ack {
             id: request,
             ok: true,
             error: None,
@@ -1366,7 +1368,7 @@ mod tests {
     fn failed_draft_flush_retains_input_and_blocks_submit_or_switch() {
         let name = "composer-flush-failure";
         let mut driver = super::super::test_driver(name);
-        let project = runeengine::platform::canonical(&std::env::temp_dir()).unwrap();
+        let project = abyssalengine::platform::canonical(&std::env::temp_dir()).unwrap();
         let opened = driver
             .local(Command::DraftOpen {
                 id: 0,
@@ -1385,8 +1387,8 @@ mod tests {
         app.input = "keep this unsent text".into();
         app.cursor = app.input.len();
         let root = std::env::temp_dir()
-            .join("rune-test")
-            .join(format!("rune-{name}-{}", std::process::id()));
+            .join("abyssal-test")
+            .join(format!("abyssal-{name}-{}", std::process::id()));
         // A directory where the draft registry lives: every save of it fails.
         std::fs::create_dir_all(root.join("drafts.json")).unwrap();
         assert!(!app.sync_composer(&mut driver, true));
@@ -1400,7 +1402,7 @@ mod tests {
 
     /// A draft window as one opens: the stored draft taken in, the screen on it.
     fn draft_window(d: &mut Driver) -> App {
-        let project = runeengine::platform::canonical(&std::env::temp_dir()).unwrap();
+        let project = abyssalengine::platform::canonical(&std::env::temp_dir()).unwrap();
         let opened = d
             .local(Command::DraftOpen {
                 id: 0,
@@ -1536,7 +1538,7 @@ mod tests {
         old.settings.model = "deleted-model".into();
         old.mode = "full".into();
         let draft = app.composition.draft.as_mut().unwrap();
-        draft.history.push(runeengine::store::drafts::Entry {
+        draft.history.push(abyssalengine::store::drafts::Entry {
             token: "older".into(),
             order: 1,
             composer: old,

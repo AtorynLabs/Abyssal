@@ -16,9 +16,9 @@
 //! live one, fails here at the first point it matters.
 
 use super::*;
-use runeengine::proto::{Decision, StopReason};
-use runeengine::session::live::Bus;
-use runeengine::store::composer::{Composer, PendingPrompt};
+use abyssalengine::proto::{Decision, StopReason};
+use abyssalengine::session::live::Bus;
+use abyssalengine::store::composer::{Composer, PendingPrompt};
 use serde_json::json;
 
 const SESSION: i64 = 1;
@@ -200,7 +200,7 @@ fn base_view() -> Value {
 #[test]
 fn terminal_shell_is_identical_for_watching_and_reconnecting_windows() {
     for program in ["/bin/bash", "/bin/zsh", r"C:\pwsh.exe", r"C:\cmd.exe"] {
-        let shell = runeengine::shell::ShellInfo::new(std::path::Path::new(program));
+        let shell = abyssalengine::shell::ShellInfo::new(std::path::Path::new(program));
         let events = vec![
             Event::TurnStart {
                 session: SESSION,
@@ -276,7 +276,7 @@ fn terminal_shell_is_identical_for_watching_and_reconnecting_windows() {
 /// taken, usage, an error, a notice of compaction, the end.
 fn stream() -> Vec<Event> {
     let s = SESSION;
-    let file = runeengine::media::Attachment {
+    let file = abyssalengine::media::Attachment {
         name: "shot.png".into(),
         mime: "image/png".into(),
         path: "/tmp/shot.png".into(),
@@ -508,7 +508,7 @@ fn stream() -> Vec<Event> {
             project: "/p".into(),
             mode: "full".into(),
             confined: false,
-            sandbox: runeengine::proto::SandboxReport {
+            sandbox: abyssalengine::proto::SandboxReport {
                 kind: "none".into(),
                 abi: 0,
                 enforced: false,
@@ -576,7 +576,7 @@ fn assert_parity(base: &Value, events: &[Event]) {
             let _ = bus.send(event.clone());
         }
         let mut view = base.clone();
-        runeengine::session::view::overlay(&mut view, &bus.account_of(SESSION)).unwrap();
+        abyssalengine::session::view::overlay(&mut view, &bus.account_of(SESSION)).unwrap();
         let mut joiner = window();
         joiner.apply_view(&view);
         let last = cut
@@ -705,7 +705,7 @@ fn what_the_stream_carries_is_what_is_shown() {
 /// changed on the way.
 #[test]
 fn a_window_that_opens_after_a_real_run_shows_what_one_that_watched_it_shows() {
-    let base_dir = std::env::temp_dir().join(format!("rune-parity-{}", std::process::id()));
+    let base_dir = std::env::temp_dir().join(format!("abyss-parity-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base_dir);
     let project = base_dir.join("project");
     std::fs::create_dir_all(&project).unwrap();
@@ -731,14 +731,14 @@ fn a_window_that_opens_after_a_real_run_shows_what_one_that_watched_it_shows() {
     .unwrap();
 
     let mut d = Driver::start(crate::driver::Options {
-        db: Some(base_dir.join("rune.db")),
+        db: Some(base_dir.join("abyssal.db")),
         read_only: false,
         one_shot: false,
         script: Some(fixture),
         request_next: None,
     })
     .expect("the engine starts");
-    let canonical = runeengine::platform::canonical(&project).unwrap();
+    let canonical = abyssalengine::platform::canonical(&project).unwrap();
     let opened = d
         .call(|id| Command::SessionOpen {
             id,
@@ -805,11 +805,11 @@ fn a_window_that_opens_after_a_real_run_shows_what_one_that_watched_it_shows() {
     let _ = std::fs::remove_dir_all(&base_dir);
 }
 
-/// A turn Rune opens itself (a background task ended), a command left running in
+/// A turn Abyssal opens itself (a background task ended), a command left running in
 /// the background, and an MCP server asking the user for input.
 /// A background task that ends while a command runs is shown at once and
 /// handed to the model at the next request without a second box; a status
-/// update Rune told the model is shown where it was told. A window that joins
+/// update Abyssal told the model is shown where it was told. A window that joins
 /// at any point shows the same.
 #[test]
 fn a_notification_shown_at_once_and_a_status_update_are_shown_alike() {

@@ -400,7 +400,7 @@ pub fn program_at(handed: Handed) -> io::Result<PathBuf> {
 }
 
 /// The name a way-back copy begins with.
-const WAY_BACK: &str = "rune-way-back-";
+const WAY_BACK: &str = "abyss-way-back-";
 
 /// This user's private temporary folder (`_CS_DARWIN_USER_TEMP_DIR`), which
 /// no other user may enter — never the shared `/tmp`.
@@ -451,7 +451,7 @@ pub fn installed_program() -> io::Result<PathBuf> {
     std::env::current_exe()
 }
 
-/// How to start the Rune program at `program` the way this one was started:
+/// How to start the Abyssal program at `program` the way this one was started:
 /// by its path — a macOS program names its loader inside itself, and no other is started on it.
 pub fn program_launch(program: &std::path::Path) -> crate::platform::Launch {
     crate::platform::Launch::new(program)
@@ -475,10 +475,10 @@ mod tests {
     fn a_process_record_is_read_to_its_environment() {
         let mut record = 2i32.to_ne_bytes().to_vec();
         record.extend_from_slice(
-            b"/bin/sh\0\0\0\0sh\0RUNE_PROCESS_TREE=decoy\0A=1\0RUNE_PROCESS_TREE=m\0\0rest",
+            b"/bin/sh\0\0\0\0sh\0ABYSSAL_PROCESS_TREE=decoy\0A=1\0ABYSSAL_PROCESS_TREE=m\0\0rest",
         );
         let env: Vec<&[u8]> = environment(&record).collect();
-        assert_eq!(env, vec![&b"A=1"[..], &b"RUNE_PROCESS_TREE=m"[..]]);
+        assert_eq!(env, vec![&b"A=1"[..], &b"ABYSSAL_PROCESS_TREE=m"[..]]);
     }
 
     /// A process this user started is found by its mark; a process carrying
@@ -487,15 +487,15 @@ mod tests {
     fn a_process_is_found_by_its_mark() {
         let mut marked = std::process::Command::new("/bin/sleep")
             .arg("30")
-            .env("RUNE_PROCESS_TREE", "rune-test-mark")
+            .env("ABYSSAL_PROCESS_TREE", "abyssal-test-mark")
             .spawn()
             .unwrap();
         let mut other = std::process::Command::new("/bin/sleep")
             .arg("30")
-            .env("RUNE_PROCESS_TREE", "someone-else")
+            .env("ABYSSAL_PROCESS_TREE", "someone-else")
             .spawn()
             .unwrap();
-        let found = tree_members("RUNE_PROCESS_TREE=rune-test-mark");
+        let found = tree_members("ABYSSAL_PROCESS_TREE=abyssal-test-mark");
         assert_eq!(found, vec![marked.id() as libc::pid_t]);
         assert!(process_started(marked.id()).is_some());
         assert!(boot_time().is_some());

@@ -1,8 +1,8 @@
-//! What Rune tells the model that is not a conversation turn, and when.
+//! What Abyssal tells the model that is not a conversation turn, and when.
 //!
 //! # Told once, then only what changed
 //!
-//! A session opens with one context message, written by Rune and stored as a
+//! A session opens with one context message, written by Abyssal and stored as a
 //! [`Role::Context`] row: the memory index, `AGENTS.md`, the skill catalogue
 //! and the status, in that order, read right before the first request. The
 //! model reads it right before the request it was taken for ([`reading_order`]).
@@ -83,7 +83,7 @@ const MEMORY_INDEX: &str = "memory index";
 const SKILLS: &str = "skill list";
 /// Every file-born part a context row holds a fingerprint of.
 pub const SOURCE_PARTS: [&str; 3] = [MEMORY_INDEX, AGENTS, SKILLS];
-/// The fingerprint of a part the model was handed before Rune fingerprinted
+/// The fingerprint of a part the model was handed before Abyssal fingerprinted
 /// it (upgrade format 16): what it holds is unknown, so it differs from
 /// anything on disk and the model is told, once, to read the part again.
 pub const UNKNOWN_SOURCE: &str = "unknown";
@@ -798,7 +798,7 @@ pub fn reading_order(mut rows: Vec<Message>) -> Vec<Message> {
 /// It is **advice to the model**, never a rule the engine enforces: the file
 /// sits inside the one directory the agent can write, so anything load-bearing
 /// read from it could be rewritten by the agent — or by a prompt injection — to
-/// widen its own powers. Everything the engine enforces comes from `~/.rune/`,
+/// widen its own powers. Everything the engine enforces comes from `~/.atoryn/abyssal/`,
 /// which no tool can reach. It travels in a context message, never the system
 /// prompt: the system role carries the engine author's authority, and a
 /// user-writable file given that role would inherit it.
@@ -1106,7 +1106,7 @@ mod tests {
 
     #[test]
     fn agents_md_is_a_labelled_block_and_cannot_forge_one() {
-        let dir = std::env::temp_dir().join(format!("rune-agents-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("abyss-agents-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         assert!(
@@ -1140,7 +1140,7 @@ mod tests {
     /// how many and how to read the rest.
     #[test]
     fn a_long_agents_md_is_cut_at_a_line_and_says_so() {
-        let dir = std::env::temp_dir().join(format!("rune-agents-cut-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("abyss-agents-cut-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let mut text = String::new();
@@ -1182,7 +1182,7 @@ mod tests {
 
     #[test]
     fn memory_recall_block_includes_absolute_source_attribute() {
-        let dir = std::env::temp_dir().join(format!("rune-memory-source-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("abyss-memory-source-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let memory = crate::memory::Memory::new(dir.clone());

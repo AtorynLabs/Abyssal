@@ -1,14 +1,14 @@
 //! The record of what a confinement leaves on disk, so a person can take
-//! all of it back with one command (`rune -sandbox reset`; owner,
+//! all of it back with one command (`abyss -sandbox reset`; owner,
 //! 2026-10-17).
 //!
 //! Landlock and Seatbelt hold a confinement in the kernel and leave nothing
 //! behind. Windows decides who reaches a file by the file's own ACL, so a
 //! confined command is let into its project by an entry written on the
 //! project folder — and an entry written is one a person may want gone. Each
-//! is recorded here before it is written, so an entry Rune made is never one
+//! is recorded here before it is written, so an entry Abyssal made is never one
 //! it forgot: one line per path and access, `write<TAB>path` or
-//! `read<TAB>path`, in a file of this user's alone in Rune's home, which no
+//! `read<TAB>path`, in a file of this user's alone in Abyssal's home, which no
 //! confined command reaches. Every reader and writer holds the file's lock,
 //! so a session recording an entry and a reset taking them back never lose
 //! one between them.
@@ -137,7 +137,7 @@ impl Ledger {
             io::Error::new(
                 io::ErrorKind::InvalidInput,
                 format!(
-                    "{} has a name the record of Rune's grants cannot hold",
+                    "{} has a name the record of Abyssal's grants cannot hold",
                     grant.path.display()
                 ),
             )
@@ -209,7 +209,7 @@ mod tests {
     }
 
     fn ledger_in(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("rune-ledger-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("abyss-ledger-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir.join("sandbox-grants.txt")

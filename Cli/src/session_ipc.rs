@@ -4,8 +4,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
-use runeengine::platform::{FileIdentity, LocalListener, LocalStream};
-use runeengine::proto::{Command, Event};
+use abyssalengine::platform::{FileIdentity, LocalListener, LocalStream};
+use abyssalengine::proto::{Command, Event};
 
 // Protect the accept -> connection-count publication against host retirement.
 // Shared across child sockets because one detached engine owns the whole tree.
@@ -48,7 +48,7 @@ impl From<String> for NotStarted {
 /// Ownership locks the program this process was before handed on across its
 /// exec (`handover::Handover::owners`), each waiting for its session's host
 /// to start — and when it was taken, so one nobody takes is let go.
-static ADOPTED: Mutex<Vec<(i64, runeengine::lock::Lock, std::time::Instant)>> =
+static ADOPTED: Mutex<Vec<(i64, abyssalengine::lock::Lock, std::time::Instant)>> =
     Mutex::new(Vec::new());
 
 /// Take over the ownership locks handed across the exec. A descriptor is taken
@@ -61,10 +61,10 @@ pub(crate) fn adopt_ownership(owners: &[crate::handover::Owner]) {
         else {
             continue;
         };
-        if let Some(file) = runeengine::platform::take_handed_file(owner.fd, &lock) {
-            runeengine::panic::lock(&ADOPTED).push((
+        if let Some(file) = abyssalengine::platform::take_handed_file(owner.fd, &lock) {
+            abyssalengine::panic::lock(&ADOPTED).push((
                 owner.session,
-                runeengine::lock::Lock::adopt(file),
+                abyssalengine::lock::Lock::adopt(file),
                 std::time::Instant::now(),
             ));
         }
@@ -73,9 +73,9 @@ pub(crate) fn adopt_ownership(owners: &[crate::handover::Owner]) {
 
 /// The ownership lock handed on for `session`, if one waits — still holding the
 /// lock, or it is let go and `None` is answered.
-fn adopted(session: i64) -> Option<runeengine::lock::Lock> {
+fn adopted(session: i64) -> Option<abyssalengine::lock::Lock> {
     let file = {
-        let mut waiting = runeengine::panic::lock(&ADOPTED);
+        let mut waiting = abyssalengine::panic::lock(&ADOPTED);
         let at = waiting.iter().position(|(id, ..)| *id == session)?;
         waiting.remove(at).1
     };
@@ -88,7 +88,7 @@ fn adopted(session: i64) -> Option<runeengine::lock::Lock> {
 /// Let go of handed-on locks no host took within `patience`: a session that
 /// did not come back must not stay owned by a process that will never serve it.
 pub(crate) fn expire_adopted(patience: std::time::Duration) {
-    runeengine::panic::lock(&ADOPTED).retain(|(_, _, at)| at.elapsed() < patience);
+    abyssalengine::panic::lock(&ADOPTED).retain(|(_, _, at)| at.elapsed() < patience);
 }
 
 /// Where a retiring host's socket goes, out of its successor's way.
@@ -128,10 +128,10 @@ fn retired(path: &std::path::Path) -> PathBuf {
 /// take, and is left alone.
 fn rebind_socket(
     path: &std::path::Path,
-    key: &runeengine::access::HostKey,
+    key: &abyssalengine::access::HostKey,
 ) -> std::io::Result<(LocalListener, FileIdentity)> {
     if FileIdentity::of_entry(path).is_ok() {
-        if runeengine::platform::is_socket(path) && LocalStream::connect(path).is_ok() {
+        if abyssalengine::platform::is_socket(path) && LocalStream::connect(path).is_ok() {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::AddrInUse,
                 "another listener answers at the session's socket path",
@@ -148,9 +148,9 @@ fn rebind_socket(
 }
 
 pub(crate) fn session_socket_path(session: i64) -> Result<PathBuf, String> {
-    let home = runeengine::store::Db::home_dir().map_err(|e| e.to_string())?;
+    let home = abyssalengine::store::Db::home_dir().map_err(|e| e.to_string())?;
     std::fs::create_dir_all(home.join("run")).map_err(|e| e.to_string())?;
-    Ok(runeengine::store::jsonl::JsonlStore::new(home).session_socket_path(session))
+    Ok(abyssalengine::store::jsonl::JsonlStore::new(home).session_socket_path(session))
 }
 
 /// True when `session`'s `Host.lock` is definitely unheld right now (the host
@@ -163,7 +163,7 @@ pub(crate) fn host_lock_free(session: i64) -> bool {
     if !lock_path.exists() {
         return true;
     }
-    runeengine::lock::exclusive(&lock_path, runeengine::lock::Wait::No).is_ok()
+    abyssalengine::lock::exclusive(&lock_path, abyssalengine::lock::Wait::No).is_ok()
 }
 
 pub(crate) struct SessionClient {
@@ -171,18 +171,18 @@ pub(crate) struct SessionClient {
 }
 
 /// Connect to the host at `path` and introduce this window
-/// ([`runeengine::access`]). A key read just before the host was replaced is
+/// ([`abyssalengine::access`]). A key read just before the host was replaced is
 /// refused by the successor; it is read again, a few times, before giving up.
 fn introduced(
     path: &std::path::Path,
-) -> Result<(LocalStream, runeengine::access::Introduction), String> {
-    use runeengine::access::Answer;
+) -> Result<(LocalStream, abyssalengine::access::Introduction), String> {
+    use abyssalengine::access::Answer;
     let mut attempts = 3;
     loop {
         attempts -= 1;
         let stream = LocalStream::connect(path).map_err(|error| unreachable(error, path))?;
         let introduction =
-            runeengine::access::introduce(&stream, path).map_err(|e| e.to_string())?;
+            abyssalengine::access::introduce(&stream, path).map_err(|e| e.to_string())?;
         match introduction.answer {
             Answer::Admitted | Answer::Older => return Ok((stream, introduction)),
             Answer::Refused if attempts > 0 => continue,
@@ -197,10 +197,10 @@ impl SessionClient {
         let path = session_socket_path(session)?;
         let (stream, introduction) = introduced(&path)?;
         let (tx, rx) = channel();
-        let runeengine::access::Introduction { early, reader, .. } = introduction;
+        let abyssalengine::access::Introduction { early, reader, .. } = introduction;
 
         std::thread::Builder::new()
-            .name(format!("rune-client-rx-{session}"))
+            .name(format!("abyss-client-rx-{session}"))
             .spawn(move || {
                 let mut warned = false;
                 for line in early.into_iter().map(Ok).chain(reader.lines()) {
@@ -215,12 +215,12 @@ impl SessionClient {
                             warned = true;
                             Event::Log {
                                 session: Some(session),
-                                entry: runeengine::proto::LogEntry {
-                                    at: runeengine::store::now_ms(),
-                                    level: runeengine::proto::LogLevel::Warn,
+                                entry: abyssalengine::proto::LogEntry {
+                                    at: abyssalengine::store::now_ms(),
+                                    level: abyssalengine::proto::LogLevel::Warn,
                                     source: "host".into(),
                                     code: "protocol_skew".into(),
-                                    message: "This window and its session host are different Rune builds; some updates may be missing until the window is restarted.".into(),
+                                    message: "This window and its session host are different Abyssal builds; some updates may be missing until the window is restarted.".into(),
                                     turn: None,
                                     detail: None,
                                 },
@@ -300,7 +300,7 @@ impl Link {
         let mut writer = stream.try_clone()?;
         let drained = Arc::clone(&backlog);
         std::thread::Builder::new()
-            .name(format!("rune-host-tx-{id}"))
+            .name(format!("abyss-host-tx-{id}"))
             .spawn(move || {
                 for line in queued {
                     // The empty line is `finish`: everything before it is out.
@@ -367,8 +367,8 @@ type SiblingHosts = Arc<Mutex<Vec<(i64, Sender<Event>)>>>;
 
 pub(crate) struct SessionHost {
     session: i64,
-    /// What a window presents to be heard here (`runeengine::access`).
-    key: Arc<runeengine::access::HostKey>,
+    /// What a window presents to be heard here (`abyssalengine::access`).
+    key: Arc<abyssalengine::access::HostKey>,
     /// Where this host listens: the session's socket path, until it retires
     /// and moves out of the way ([`SessionHost::retire`]).
     socket_path: Mutex<PathBuf>,
@@ -376,7 +376,7 @@ pub(crate) struct SessionHost {
     /// fresh socket back at the path after that file vanished and records the
     /// new identity here — `retire` and `Drop` must recognise their own file.
     socket_identity: Arc<Mutex<FileIdentity>>,
-    ownership: Option<runeengine::lock::Lock>,
+    ownership: Option<abyssalengine::lock::Lock>,
     /// The listening socket, for waking the accept loop on the way out — by
     /// the socket, never by its path, which may be gone (`LocalListener::wake`).
     /// Swapped along with the listener when the accept loop re-binds: a waker
@@ -403,30 +403,30 @@ pub(crate) struct SessionHost {
 
 impl SessionHost {
     pub(crate) fn register_open(&self, id: u64) {
-        runeengine::panic::lock(&self.pending_open).insert(id);
+        abyssalengine::panic::lock(&self.pending_open).insert(id);
     }
 
     /// Whether any process is currently attached to this session.
     pub(crate) fn has_clients(&self) -> bool {
         self.connections.load(Ordering::Relaxed) > 0
-            || runeengine::panic::lock(&self.children)
+            || abyssalengine::panic::lock(&self.children)
                 .iter()
                 .any(Self::has_clients)
     }
 
     pub(crate) fn sessions(&self) -> Vec<i64> {
         let mut result = vec![self.session];
-        for child in runeengine::panic::lock(&self.children).iter() {
+        for child in abyssalengine::panic::lock(&self.children).iter() {
             result.extend(child.sessions());
         }
         result
     }
 
     pub(crate) fn is_busy(&self) -> bool {
-        runeengine::panic::lock(&self.live_turn)
+        abyssalengine::panic::lock(&self.live_turn)
             .active_turn
             .is_some()
-            || runeengine::panic::lock(&self.children)
+            || abyssalengine::panic::lock(&self.children)
                 .iter()
                 .any(Self::is_busy)
     }
@@ -441,16 +441,16 @@ impl SessionHost {
     /// Kept under that name until the host goes, which removes it.
     pub(crate) fn retire(&self) {
         self.active.store(false, Ordering::Release);
-        let mut path = runeengine::panic::lock(&self.socket_path);
+        let mut path = abyssalengine::panic::lock(&self.socket_path);
         let retired = retired(&path);
         if FileIdentity::of_entry(&path)
-            .is_ok_and(|entry| entry == *runeengine::panic::lock(&self.socket_identity))
+            .is_ok_and(|entry| entry == *abyssalengine::panic::lock(&self.socket_identity))
             && std::fs::rename(&*path, &retired).is_ok()
         {
             *path = retired;
         }
         drop(path);
-        for child in runeengine::panic::lock(&self.children).iter() {
+        for child in abyssalengine::panic::lock(&self.children).iter() {
             child.retire();
         }
     }
@@ -462,14 +462,14 @@ impl SessionHost {
     /// instead of the session staying unreachable behind a lock only this
     /// host holds. Called on every pass of the host's loop: one `stat`.
     pub(crate) fn maintain(&self) {
-        let path = runeengine::panic::lock(&self.socket_path).clone();
+        let path = abyssalengine::panic::lock(&self.socket_path).clone();
         if !FileIdentity::of_entry(&path)
-            .is_ok_and(|entry| entry == *runeengine::panic::lock(&self.socket_identity))
+            .is_ok_and(|entry| entry == *abyssalengine::panic::lock(&self.socket_identity))
         {
             self.rebind.store(true, Ordering::Release);
-            let _ = runeengine::panic::lock(&self.waker).wake();
+            let _ = abyssalengine::panic::lock(&self.waker).wake();
         }
-        for child in runeengine::panic::lock(&self.children).iter() {
+        for child in abyssalengine::panic::lock(&self.children).iter() {
             child.maintain();
         }
     }
@@ -477,10 +477,10 @@ impl SessionHost {
     /// Wait until every forwarder in the tree has delivered its
     /// `HostUpgrading` and closed its windows, or `deadline` passes.
     pub(crate) fn drain(&self, deadline: std::time::Instant) {
-        for child in runeengine::panic::lock(&self.children).iter() {
+        for child in abyssalengine::panic::lock(&self.children).iter() {
             child.drain(deadline);
         }
-        if let Some(thread) = runeengine::panic::lock(&self.forward_thread).take() {
+        if let Some(thread) = abyssalengine::panic::lock(&self.forward_thread).take() {
             while !thread.is_finished() && std::time::Instant::now() < deadline {
                 std::thread::sleep(std::time::Duration::from_millis(5));
             }
@@ -493,14 +493,14 @@ impl SessionHost {
     /// Take the ownership locks out of this host and its children, for the
     /// build it `exec`s into: the sessions stay owned through the exec, and
     /// dropping the host afterwards releases none of them.
-    pub(crate) fn hand_over_ownership(&mut self) -> Vec<(i64, runeengine::lock::Lock)> {
+    pub(crate) fn hand_over_ownership(&mut self) -> Vec<(i64, abyssalengine::lock::Lock)> {
         let mut owned: Vec<_> = self
             .ownership
             .take()
             .map(|lock| (self.session, lock))
             .into_iter()
             .collect();
-        for child in runeengine::panic::lock(&self.children).iter_mut() {
+        for child in abyssalengine::panic::lock(&self.children).iter_mut() {
             owned.extend(child.hand_over_ownership());
         }
         owned
@@ -509,7 +509,7 @@ impl SessionHost {
     pub(crate) fn release_children(&self, sessions: &[i64]) {
         let mut removed = Vec::new();
         {
-            let mut children = runeengine::panic::lock(&self.children);
+            let mut children = abyssalengine::panic::lock(&self.children);
             let mut i = 0;
             while i < children.len() {
                 children[i].release_children(sessions);
@@ -525,9 +525,9 @@ impl SessionHost {
                 removed.iter().map(|c| c.session).collect();
             // Drop each removed child's event sender first so its forward_thread
             // exits immediately when joined below.
-            runeengine::panic::lock(&self.siblings).retain(|(sid, _)| !dead_ids.contains(sid));
+            abyssalengine::panic::lock(&self.siblings).retain(|(sid, _)| !dead_ids.contains(sid));
             for child in removed {
-                let fwd = runeengine::panic::lock(&child.forward_thread).take();
+                let fwd = abyssalengine::panic::lock(&child.forward_thread).take();
                 drop(child);
                 if let Some(thread) = fwd {
                     let _ = thread.join();
@@ -589,9 +589,10 @@ impl SessionHost {
                 let lock_path = path.with_extension("Host.lock");
                 let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
                 loop {
-                    match runeengine::lock::exclusive(&lock_path, runeengine::lock::Wait::No) {
+                    match abyssalengine::lock::exclusive(&lock_path, abyssalengine::lock::Wait::No)
+                    {
                         Ok(lock) => break lock,
-                        Err(runeengine::Error::Io(e))
+                        Err(abyssalengine::Error::Io(e))
                             if e.kind() == std::io::ErrorKind::WouldBlock =>
                         {
                             if std::time::Instant::now() >= deadline {
@@ -605,7 +606,7 @@ impl SessionHost {
             }
         };
         if let Ok(found) = FileIdentity::of_entry(&path) {
-            if !runeengine::platform::is_socket(&path) || LocalStream::connect(&path).is_ok() {
+            if !abyssalengine::platform::is_socket(&path) || LocalStream::connect(&path).is_ok() {
                 return Err(format!("Session #{session} socket is already in use").into());
             }
             // The host lock is ours, so no host owns this socket any more.
@@ -621,12 +622,13 @@ impl SessionHost {
         // A predecessor that retired and then `exec`d into this build never
         // got to remove its socket: nobody listens there any more.
         let stale = retired(&path);
-        if runeengine::platform::is_socket(&stale) && LocalStream::connect(&stale).is_err() {
+        if abyssalengine::platform::is_socket(&stale) && LocalStream::connect(&stale).is_err() {
             let _ = std::fs::remove_file(&stale);
         }
         // Issued before the socket exists: a window that reaches this host can
-        // already read the key it must present (`runeengine::access`).
-        let key = Arc::new(runeengine::access::HostKey::issue(&path).map_err(|e| e.to_string())?);
+        // already read the key it must present (`abyssalengine::access`).
+        let key =
+            Arc::new(abyssalengine::access::HostKey::issue(&path).map_err(|e| e.to_string())?);
         let listener = LocalListener::bind(&path).map_err(|e| e.to_string())?;
         // Kept to wake the accept loop by the socket itself (`Drop`).
         let waker = Arc::new(Mutex::new(listener.try_clone().map_err(|e| e.to_string())?));
@@ -656,7 +658,7 @@ impl SessionHost {
             let msg_tx = msg_tx.clone();
             let ui_tx = ui_tx;
             std::thread::Builder::new()
-                .name(format!("rune-host-events-{session}"))
+                .name(format!("abyss-host-events-{session}"))
                 .spawn(move || {
                     for event in incoming {
                         if !alive.load(Ordering::Acquire) {
@@ -669,7 +671,7 @@ impl SessionHost {
                         // never stops anyone still watching the original session.
                         let mut new_child = None;
                         if let Event::Ack { id, ok, data, .. } = &event {
-                            if runeengine::panic::lock(&pending_open).remove(id) && *ok {
+                            if abyssalengine::panic::lock(&pending_open).remove(id) && *ok {
                                 if let Some(child_id) = data
                                     .as_ref()
                                     .and_then(|d| d.get("session"))
@@ -694,11 +696,11 @@ impl SessionHost {
                         // connected clients; the rest go down the host tree.
                         if let Some(owner) = event.session() {
                             if owner != session {
-                                let mut siblings = runeengine::panic::lock(&siblings);
+                                let mut siblings = abyssalengine::panic::lock(&siblings);
                                 siblings.retain(|(_, tx)| tx.send(event.clone()).is_ok());
                                 if let Some((child_id, child_tx, child)) = new_child {
                                     siblings.push((child_id, child_tx));
-                                    runeengine::panic::lock(&children).push(child);
+                                    abyssalengine::panic::lock(&children).push(child);
                                 }
                                 continue;
                             }
@@ -713,10 +715,10 @@ impl SessionHost {
                                 let owner = if *id == 0 {
                                     None
                                 } else {
-                                    runeengine::panic::lock(&owners).remove(id)
+                                    abyssalengine::panic::lock(&owners).remove(id)
                                 };
                                 if owner.is_none() {
-                                    let mut siblings = runeengine::panic::lock(&siblings);
+                                    let mut siblings = abyssalengine::panic::lock(&siblings);
                                     siblings.retain(|(_, tx)| tx.send(event.clone()).is_ok());
                                 }
                                 owner
@@ -724,11 +726,11 @@ impl SessionHost {
                             _ => None,
                         };
                         if let Some((child_id, child_tx, child)) = new_child {
-                            runeengine::panic::lock(&siblings).push((child_id, child_tx));
-                            runeengine::panic::lock(&children).push(child);
+                            abyssalengine::panic::lock(&siblings).push((child_id, child_tx));
+                            abyssalengine::panic::lock(&children).push(child);
                         }
                         let upgrading = matches!(event, Event::HostUpgrading { .. });
-                        let mut st = runeengine::panic::lock(&live_turn);
+                        let mut st = abyssalengine::panic::lock(&live_turn);
                         match &event {
                             Event::TurnStart { turn, .. } => st.active_turn = Some(*turn),
                             Event::Done { .. } => st.active_turn = None,
@@ -738,7 +740,7 @@ impl SessionHost {
                             let _ = ui_tx.send(event.clone());
                         }
                         if let Some(line) = line_of(&event) {
-                            let mut held = runeengine::panic::lock(&links);
+                            let mut held = abyssalengine::panic::lock(&links);
                             match requester {
                                 Some(owner) => {
                                     if let Some(at) = held.iter().position(|l| l.id == owner) {
@@ -780,7 +782,7 @@ impl SessionHost {
             let waker = Arc::clone(&waker);
             let rebind = Arc::clone(&rebind);
             std::thread::Builder::new()
-                .name(format!("rune-host-accept-{session}"))
+                .name(format!("abyss-host-accept-{session}"))
                 .spawn(move || {
                     let mut listener = listener;
                     loop {
@@ -815,7 +817,7 @@ impl SessionHost {
                                         }
                                         Err(why) => {
                                             eprintln!(
-                                                "rune: session #{session} rebind attempt {} failed: {why}",
+                                                "abyss: session #{session} rebind attempt {} failed: {why}",
                                                 attempt + 1
                                             );
                                             std::thread::sleep(std::time::Duration::from_millis(
@@ -827,8 +829,8 @@ impl SessionHost {
                                 let Some((fresh, identity, woken)) = rebound else {
                                     break;
                                 };
-                                *runeengine::panic::lock(&socket_identity) = identity;
-                                *runeengine::panic::lock(&waker) = woken;
+                                *abyssalengine::panic::lock(&socket_identity) = identity;
+                                *abyssalengine::panic::lock(&waker) = woken;
                                 listener = fresh;
                                 continue;
                             }
@@ -898,7 +900,7 @@ struct Admission {
     session: i64,
     client: LocalStream,
     link: u64,
-    key: Arc<runeengine::access::HostKey>,
+    key: Arc<abyssalengine::access::HostKey>,
     links: Arc<Mutex<Vec<Link>>>,
     unadmitted: Arc<std::sync::atomic::AtomicUsize>,
     msg_tx: Sender<crate::ui::Msg>,
@@ -915,9 +917,9 @@ const MAX_UNADMITTED: usize = 8;
 /// Prove the peer, then serve it — on the connection's own thread, so a peer
 /// that never speaks holds up nobody. Until the peer is admitted it is in no
 /// fan-out, counts as no window and reaches no engine
-/// ([`runeengine::access`]).
+/// ([`abyssalengine::access`]).
 fn admit(a: Admission) {
-    use runeengine::access::{self, Presented};
+    use abyssalengine::access::{self, Presented};
     std::thread::spawn(move || {
         if !a.client.peer_is_same_user() {
             return;
@@ -949,7 +951,7 @@ fn admit(a: Admission) {
             }
         }
         let _ = a.client.set_read_timeout(None);
-        let admission = runeengine::panic::lock(&ADMISSION_GATE);
+        let admission = abyssalengine::panic::lock(&ADMISSION_GATE);
         if !a.active.load(Ordering::Acquire) {
             return answer(access::retiring_line());
         }
@@ -962,7 +964,7 @@ fn admit(a: Admission) {
             format!("{}\n", access::admitted_line()).into_bytes(),
         ));
         a.connections.fetch_add(1, Ordering::AcqRel);
-        runeengine::panic::lock(&a.links).push(link);
+        abyssalengine::panic::lock(&a.links).push(link);
         drop(admission);
         serve(
             Reader {
@@ -984,7 +986,7 @@ fn admit(a: Admission) {
 /// A window of the build before keys (0.2.1), which cannot introduce itself.
 /// Nothing it sends goes further and it hears nothing of the session. Its
 /// resume alone is answered as a success carrying only this host's protocol
-/// and version — public facts, `rune -version` tells anyone — and
+/// and version — public facts, `abyss -version` tells anyone — and
 /// `resumed: false`: that build reads the protocol only from a successful
 /// resume (`protocol_skew`), and a mismatch is what makes it hand itself over
 /// to the installed build at once, carrying its input, instead of waiting for
@@ -1010,8 +1012,8 @@ fn answer_older_window(client: &LocalStream, first: String, reader: BufReader<Lo
                 ok: true,
                 error: None,
                 data: Some(serde_json::json!({
-                    "protocol": runeengine::proto::PROTOCOL,
-                    "version": runeengine::VERSION,
+                    "protocol": abyssalengine::proto::PROTOCOL,
+                    "version": abyssalengine::VERSION,
                     "resumed": false,
                 })),
             }
@@ -1020,10 +1022,10 @@ fn answer_older_window(client: &LocalStream, first: String, reader: BufReader<Lo
                 id,
                 ok: false,
                 error: Some(
-                    "This session host runs a newer Rune build; this window is switching to it."
+                    "This session host runs a newer Abyssal build; this window is switching to it."
                         .into(),
                 ),
-                data: Some(serde_json::json!({ "protocol": runeengine::proto::PROTOCOL })),
+                data: Some(serde_json::json!({ "protocol": abyssalengine::proto::PROTOCOL })),
             }
         };
         let Some(line) = line_of(&answer) else {
@@ -1048,8 +1050,8 @@ fn serve(r: Reader, reader: BufReader<LocalStream>) {
         }
         impl Drop for ConnGuard {
             fn drop(&mut self) {
-                runeengine::panic::lock(&self.owners).retain(|_, owner| *owner != self.link);
-                let mut links = runeengine::panic::lock(&self.links);
+                abyssalengine::panic::lock(&self.owners).retain(|_, owner| *owner != self.link);
+                let mut links = abyssalengine::panic::lock(&self.links);
                 if let Some(at) = links.iter().position(|l| l.id == self.link) {
                     links.remove(at).finish();
                 }
@@ -1099,8 +1101,8 @@ fn serve(r: Reader, reader: BufReader<LocalStream>) {
                     reply(
                         id,
                         false,
-                        Some("This session host is a different Rune build and does not know this command; restart the window.".into()),
-                        Some(serde_json::json!({"protocol": runeengine::proto::PROTOCOL})),
+                        Some("This session host is a different Abyssal build and does not know this command; restart the window.".into()),
+                        Some(serde_json::json!({"protocol": abyssalengine::proto::PROTOCOL})),
                     );
                 }
                 continue;
@@ -1116,7 +1118,7 @@ fn serve(r: Reader, reader: BufReader<LocalStream>) {
                 continue;
             }
             let request = cmd.request_id();
-            let _admission = runeengine::panic::lock(&ADMISSION_GATE);
+            let _admission = abyssalengine::panic::lock(&ADMISSION_GATE);
             if !r.active.load(Ordering::Acquire) {
                 // Retiring: this command was not accepted. Say so, so the window
                 // sends it again to the host that replaces this one.
@@ -1132,10 +1134,10 @@ fn serve(r: Reader, reader: BufReader<LocalStream>) {
                 continue;
             }
             if matches!(cmd, Command::SessionOpen { fresh: true, .. }) {
-                runeengine::panic::lock(&r.pending_open).insert(request);
+                abyssalengine::panic::lock(&r.pending_open).insert(request);
             }
             if request != 0 {
-                runeengine::panic::lock(&r.owners).insert(request, r.link);
+                abyssalengine::panic::lock(&r.owners).insert(request, r.link);
             }
             if r.msg_tx.send(crate::ui::Msg::RemoteCommand(cmd)).is_err() {
                 break;
@@ -1148,16 +1150,16 @@ impl Drop for SessionHost {
     fn drop(&mut self) {
         self.active.store(false, Ordering::Release);
         self.alive.store(false, Ordering::Release);
-        runeengine::panic::lock(&self.siblings).clear();
-        runeengine::panic::lock(&self.children).clear();
+        abyssalengine::panic::lock(&self.siblings).clear();
+        abyssalengine::panic::lock(&self.children).clear();
         // Wake blocking accept, then join before releasing exclusive ownership.
-        let path = runeengine::panic::lock(&self.socket_path).clone();
-        let _ = runeengine::panic::lock(&self.waker).wake();
+        let path = abyssalengine::panic::lock(&self.socket_path).clone();
+        let _ = abyssalengine::panic::lock(&self.waker).wake();
         if let Some(thread) = self.accept_thread.take() {
             let _ = thread.join();
         }
         if FileIdentity::of_entry(&path)
-            .is_ok_and(|entry| entry == *runeengine::panic::lock(&self.socket_identity))
+            .is_ok_and(|entry| entry == *abyssalengine::panic::lock(&self.socket_identity))
         {
             let _ = std::fs::remove_file(&path);
         }
@@ -1235,7 +1237,7 @@ mod tests {
         let (_event_tx, event_rx) = channel();
         let host = SessionHost::start(session, msg_tx, event_rx).unwrap();
         {
-            let _admission = runeengine::panic::lock(&ADMISSION_GATE);
+            let _admission = abyssalengine::panic::lock(&ADMISSION_GATE);
             assert!(!host.has_clients());
             host.retire();
         }
@@ -1261,7 +1263,7 @@ mod tests {
     fn a_host_whose_socket_file_vanished_puts_a_fresh_one_back() {
         let session = 987_690;
         let path = session_socket_path(session).unwrap();
-        let key_path = runeengine::access::key_path(&path);
+        let key_path = abyssalengine::access::key_path(&path);
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_file(&key_path);
         let (msg_tx, _msg_rx) = channel();
@@ -1337,7 +1339,7 @@ mod tests {
             crate::ui::Msg::RemoteCommand(_)
         ));
         {
-            let _admission = runeengine::panic::lock(&ADMISSION_GATE);
+            let _admission = abyssalengine::panic::lock(&ADMISSION_GATE);
             host.retire();
         }
         client
@@ -1523,7 +1525,7 @@ mod tests {
         writeln!(
             guess,
             "{}",
-            serde_json::json!({"cmd": runeengine::access::HELLO, "id": 0, "key": "0".repeat(64)})
+            serde_json::json!({"cmd": abyssalengine::access::HELLO, "id": 0, "key": "0".repeat(64)})
         )
         .unwrap();
         let _ = writeln!(
@@ -1560,7 +1562,7 @@ mod tests {
             "{answer:?}"
         );
         let heard_guess = lines(&guess);
-        assert_eq!(heard_guess, vec![runeengine::access::refused_line()]);
+        assert_eq!(heard_guess, vec![abyssalengine::access::refused_line()]);
         for heard in heard_blind.iter().chain(&heard_guess) {
             assert!(!heard.contains("only for windows"), "{heard}");
         }
@@ -1575,7 +1577,7 @@ mod tests {
         drop(client);
         drop(host);
         assert!(
-            !runeengine::access::key_path(&path).exists(),
+            !abyssalengine::access::key_path(&path).exists(),
             "a host that is gone leaves no key behind"
         );
     }
@@ -1631,8 +1633,8 @@ mod tests {
             } => assert_eq!(
                 data,
                 serde_json::json!({
-                    "protocol": runeengine::proto::PROTOCOL,
-                    "version": runeengine::VERSION,
+                    "protocol": abyssalengine::proto::PROTOCOL,
+                    "version": abyssalengine::VERSION,
                     "resumed": false,
                 }),
                 "the resume carries nothing of the session"
@@ -1675,7 +1677,7 @@ mod tests {
         let path = session_socket_path(session).unwrap();
         let lock = path.with_extension("Host.lock");
         let _ = std::fs::remove_file(&path);
-        let held = runeengine::lock::exclusive(&lock, runeengine::lock::Wait::No).unwrap();
+        let held = abyssalengine::lock::exclusive(&lock, abyssalengine::lock::Wait::No).unwrap();
         let release = std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_millis(200));
             drop(held);
@@ -1697,8 +1699,8 @@ mod tests {
 
     #[test]
     fn a_sessions_ownership_is_handed_on_and_never_lapses() {
-        use runeengine::lock::{exclusive, Wait};
-        use runeengine::platform::{fixture::handed_number, hand_on};
+        use abyssalengine::lock::{exclusive, Wait};
+        use abyssalengine::platform::{fixture::handed_number, hand_on};
         let session = 987_710;
         let path = session_socket_path(session).unwrap();
         let lock = path.with_extension("Host.lock");
@@ -2055,7 +2057,7 @@ mod tests {
                 project: "/tmp".into(),
                 mode: "auto".into(),
                 confined: true,
-                sandbox: runeengine::proto::SandboxReport {
+                sandbox: abyssalengine::proto::SandboxReport {
                     kind: "none".into(),
                     abi: 0,
                     enforced: false,
@@ -2250,21 +2252,21 @@ mod tests {
     }
 
     fn run_in_isolated_process(exact_test_name: &str) -> bool {
-        if std::env::var_os("RUNE_STRESS_ISOLATED").is_some() {
+        if std::env::var_os("ABYSSAL_STRESS_ISOLATED").is_some() {
             return false;
         }
         let exe = std::env::current_exe().expect("test binary path");
         let tmp = std::env::temp_dir().join(format!(
-            "rune-ipc-stress-{}-{}",
+            "abyss-ipc-stress-{}-{}",
             std::process::id(),
             exact_test_name.rsplit(':').next().unwrap_or("test")
         ));
         let _ = std::fs::remove_dir_all(&tmp);
-        std::fs::create_dir_all(&tmp).expect("create isolated RUNE_HOME");
+        std::fs::create_dir_all(&tmp).expect("create isolated ABYSSAL_HOME");
         let status = std::process::Command::new(exe)
             .args(["--exact", exact_test_name, "--nocapture"])
-            .env("RUNE_STRESS_ISOLATED", "1")
-            .env("RUNE_HOME", &tmp)
+            .env("ABYSSAL_STRESS_ISOLATED", "1")
+            .env("ABYSSAL_HOME", &tmp)
             .status()
             .expect("spawn isolated stress test");
         let _ = std::fs::remove_dir_all(&tmp);
@@ -2313,7 +2315,7 @@ mod tests {
             });
             while msg_rx.try_recv().is_ok() {}
             if batch == 4 {
-                baseline = runeengine::platform::process_rss_bytes();
+                baseline = abyssalengine::platform::process_rss_bytes();
             }
         }
         drop(event_tx);
@@ -2321,7 +2323,7 @@ mod tests {
         let received = reader.join().unwrap();
         drop(host);
         assert!(received > 0);
-        if let Some(rss) = runeengine::platform::process_rss_bytes() {
+        if let Some(rss) = abyssalengine::platform::process_rss_bytes() {
             let slope = baseline.map_or(0, |b| rss as i64 - b as i64);
             eprintln!(
                 "stress_shells_polling_and_host_fanout RSS: {:.2} MiB, slope: {:.2} MiB, received: {received}",
@@ -2360,7 +2362,7 @@ mod tests {
             let _ = msg_rx.recv_timeout(Duration::from_secs(2)).unwrap();
             drop(client);
             if i == 9 {
-                baseline = runeengine::platform::process_rss_bytes();
+                baseline = abyssalengine::platform::process_rss_bytes();
             }
         }
         let until = std::time::Instant::now() + Duration::from_secs(2);
@@ -2372,7 +2374,7 @@ mod tests {
             "all disconnected clients must be cleaned up"
         );
         drop(host);
-        if let Some(rss) = runeengine::platform::process_rss_bytes() {
+        if let Some(rss) = abyssalengine::platform::process_rss_bytes() {
             let slope = baseline.map_or(0, |b| rss as i64 - b as i64);
             eprintln!(
                 "stress_multi_client_connect_disconnect RSS: {:.2} MiB, slope: {:.2} MiB",

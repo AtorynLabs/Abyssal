@@ -51,7 +51,7 @@ pub(super) fn access_rows(app: &App, name: &str, with_model: bool) -> Vec<Row> {
 }
 
 fn pinned(app: &App, service: Service) -> Option<&str> {
-    runeengine::web::pin_key(service)
+    abyssalengine::web::pin_key(service)
         .split('.')
         .fold(&app.settings["configuration"], |v, k| &v[k])
         .as_str()
@@ -62,7 +62,7 @@ fn chosen(app: &App, service: Service, target: &str) -> bool {
         return pin == target;
     }
     let now = serving(app, service);
-    let parsed = runeengine::settings::services::Target::parse(target).ok();
+    let parsed = abyssalengine::settings::services::Target::parse(target).ok();
     parsed.is_some_and(|t| match t.route {
         Some(route) => now == format!("{} ({route})", t.name),
         None => now == t.name,
@@ -193,7 +193,7 @@ pub(super) fn delete(app: &mut App, d: &mut Driver, svc: Service, target: &str) 
         );
         return;
     }
-    let Ok(target) = runeengine::settings::services::Target::parse(target) else {
+    let Ok(target) = abyssalengine::settings::services::Target::parse(target) else {
         return;
     };
     match target.route {

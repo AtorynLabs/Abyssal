@@ -47,7 +47,7 @@ struct Reminder {
 pub struct Tasks {
     db: Arc<Mutex<Db>>,
     /// Read at every `set`, so the limits enforced are the ones in force now —
-    /// the same values a hot-reloaded `rune.toml` gives every other tool.
+    /// the same values a hot-reloaded `abyssal.toml` gives every other tool.
     config: crate::settings::configuration::Shared,
     reminder: Mutex<Reminder>,
 }
@@ -213,11 +213,11 @@ mod tests {
 
         // The time trigger alone fires on elapsed wall-clock from the plan's
         // write, never before it.
-        let home = std::env::temp_dir().join(format!("rune-tasks-time-{}", std::process::id()));
+        let home = std::env::temp_dir().join(format!("abyss-tasks-time-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(&home).unwrap();
         std::fs::write(
-            home.join("rune.toml"),
+            home.join("abyssal.toml"),
             "[plan]\nreminder_tools = 0\nreminder_seconds = \"30s\"\n",
         )
         .unwrap();
@@ -282,11 +282,11 @@ mod tests {
             assert_eq!(tasks.reminder_due(id, 1_000).unwrap(), None);
         }
 
-        let home = std::env::temp_dir().join(format!("rune-tasks-off-{}", std::process::id()));
+        let home = std::env::temp_dir().join(format!("abyss-tasks-off-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(&home).unwrap();
         std::fs::write(
-            home.join("rune.toml"),
+            home.join("abyssal.toml"),
             "[plan]\nreminder_tools = 0\nreminder_seconds = \"0\"\n",
         )
         .unwrap();
@@ -302,14 +302,14 @@ mod tests {
     }
 
     /// The limits are the ones in force when the plan is set, not the ones the
-    /// session opened with: a `rune.toml` edit reaches the tool's description and
+    /// session opened with: a `abyssal.toml` edit reaches the tool's description and
     /// its enforcement at the same moment, never one without the other.
     #[test]
     fn a_reloaded_limit_is_enforced_without_reopening_the_session() {
-        let home = std::env::temp_dir().join(format!("rune-tasks-live-{}", std::process::id()));
+        let home = std::env::temp_dir().join(format!("abyss-tasks-live-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(&home).unwrap();
-        std::fs::write(home.join("rune.toml"), "[tasks]\nmax_tasks = 2\n").unwrap();
+        std::fs::write(home.join("abyssal.toml"), "[tasks]\nmax_tasks = 2\n").unwrap();
         let config = crate::settings::configuration::Shared::load(&home).unwrap();
         let db = Db::memory().unwrap();
         let id = db.create_session("/tmp/p").unwrap().id;
@@ -320,7 +320,7 @@ mod tests {
             ("c", Status::Todo),
         ]);
         assert!(tasks.set(id, three.clone()).is_err());
-        std::fs::write(home.join("rune.toml"), "[tasks]\nmax_tasks = 5\n").unwrap();
+        std::fs::write(home.join("abyssal.toml"), "[tasks]\nmax_tasks = 5\n").unwrap();
         config.reload().unwrap();
         assert_eq!(tasks.set(id, three).unwrap().len(), 3);
         let _ = std::fs::remove_dir_all(&home);

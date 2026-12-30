@@ -3,7 +3,7 @@
 //! A manifest is the list of files a turn was about to change, with the content
 //! hash each had *before* the change (or `None` when the file did not exist).
 //! The blobs themselves are not in the database — they are content-addressed
-//! files in the project folder's `objects/` (`~/.rune/projects/<name>/`, see
+//! files in the project folder's `objects/` (`~/.atoryn/abyssal/projects/<name>/`, see
 //! `crate::checkpoint::objects`), so a large snapshot never bloats the database
 //! and no command run inside the project can delete the undo history.
 

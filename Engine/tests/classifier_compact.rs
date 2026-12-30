@@ -1,6 +1,6 @@
 //! Contracts across the real engine/provider boundary. These fixtures replace
 //! only the remote model; tools, store, gates and media rendering remain real.
-use runeengine::{
+use abyssalengine::{
     engine::{Config, Engine},
     proto::{Command, Decision, Event},
     provider::{Chunk, Flow, Provider, Request},
@@ -25,13 +25,17 @@ impl Provider for Judge {
     fn name(&self) -> &str {
         "contract-judge"
     }
-    fn stream(&self, r: &Request, sink: &mut dyn FnMut(Chunk) -> Flow) -> runeengine::Result<()> {
+    fn stream(
+        &self,
+        r: &Request,
+        sink: &mut dyn FnMut(Chunk) -> Flow,
+    ) -> abyssalengine::Result<()> {
         if r.control.role == Some("compact")
             && self
                 .refuse_compact_once
                 .swap(false, std::sync::atomic::Ordering::Relaxed)
         {
-            return Err(runeengine::error::Error::ContextOverflow(
+            return Err(abyssalengine::error::Error::ContextOverflow(
                 "maximum context length exceeded".into(),
             ));
         }
@@ -44,7 +48,7 @@ impl Provider for Judge {
                 "Keep public API"
             };
             if r.settings.model == "broken-extractor" {
-                return Err(runeengine::error::Error::Provider(
+                return Err(abyssalengine::error::Error::Provider(
                     "fixture unavailable".into(),
                 ));
             }
@@ -101,7 +105,7 @@ impl Harness {
             vec!["text".into()]
         };
         cfg.models = vec![model];
-        runeengine::settings::configuration::Configuration::edit(
+        abyssalengine::settings::configuration::Configuration::edit(
             &home,
             Some("providers"),
             Some(json!({"default":cfg.name,"list":[cfg]})),
@@ -112,7 +116,7 @@ impl Harness {
         // The shell this machine runs commands in, held by its sandbox on
         // every OS: a call no sandbox holds is the person's to answer, and
         // the classifier reviews only what the sandbox confines.
-        runeengine::settings::configuration::Configuration::edit(
+        abyssalengine::settings::configuration::Configuration::edit(
             &home,
             Some("compact.max_output_tokens"),
             Some(json!(256)),
@@ -123,7 +127,7 @@ impl Harness {
         // Raw-evidence fixtures explicitly opt out; None exercises the real
         // shipped default without a manual enabling edit.
         if let Some(enabled) = sanitizer {
-            runeengine::settings::configuration::Configuration::edit(
+            abyssalengine::settings::configuration::Configuration::edit(
                 &home,
                 Some("sanitizer.enabled"),
                 Some(json!(enabled)),
@@ -137,7 +141,8 @@ impl Harness {
             refuse_compact_once: std::sync::atomic::AtomicBool::new(false),
         });
         let (mut engine, events) =
-            Engine::start(Config::at(home.join("rune.db"), home, judge.clone()).unwrap()).unwrap();
+            Engine::start(Config::at(home.join("abyssal.db"), home, judge.clone()).unwrap())
+                .unwrap();
         let id = engine.open(project.to_str().unwrap()).unwrap().id();
         Self {
             engine,
@@ -189,8 +194,8 @@ impl Harness {
             }
         }
     }
-    fn history(&self) -> runeengine::store::Db {
-        runeengine::store::Db::open(&self.root.join("home/rune.db"), Duration::from_secs(5))
+    fn history(&self) -> abyssalengine::store::Db {
+        abyssalengine::store::Db::open(&self.root.join("home/abyssal.db"), Duration::from_secs(5))
             .unwrap()
     }
     fn input(&self) -> Request {
@@ -269,13 +274,13 @@ fn explicit_text_is_in_evidence_but_named_command_files_are_not_read() {
     let attached = h.project.join("request.txt");
     std::fs::write(&attached, "USER-EXPLICIT-ATTACHMENT").unwrap();
     std::fs::write(h.project.join(".env"), "SHOULD-NEVER-BE-AUTO-READ").unwrap();
-    let mut file = runeengine::media::Attachment::at(&attached).unwrap();
+    let mut file = abyssalengine::media::Attachment::at(&attached).unwrap();
     file.seal(60000);
     let db = h.history();
     db.append_message(
         h.id,
         NewMessage {
-            work: Some(runeengine::store::sessions::Work {
+            work: Some(abyssalengine::store::sessions::Work {
                 source: 1,
                 finished: false,
             }),
@@ -312,14 +317,14 @@ fn image_bytes_are_outside_text_evidence_and_sent_only_when_the_model_supports_t
         let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
         bytes.resize(1024 * 1024, 0);
         std::fs::write(&path, bytes).unwrap();
-        let mut file = runeengine::media::Attachment::at(&path).unwrap();
+        let mut file = abyssalengine::media::Attachment::at(&path).unwrap();
         file.seal(60000);
         let media = serde_json::to_string(&vec![file]).unwrap();
         let db = h.history();
         db.append_message(
             h.id,
             NewMessage {
-                work: Some(runeengine::store::sessions::Work {
+                work: Some(abyssalengine::store::sessions::Work {
                     source: 1,
                     finished: false,
                 }),
@@ -392,7 +397,7 @@ fn work_source_is_durable_and_a_completed_answer_resets_it_for_the_next_request(
     db.append_message(
         h.id,
         NewMessage {
-            work: Some(runeengine::store::sessions::Work {
+            work: Some(abyssalengine::store::sessions::Work {
                 source: root,
                 finished: false,
             }),
@@ -445,7 +450,7 @@ fn work_source_is_durable_and_a_completed_answer_resets_it_for_the_next_request(
         .unwrap();
     assert_eq!(next.work.unwrap().source, next.id);
     let bytes = serde_json::to_vec(&history).unwrap();
-    let restored: Vec<runeengine::store::sessions::Message> =
+    let restored: Vec<abyssalengine::store::sessions::Message> =
         serde_json::from_slice(&bytes).unwrap();
     assert_eq!(restored.last().unwrap().work, history.last().unwrap().work);
 }
@@ -453,7 +458,7 @@ fn work_source_is_durable_and_a_completed_answer_resets_it_for_the_next_request(
 #[test]
 fn compact_uses_its_explicit_batch_byte_limit_without_token_conversion() {
     let mut h = Harness::new("tiny", false, 2200);
-    runeengine::settings::configuration::Configuration::edit(
+    abyssalengine::settings::configuration::Configuration::edit(
         &h.root.join("home"),
         Some("compact.max_batch_size"),
         Some(json!("4KiB")),
@@ -535,7 +540,7 @@ fn human_permission_bypasses_both_auxiliaries_but_next_automatic_call_is_reviewe
         "Never write outside the workspace.",
     )
     .unwrap();
-    runeengine::settings::configuration::Configuration::edit(
+    abyssalengine::settings::configuration::Configuration::edit(
         &h.root.join("home"),
         Some("sanitizer.enabled"),
         Some(json!(true)),
@@ -592,7 +597,7 @@ fn every_original_steer_is_seen_and_sanitized_once_across_calls_and_restart() {
         db.append_message(
             h.id,
             NewMessage {
-                work: Some(runeengine::store::sessions::Work {
+                work: Some(abyssalengine::store::sessions::Work {
                     source: 1,
                     finished: false,
                 }),
@@ -602,7 +607,7 @@ fn every_original_steer_is_seen_and_sanitized_once_across_calls_and_restart() {
         .unwrap();
     }
     drop(db);
-    runeengine::settings::configuration::Configuration::edit(
+    abyssalengine::settings::configuration::Configuration::edit(
         &h.root.join("home"),
         Some("sanitizer.enabled"),
         Some(json!(true)),
@@ -647,7 +652,7 @@ fn every_original_steer_is_seen_and_sanitized_once_across_calls_and_restart() {
     h.engine.shutdown();
     let home = h.root.join("home");
     let (mut restarted, events) =
-        Engine::start(Config::at(home.join("rune.db"), home, h.judge.clone()).unwrap()).unwrap();
+        Engine::start(Config::at(home.join("abyssal.db"), home, h.judge.clone()).unwrap()).unwrap();
     restarted.handle(Command::SessionResume {
         id: 12,
         session: h.id,
@@ -690,7 +695,7 @@ fn sanitizer_custom_failure_uses_active_once_and_raw_failure_is_settled() {
     let mut h = Harness::new("extract-fallback", false, 60000);
     std::fs::write(h.project.join("CLASSIFIER.md"), "Allow writes.").unwrap();
     let home = h.root.join("home");
-    let mut c = runeengine::settings::configuration::Configuration::load(&home).unwrap();
+    let mut c = abyssalengine::settings::configuration::Configuration::load(&home).unwrap();
     let mut values = c.values().clone();
     let mut broken = values["providers"]["list"][0]["models"][0].clone();
     broken["id"] = json!("broken-extractor");
@@ -698,7 +703,7 @@ fn sanitizer_custom_failure_uses_active_once_and_raw_failure_is_settled() {
         .as_array_mut()
         .unwrap()
         .push(broken);
-    runeengine::settings::configuration::Configuration::edit(
+    abyssalengine::settings::configuration::Configuration::edit(
         &home,
         Some("providers"),
         Some(values["providers"].clone()),
@@ -706,7 +711,7 @@ fn sanitizer_custom_failure_uses_active_once_and_raw_failure_is_settled() {
         None,
     )
     .unwrap();
-    runeengine::settings::configuration::Configuration::edit(
+    abyssalengine::settings::configuration::Configuration::edit(
         &home,
         Some("sanitizer.model"),
         Some(json!({"provider":"9router","id":"broken-extractor"})),
@@ -714,7 +719,7 @@ fn sanitizer_custom_failure_uses_active_once_and_raw_failure_is_settled() {
         None,
     )
     .unwrap();
-    runeengine::settings::configuration::Configuration::edit(
+    abyssalengine::settings::configuration::Configuration::edit(
         &home,
         Some("sanitizer.enabled"),
         Some(json!(true)),
@@ -722,11 +727,11 @@ fn sanitizer_custom_failure_uses_active_once_and_raw_failure_is_settled() {
         None,
     )
     .unwrap();
-    c = runeengine::settings::configuration::Configuration::load(&home).unwrap();
+    c = abyssalengine::settings::configuration::Configuration::load(&home).unwrap();
     assert!(c.flag("sanitizer.enabled"));
     h.engine.shutdown();
     let (engine, events) =
-        Engine::start(Config::at(home.join("rune.db"), home.clone(), h.judge.clone()).unwrap())
+        Engine::start(Config::at(home.join("abyssal.db"), home.clone(), h.judge.clone()).unwrap())
             .unwrap();
     h.engine = engine;
     h.events = events;
@@ -748,7 +753,7 @@ fn sanitizer_custom_failure_uses_active_once_and_raw_failure_is_settled() {
     db.append_message(
         h.id,
         NewMessage {
-            work: Some(runeengine::store::sessions::Work {
+            work: Some(abyssalengine::store::sessions::Work {
                 source: 1,
                 finished: false,
             }),
@@ -800,7 +805,7 @@ fn sanitizer_custom_failure_uses_active_once_and_raw_failure_is_settled() {
 #[test]
 fn compact_reads_middle_user_constraints_in_budgeted_batches_and_uses_effective_output() {
     let mut h = Harness::new("compact-full-user", false, 4000);
-    runeengine::settings::configuration::Configuration::edit(
+    abyssalengine::settings::configuration::Configuration::edit(
         &h.root.join("home"),
         Some("compact.max_batch_size"),
         Some(json!("8KiB")),
@@ -925,7 +930,7 @@ fn new_original_source_is_extracted_once_without_resanitizing_previous_records()
     )
     .unwrap();
     let home = h.root.join("home");
-    runeengine::settings::configuration::Configuration::edit(
+    abyssalengine::settings::configuration::Configuration::edit(
         &home,
         Some("sanitizer.enabled"),
         Some(json!(true)),
@@ -948,7 +953,7 @@ fn new_original_source_is_extracted_once_without_resanitizing_previous_records()
     db.append_message(
         h.id,
         NewMessage {
-            work: Some(runeengine::store::sessions::Work {
+            work: Some(abyssalengine::store::sessions::Work {
                 source: id,
                 finished: false,
             }),
@@ -986,11 +991,15 @@ fn switching_to_ask_during_review_requires_human_answer_before_execution() {
         fn name(&self) -> &str {
             "paused-review"
         }
-        fn stream(&self, r: &Request, _: &mut dyn FnMut(Chunk) -> Flow) -> runeengine::Result<()> {
+        fn stream(
+            &self,
+            r: &Request,
+            _: &mut dyn FnMut(Chunk) -> Flow,
+        ) -> abyssalengine::Result<()> {
             assert_eq!(r.control.role, Some("classifier"));
             self.started.send(()).unwrap();
             self.release.lock().unwrap().recv().unwrap();
-            Err(runeengine::error::Error::Provider(
+            Err(abyssalengine::error::Error::Provider(
                 "review unavailable after mode change".into(),
             ))
         }
@@ -1006,7 +1015,7 @@ fn switching_to_ask_during_review_requires_human_answer_before_execution() {
         release: Mutex::new(release_rx),
     });
     let (mut engine, events) =
-        Engine::start(Config::at(home.join("rune.db"), home, provider).unwrap()).unwrap();
+        Engine::start(Config::at(home.join("abyssal.db"), home, provider).unwrap()).unwrap();
     let session = engine
         .open(root.join("project").to_str().unwrap())
         .unwrap()
@@ -1061,7 +1070,7 @@ fn switching_to_ask_during_review_requires_human_answer_before_execution() {
 fn default_on_extracts_before_review_once_without_a_manual_toggle() {
     let mut h = Harness::configured("default-on", false, 60000, None);
     assert!(
-        runeengine::settings::configuration::Configuration::load(&h.root.join("home"))
+        abyssalengine::settings::configuration::Configuration::load(&h.root.join("home"))
             .unwrap()
             .flag("sanitizer.enabled")
     );
@@ -1156,7 +1165,7 @@ fn default_on_never_extracts_for_human_excluded_or_inactive_review() {
             .unwrap();
         drop(db);
         if disabled {
-            runeengine::settings::configuration::Configuration::edit(
+            abyssalengine::settings::configuration::Configuration::edit(
                 &h.root.join("home"),
                 Some("classifier.enabled"),
                 Some(json!(false)),
@@ -1219,7 +1228,7 @@ fn parallel_compact_runs_llm_summary_before_slow_terminal_use_finishes() {
             &self,
             r: &Request,
             sink: &mut dyn FnMut(Chunk) -> Flow,
-        ) -> runeengine::Result<()> {
+        ) -> abyssalengine::Result<()> {
             self.requests.lock().unwrap().push(r.clone());
             if r.control.role == Some("compact") {
                 *self.compact_started_at.lock().unwrap() = Some(Instant::now());
@@ -1257,14 +1266,14 @@ fn parallel_compact_runs_llm_summary_before_slow_terminal_use_finishes() {
     let home = root.join("home");
     std::fs::create_dir_all(&project).unwrap();
     std::fs::create_dir_all(&home).unwrap();
-    runeengine::testing::posix_shell_for_tests(&home);
+    abyssalengine::testing::posix_shell_for_tests(&home);
     let mut cfg = preset("9router").unwrap().build("");
     cfg.secret = None;
     let mut model = ModelInfo::named("judge", false);
     model.context = Some(60_000);
     model.max_output = Some(256);
     cfg.models = vec![model];
-    runeengine::settings::configuration::Configuration::edit(
+    abyssalengine::settings::configuration::Configuration::edit(
         &home,
         Some("providers"),
         Some(json!({"default": cfg.name, "list": [cfg]})),
@@ -1272,7 +1281,7 @@ fn parallel_compact_runs_llm_summary_before_slow_terminal_use_finishes() {
         None,
     )
     .unwrap();
-    runeengine::settings::configuration::Configuration::edit(
+    abyssalengine::settings::configuration::Configuration::edit(
         &home,
         Some("compact.max_output_tokens"),
         Some(json!(256)),
@@ -1280,7 +1289,7 @@ fn parallel_compact_runs_llm_summary_before_slow_terminal_use_finishes() {
         None,
     )
     .unwrap();
-    runeengine::settings::configuration::Configuration::edit(
+    abyssalengine::settings::configuration::Configuration::edit(
         &home,
         Some("sanitizer.enabled"),
         Some(json!(false)),
@@ -1297,14 +1306,14 @@ fn parallel_compact_runs_llm_summary_before_slow_terminal_use_finishes() {
         requests: Mutex::new(Vec::new()),
     });
     let (mut engine, events) =
-        Engine::start(Config::at(home.join("rune.db"), home.clone(), provider.clone()).unwrap())
+        Engine::start(Config::at(home.join("abyssal.db"), home.clone(), provider.clone()).unwrap())
             .unwrap();
     let session = engine.open(project.to_str().unwrap()).unwrap().id();
 
     // Seed turn 1 so there is a completed older turn to summarise while turn 2 runs.
     {
-        let db =
-            runeengine::store::Db::open(&home.join("rune.db"), Duration::from_secs(5)).unwrap();
+        let db = abyssalengine::store::Db::open(&home.join("abyssal.db"), Duration::from_secs(5))
+            .unwrap();
         db.append_message(session, NewMessage::plain(1, Role::User, "earlier work"))
             .unwrap();
         db.append_message(
@@ -1372,7 +1381,8 @@ fn parallel_compact_runs_llm_summary_before_slow_terminal_use_finishes() {
         "compaction LLM call must run in parallel before terminal_use finishes"
     );
 
-    let db = runeengine::store::Db::open(&home.join("rune.db"), Duration::from_secs(5)).unwrap();
+    let db =
+        abyssalengine::store::Db::open(&home.join("abyssal.db"), Duration::from_secs(5)).unwrap();
     let rec = db
         .compaction(session)
         .unwrap()

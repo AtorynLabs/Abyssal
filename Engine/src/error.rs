@@ -56,7 +56,7 @@ pub enum Error {
     /// status and nothing else can supply it: 429 rests a key and tries the next
     /// one, 400 must be reported untouched, and a string is a terrible place to
     /// keep a number that decides control flow. A server's `Retry-After` is
-    /// not carried: Rune's own curve decides every wait (`crate::retry`).
+    /// not carried: Abyssal's own curve decides every wait (`crate::retry`).
     Rejected {
         status: u16,
         message: String,

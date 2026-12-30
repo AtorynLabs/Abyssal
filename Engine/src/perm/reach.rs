@@ -459,7 +459,7 @@ mod tests {
         assert_eq!(
             expand("$HOME/x", Some(&home), Os::Linux).unwrap(),
             PathBuf::from("$HOME/x"),
-            "bash expands $HOME itself before Rune sees a path"
+            "bash expands $HOME itself before Abyssal sees a path"
         );
         assert_eq!(
             expand("/c/Users/me", Some(&home), Os::Windows).unwrap(),
@@ -595,7 +595,7 @@ mod tests {
         if !posix_paths() {
             return;
         }
-        let base = std::env::temp_dir().join(format!("rune-reach-link-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("abyss-reach-link-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(base.join("real")).unwrap();
         if crate::platform::fixture::symlink(base.join("real"), base.join("homes")).is_err() {
@@ -610,7 +610,7 @@ mod tests {
 
     #[test]
     fn a_path_that_does_not_exist_yet_anchors_on_its_nearest_existing_parent() {
-        let dir = std::env::temp_dir().join(format!("rune-reach-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("abyss-reach-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let target = dir.join("not-yet/file.txt");
         let c = judge(target.to_str().unwrap(), Some(&home())).unwrap();
@@ -630,7 +630,7 @@ mod tests {
         // shared anchor, and std::env::temp_dir() follows TMPDIR — under a host
         // that redirects TMPDIR (e.g. into a scratch dir) the anchor stops being
         // /tmp and this test would judge the wrong directory entirely.
-        let target = Path::new("/tmp").join(format!("rune-absent-{}", std::process::id()));
+        let target = Path::new("/tmp").join(format!("abyss-absent-{}", std::process::id()));
         let c = judge(target.to_str().unwrap(), Some(&home())).unwrap();
         assert!(
             c.full_access,
@@ -649,7 +649,7 @@ mod tests {
     /// a narrow grant the person may keep — on every OS.
     #[test]
     fn no_folder_in_the_home_is_special() {
-        let dir = std::env::temp_dir().join(format!("rune-reach-dot-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("abyss-reach-dot-{}", std::process::id()));
         for name in [".ssh", ".aws", ".config/gh", ".bashrc.d"] {
             std::fs::create_dir_all(dir.join(name)).unwrap();
             let c = judge(dir.join(name).join("x").to_str().unwrap(), Some(&home())).unwrap();
@@ -668,7 +668,7 @@ mod tests {
         // does not exist, and an absent home anchors at `/home` — shared, and
         // therefore full access. The behaviour under test needs a plain,
         // existing, non-shared directory.
-        let dir = std::env::temp_dir().join(format!("rune-reach-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("abyss-reach-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let c = judge(dir.join("file.txt").to_str().unwrap(), Some(&home())).unwrap();
         assert!(!c.full_access);

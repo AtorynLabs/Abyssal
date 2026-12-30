@@ -114,7 +114,7 @@ fn addressed<T>(path: &Path, act: impl FnOnce(&Path) -> io::Result<T>) -> io::Re
     }
     use std::os::unix::fs::OpenOptionsExt;
     // A path handle: it names the directory without reading it, closes on
-    // exec like every descriptor Rune opens, and lives until `act` returns.
+    // exec like every descriptor Abyssal opens, and lives until `act` returns.
     let handle = std::fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_PATH | libc::O_DIRECTORY)

@@ -96,7 +96,7 @@ pub struct Project {
 
 impl Project {
     /// Whether this entry says nothing but where the project is: what is left
-    /// after its last server is removed, and is not kept (`rune.toml` collected
+    /// after its last server is removed, and is not kept (`abyssal.toml` collected
     /// one such stub per project).
     pub fn holds_nothing(&self) -> bool {
         self.servers.is_empty() && self.approved_servers.is_empty() && self.skill_roots.is_empty()
@@ -265,7 +265,7 @@ impl Settings {
             .iter()
             .map(|(id, s)| (id.clone(), (s.clone(), "user".into())))
             .collect();
-        let shared = root.join(".rune/Mcp.toml");
+        let shared = root.join(".abyssal/Mcp.toml");
         match if shared.symlink_metadata().is_err() {
             Err(Error::Io(std::io::Error::from(
                 std::io::ErrorKind::NotFound,
@@ -479,10 +479,10 @@ mod tests {
     /// What the owner sets under `[capabilities]` is what the engine runs on.
     #[test]
     fn the_owners_capability_limits_are_read_as_written() {
-        let home = std::env::temp_dir().join(format!("rune-caps-{}", std::process::id()));
+        let home = std::env::temp_dir().join(format!("abyss-caps-{}", std::process::id()));
         std::fs::create_dir_all(&home).unwrap();
         std::fs::write(
-            home.join("rune.toml"),
+            home.join("abyssal.toml"),
             "[capabilities]\ntimeout_seconds = 7\ncatalog_bytes = 16384\nexternal_skills_compatibility = true\n",
         )
         .unwrap();

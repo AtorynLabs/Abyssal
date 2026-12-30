@@ -75,7 +75,7 @@ pub struct Sent {
 }
 
 impl Sent {
-    /// The body this request became on the wire in each dialect Rune speaks —
+    /// The body this request became on the wire in each dialect Abyssal speaks —
     /// built when it was sent, by the same code a live call uses, so a test of
     /// the prompt cache compares the bytes a provider would actually key it on.
     pub fn wire(&self) -> Vec<Value> {

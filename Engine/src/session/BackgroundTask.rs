@@ -2,7 +2,7 @@
 //!
 //! # A task outlives the program watching it
 //!
-//! A live upgrade `exec`s a newer build of Rune in place — same process, same
+//! A live upgrade `exec`s a newer build of Abyssal in place — same process, same
 //! pid — and a background command (a dev server, a watcher) must keep running
 //! through it, untouched (owner, 2026-10-06). So a task is watched by pid, not
 //! through a handle only one program can hold, and its terminal can be let go
@@ -31,7 +31,7 @@ pub enum BackgroundTaskStatus {
     Killed {
         finished_at: i64,
     },
-    /// It was running when Rune stopped watching it, and nobody saw it end:
+    /// It was running when Abyssal stopped watching it, and nobody saw it end:
     /// what it did and its exit code are unknown, never guessed.
     Lost {
         reason: LostReason,
@@ -46,9 +46,9 @@ pub enum LostReason {
     /// The computer started again since the task was launched: the process
     /// went with the machine.
     Restart,
-    /// Rune stopped (a crash, a kill) while the machine ran on; a process of
+    /// Abyssal stopped (a crash, a kill) while the machine ran on; a process of
     /// the task still alive then is stopped, since nothing could watch it.
-    RuneStopped,
+    AbyssalStopped,
     /// Nothing says which: the task's start carries no identity (a record an
     /// earlier build wrote), or its exit status could not be read.
     Unknown,
@@ -61,11 +61,11 @@ impl LostReason {
             LostReason::Restart => {
                 "the computer restarted while it was running, so how it ended is unknown"
             }
-            LostReason::RuneStopped => {
-                "Rune stopped while it was running, so how it ended is unknown"
+            LostReason::AbyssalStopped => {
+                "Abyssal stopped while it was running, so how it ended is unknown"
             }
             LostReason::Unknown => {
-                "Rune stopped tracking it before it ended (Rune or the computer stopped), so how it ended is unknown"
+                "Abyssal stopped tracking it before it ended (Abyssal or the computer stopped), so how it ended is unknown"
             }
         }
     }
@@ -178,7 +178,7 @@ pub enum BackgroundRecord {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         tree: Option<String>,
     },
-    /// How it ended, as Rune saw it.
+    /// How it ended, as Abyssal saw it.
     Ended {
         task_id: String,
         status: BackgroundTaskStatus,
@@ -233,7 +233,7 @@ pub trait SessionWakeNotifier: Send + Sync {
     fn withdraw(&self, _text: &str) -> bool {
         false
     }
-    /// How many characters of Rune's own notifications wait unread for the
+    /// How many characters of Abyssal's own notifications wait unread for the
     /// next request — what a notification raised now shares the output
     /// ceiling with, so tasks that end together cost about one ceiling, not
     /// one each.
@@ -290,7 +290,7 @@ pub struct SessionTasks {
 }
 
 /// How a monitor watches its task: the configuration as it stands at each
-/// look, so a change to `rune.toml` reaches a task already running (hot
+/// look, so a change to `abyssal.toml` reaches a task already running (hot
 /// reload, never a snapshot taken at its start).
 #[derive(Debug, Clone)]
 pub struct Watch(WatchSource);
@@ -509,7 +509,7 @@ impl BackgroundTaskManager {
         }
     }
 
-    /// Characters of Rune's notifications waiting unread for the next request.
+    /// Characters of Abyssal's notifications waiting unread for the next request.
     fn queued(&self) -> usize {
         self.notifier().map_or(0, |notifier| notifier.queued())
     }
@@ -580,7 +580,7 @@ impl BackgroundTaskManager {
         };
         if wait.hidden {
             // A hidden entry's typed text is never shown; the wake says so in
-            // Rune's own line, where a process cannot overwrite it.
+            // Abyssal's own line, where a process cannot overwrite it.
             told.line
                 .push_str("; input hidden (what is typed is not shown)");
         }
@@ -1846,7 +1846,7 @@ pub fn state_of(task: &BackgroundTaskInfo) -> String {
 }
 
 /// Why a task whose end was never seen is lost, from what its start
-/// recorded: another boot took the process with it; in this boot Rune
+/// recorded: another boot took the process with it; in this boot Abyssal
 /// stopped watching it, and a process of it still alive is stopped, since
 /// nothing could see or stop it any more (as `adopt` stops one it cannot
 /// take over). Its number is only trusted with its start: a process that got
@@ -1884,7 +1884,7 @@ fn lost_reason(
                     crate::platform::terminate_tree(leader, tree.as_deref(), 200)
                 });
             }
-            LostReason::RuneStopped
+            LostReason::AbyssalStopped
         }
         Some(false) => LostReason::Restart,
         None => LostReason::Unknown,
@@ -2068,7 +2068,7 @@ mod tests {
 
     fn scratch(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir()
-            .join("rune-test")
+            .join("abyssal-test")
             .join(format!("bg-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir
@@ -2778,7 +2778,7 @@ mod tests {
 
     /// A task still running when its watcher went away is Lost, with the
     /// reason its identity gives: another boot is a restart; this boot is
-    /// Rune stopping — and a process of it still alive, the very one its
+    /// Abyssal stopping — and a process of it still alive, the very one its
     /// start names, is stopped. Lost is recorded once: every later opening
     /// reads the same end, and a process that got the number since is never
     /// touched.
@@ -2787,7 +2787,7 @@ mod tests {
         let Some(sh) = sh() else {
             return;
         };
-        let log = std::env::temp_dir().join(format!("rune-lost-{}.log", std::process::id()));
+        let log = std::env::temp_dir().join(format!("abyss-lost-{}.log", std::process::id()));
         let child = crate::platform::spawn_detached(
             &crate::platform::Launch::new(&sh).args(["-c", "sleep 30"]),
             std::fs::File::create(&log).unwrap(),
@@ -2827,8 +2827,8 @@ mod tests {
             other => panic!("{id} is {other:?}"),
         };
         assert_eq!(reason("bg_restart"), LostReason::Restart);
-        assert_eq!(reason("bg_orphan"), LostReason::RuneStopped);
-        assert_eq!(reason("bg_reused"), LostReason::RuneStopped);
+        assert_eq!(reason("bg_orphan"), LostReason::AbyssalStopped);
+        assert_eq!(reason("bg_reused"), LostReason::AbyssalStopped);
         let texts = notifier.0.lock().unwrap().clone();
         assert_eq!(texts.len(), 3, "{texts:?}");
         assert!(texts
@@ -2963,7 +2963,7 @@ mod tests {
             1024,
             "the watch already running reads it"
         );
-        // `terminal.cancel_grace` is one of Rune's own constants (owner,
+        // `terminal.cancel_grace` is one of Abyssal's own constants (owner,
         // 2026-11-08): a file that still names it does not move it.
         assert_eq!(watch.cancel_grace(), 200, "a constant, not a setting");
     }
@@ -3324,7 +3324,7 @@ mod tests {
             task_id: id.to_string(),
             pid: 4242,
             command: "true".into(),
-            out_file: PathBuf::from("/tmp/rune-test-bg.log"),
+            out_file: PathBuf::from("/tmp/abyssal-test-bg.log"),
             started_at: 0,
             status: BackgroundTaskStatus::Running,
             surfaced: false,
@@ -3606,7 +3606,7 @@ mod tests {
             }
         }
         let log_path =
-            std::env::temp_dir().join(format!("rune-shells-detail-{}.log", std::process::id()));
+            std::env::temp_dir().join(format!("abyss-shells-detail-{}.log", std::process::id()));
         std::fs::write(&log_path, "line 1\nline 2\nline 3\n").unwrap();
 
         let manager = BackgroundTaskManager::new();
@@ -3703,7 +3703,7 @@ mod tests {
             fn changed(&self) {}
         }
         let log_path =
-            std::env::temp_dir().join(format!("rune-bg-susp-{}.log", std::process::id()));
+            std::env::temp_dir().join(format!("abyss-bg-susp-{}.log", std::process::id()));
         std::fs::write(&log_path, "partial output\n").unwrap();
         let manager = BackgroundTaskManager::new();
         let cap = Arc::new(WakeCap::default());

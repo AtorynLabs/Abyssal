@@ -33,7 +33,7 @@ use crate::platform::{FileIdentity, Handed};
 pub enum ProcessState {
     /// Running: alive.
     Live,
-    /// Ended and not yet reaped by Rune, which keeps it by pid.
+    /// Ended and not yet reaped by Abyssal, which keeps it by pid.
     Zombie,
     /// Its program ended, the OS still ending it: macOS holds a process
     /// whose terminal still has output nobody read until it is read
@@ -42,7 +42,7 @@ pub enum ProcessState {
     Exiting,
 }
 
-/// `pid`'s state; `None` once it is gone (reaped, or never Rune's and
+/// `pid`'s state; `None` once it is gone (reaped, or never Abyssal's and
 /// ended).
 pub fn process_state(pid: i32) -> Option<ProcessState> {
     match super::process::kept_ended(pid) {
@@ -269,7 +269,7 @@ pub fn failing_file() -> io::Result<std::fs::File> {
     };
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let path = std::env::temp_dir().join(format!(
-        "rune-failing-{}-{}",
+        "abyss-failing-{}-{}",
         std::process::id(),
         NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
@@ -311,7 +311,7 @@ mod tests {
 
     #[test]
     fn restricted_access_comes_back_even_after_a_panic() {
-        let dir = std::env::temp_dir().join(format!("rune-restricted-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("abyss-restricted-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let failed = std::panic::catch_unwind(|| {

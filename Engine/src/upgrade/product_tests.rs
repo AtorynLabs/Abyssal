@@ -15,7 +15,7 @@ fn fresh_home_preparation_writes_no_help_which_comes_with_discovery() {
     // The capability switch decides whether help is installed: a start alone
     // never does it.
     assert!(!settings.join("product-skills").exists());
-    assert!(!settings.join("rune.toml").exists());
+    assert!(!settings.join("abyssal.toml").exists());
     assert!(!settings.join("master.key").exists());
     let project = base.join("project");
     std::fs::create_dir_all(&project).unwrap();
@@ -36,12 +36,12 @@ fn format_19_upgrades_without_changing_user_choices_or_personal_skills() {
     write_marker(&settings, 19).unwrap();
     let choices =
         "[ui]\ntheme = \"cyan\" # my choice\n[web_search]\nprovider = \"missing-choice\"\n";
-    std::fs::write(settings.join("rune.toml"), choices).unwrap();
+    std::fs::write(settings.join("abyssal.toml"), choices).unwrap();
     std::fs::create_dir_all(settings.join("skills/mine")).unwrap();
     std::fs::write(settings.join("skills/mine/notes.md"), "mine").unwrap();
     prepare(&settings, &settings, &[], &mut |_| {}).unwrap();
     assert_eq!(
-        std::fs::read_to_string(settings.join("rune.toml")).unwrap(),
+        std::fs::read_to_string(settings.join("abyssal.toml")).unwrap(),
         choices
     );
     assert_eq!(
@@ -154,7 +154,7 @@ fn an_upgrade_that_cannot_write_stops_before_changing_anything() {
     std::fs::create_dir_all(home.join("run")).unwrap();
     let settings = home.join("settings");
     std::fs::create_dir(&settings).unwrap();
-    std::fs::write(settings.join("rune.toml"), "[ui]\ntheme = \"cyan\"\n").unwrap();
+    std::fs::write(settings.join("abyssal.toml"), "[ui]\ntheme = \"cyan\"\n").unwrap();
     let read_only = crate::platform::fixture::Restricted::new(&settings, 0o500).unwrap();
     let result = prepare(&home, &settings, &[], &mut |_| {});
     drop(read_only);
@@ -173,7 +173,7 @@ fn an_upgrade_that_cannot_write_stops_before_changing_anything() {
 fn a_step_that_fails_part_way_keeps_its_cause() {
     let home = tests::temp("step-io-kind");
     write_marker(&home, 18).unwrap();
-    let config = home.join("rune.toml");
+    let config = home.join("abyssal.toml");
     std::fs::write(&config, "[ui]\ntheme = \"cyan\"\n").unwrap();
     let unreadable = crate::platform::fixture::Restricted::new(&config, 0o000).unwrap();
     let result = prepare(&home, &home, &[], &mut |_| {});

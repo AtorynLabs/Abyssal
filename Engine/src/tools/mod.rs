@@ -92,7 +92,7 @@ pub struct Outcome {
     pub detail: Option<Value>,
 }
 
-/// The output and Rune's notes are separate until the caller chooses its
+/// The output and Abyssal's notes are separate until the caller chooses its
 /// envelope. In particular, a process report must not discover notes by parsing
 /// a command's output: a command can print the same tags.
 pub(super) struct ProcessOutput {
@@ -101,7 +101,7 @@ pub(super) struct ProcessOutput {
 }
 
 impl ProcessOutput {
-    /// The result as the model reads it: Rune's notices, one line each, then
+    /// The result as the model reads it: Abyssal's notices, one line each, then
     /// the tool's own output.
     ///
     /// The `Key: value` envelope this used to write belongs to the background
@@ -525,7 +525,7 @@ pub trait Tool: Send + Sync {
     }
 
     /// The server and the server's own name of an MCP tool; `None` for every
-    /// tool of Rune's own.
+    /// tool of Abyssal's own.
     fn mcp_identity(&self) -> Option<(String, String)> {
         None
     }
@@ -699,7 +699,7 @@ pub struct Registry {
     /// is fixed when the registry is built.
     declared: Mutex<Option<Arc<Declared>>>,
     read_only: bool,
-    /// A one-shot run (`rune -p`): every tool stays known, nothing is offered.
+    /// A one-shot run (`abyss -p`): every tool stays known, nothing is offered.
     one_shot: bool,
     limits: Arc<Limits>,
     tools: Vec<Arc<dyn Tool>>,
@@ -717,7 +717,7 @@ impl Default for Registry {
 impl Registry {
     /// The limits reach the tools that enforce them, read live at each call. No
     /// declaration quotes a configured value: declarations are the first bytes
-    /// of every request, so one that moved with `rune.toml` would void every
+    /// of every request, so one that moved with `abyssal.toml` would void every
     /// session's prompt cache. A tool that holds a call to a limit names it in
     /// its result instead.
     pub fn new(limits: Arc<Limits>, settings: Arc<Mutex<Settings>>) -> Registry {
@@ -767,8 +767,8 @@ impl Registry {
         registry
     }
 
-    /// One prompt, one answer, no tools on the wire. `rune -p` keeps every tool
-    /// known — the note it opens with names what this Rune could do in a full
+    /// One prompt, one answer, no tools on the wire. `abyss -p` keeps every tool
+    /// known — the note it opens with names what this Abyssal could do in a full
     /// session — but a request built from this registry carries no declarations
     /// ([`Registry::declarations`]), and a call that slips through anyway is
     /// refused by the session (`super::session::call`), never executed.
@@ -856,7 +856,7 @@ impl Registry {
 
     pub fn register(&self, tool: Arc<dyn Tool>) -> Result<()> {
         if self.tools.iter().any(|t| t.name() == tool.name()) {
-            return Err(Error::invalid("External tool collides with a Rune tool"));
+            return Err(Error::invalid("External tool collides with a Abyssal tool"));
         }
         if !self.read_only {
             let mut entries = crate::panic::lock(&self.external);
@@ -892,12 +892,12 @@ impl Registry {
         self.tools.iter().map(|t| t.declaration()).collect()
     }
 
-    /// Whether this registry serves a one-shot run (`rune -p`).
+    /// Whether this registry serves a one-shot run (`abyss -p`).
     pub fn is_one_shot(&self) -> bool {
         self.one_shot
     }
 
-    /// One line per tool this Rune knows, `- name — first line`: what the
+    /// One line per tool this Abyssal knows, `- name — first line`: what the
     /// one-shot note names as the work a full session could do. No schema rides
     /// with it, and the lines are byte-stable per build — declarations never
     /// quote a configured value — so the note they make stays cacheable for the
@@ -928,7 +928,7 @@ impl Registry {
             .iter()
             .map(|t| {
                 let decl = t.declaration();
-                json!({"id":decl.name,"name":decl.name,"kind":"tool","source":"rune-builtin","scope":"product","description":decl.description,"parameters":decl.parameters,"mutates":t.mutates()})
+                json!({"id":decl.name,"name":decl.name,"kind":"tool","source":"abyssal-builtin","scope":"product","description":decl.description,"parameters":decl.parameters,"mutates":t.mutates()})
             })
             .collect();
         let external = crate::panic::lock(&self.external);
@@ -974,7 +974,7 @@ pub fn outside_paths(args: &Value, fields: &[&str]) -> Vec<String> {
 /// pattern). The walk starts in the named folder instead of the workspace
 /// root: what it finds is what a walk of the whole workspace filtered by the
 /// pattern finds, but the entry budget is spent there, not in every other
-/// folder first, and a folder no walk enters on its own (`.git`, `.rune`) is
+/// folder first, and a folder no walk enters on its own (`.git`, `.abyssal`) is
 /// searched when the pattern names it.
 pub struct Scope {
     /// Where the walk starts.
@@ -1114,7 +1114,7 @@ pub fn action_of(args: &Value) -> &str {
     args.get("action").and_then(|v| v.as_str()).unwrap_or("")
 }
 
-/// The one field name models reach for instead of the one Rune uses.
+/// The one field name models reach for instead of the one Abyssal uses.
 ///
 /// `action` is what the user and the permission classifier read before a call
 /// runs, so it stays `action` — the field is the architecture. But models
@@ -1384,7 +1384,7 @@ fn first_sentence(description: &str) -> String {
 
 /// The name a model reaches for instead of the real one.
 ///
-/// Every entry is a plain synonym of a Rune tool, never a redirect to a
+/// Every entry is a plain synonym of a Abyssal tool, never a redirect to a
 /// different capability. Explicit and short on purpose: a similarity score
 /// matches `write_files` to `patch_file` — nearer by edit distance than to
 /// `create_file` — and taking that would be a silently wrong tool. A name that
@@ -1587,7 +1587,7 @@ mod tests {
         }
         let mut config =
             crate::settings::configuration::Configuration::from_values(values).unwrap();
-        config.home = std::env::temp_dir().join(format!("rune-envelope-{}", std::process::id()));
+        config.home = std::env::temp_dir().join(format!("abyss-envelope-{}", std::process::id()));
         let raw = format!("{}{}", "é".repeat(100), "z".repeat(150));
         let metadata = json!({"exit_code":7,"status":"Completed"});
         let first = Outcome::process_output(
@@ -1668,7 +1668,7 @@ mod tests {
         let mut config =
             crate::settings::configuration::Configuration::from_values(values).unwrap();
         let path =
-            std::env::temp_dir().join(format!("rune-envelope-blocked-{}", std::process::id()));
+            std::env::temp_dir().join(format!("abyss-envelope-blocked-{}", std::process::id()));
         std::fs::write(&path, "not a directory").unwrap();
         config.home = path.clone();
         let result = Outcome::process_output(
@@ -1701,7 +1701,7 @@ mod tests {
         let mut config =
             crate::settings::configuration::Configuration::from_values(values).unwrap();
         config.home =
-            std::env::temp_dir().join(format!("rune-structured-output-{}", std::process::id()));
+            std::env::temp_dir().join(format!("abyss-structured-output-{}", std::process::id()));
         let raw = json!({"entries": ["é".repeat(300)], "next_cursor": "next-page"}).to_string();
         for tool in ["discover_capabilities", "read_mcp_resource"] {
             let outcome = Outcome::process_output(
@@ -1890,7 +1890,7 @@ mod tests {
         }
     }
 
-    /// One-shot (`rune -p`): no schema reaches the model, yet the note it
+    /// One-shot (`abyss -p`): no schema reaches the model, yet the note it
     /// opens with still names every tool a full session could carry.
     #[test]
     fn one_shot_registry_offers_nothing_but_knows_everything() {
@@ -2054,7 +2054,7 @@ mod tests {
     /// a tool enforces leaves the declarations byte for byte as they were.
     #[test]
     fn declarations_do_not_move_when_the_configuration_does() {
-        let home = std::env::temp_dir().join(format!("rune-decl-static-{}", std::process::id()));
+        let home = std::env::temp_dir().join(format!("abyss-decl-static-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(&home).unwrap();
         let config = crate::settings::configuration::Shared::load(&home).unwrap();
@@ -2064,7 +2064,7 @@ mod tests {
         );
         let before = serde_json::to_string(&registry.declarations()).unwrap();
         std::fs::write(
-            home.join("rune.toml"),
+            home.join("abyssal.toml"),
             "[find_files]\nmatches = 7\n[search_text]\nmatches = 9\n[web_search]\nresults = 3\n\
              [inspect_file]\nmax_file_size = \"1KiB\"\n[tasks]\nmax_tasks = 4\nmax_chars_per_task = 30\n\
              [terminal]\ncommand_timeout = \"5s\"\n[web_fetch]\ntimeout = \"7s\"\nmax_output_chars = 1234\n",
@@ -2434,13 +2434,13 @@ mod tests {
     }
 
     fn workspace(tag: &str) -> (std::path::PathBuf, crate::jail::Jail) {
-        let root = std::env::temp_dir().join(format!("rune-scope-{tag}-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("abyss-scope-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("src/ui")).unwrap();
-        std::fs::create_dir_all(root.join(".rune/skills/one")).unwrap();
+        std::fs::create_dir_all(root.join(".abyssal/skills/one")).unwrap();
         std::fs::write(root.join("src/main.rs"), "fn main() {}\n").unwrap();
         std::fs::write(root.join("src/ui/draw.rs"), "// draw\n").unwrap();
-        std::fs::write(root.join(".rune/skills/one/SKILL.md"), "# one\n").unwrap();
+        std::fs::write(root.join(".abyssal/skills/one/SKILL.md"), "# one\n").unwrap();
         let root = crate::platform::canonical(&root).unwrap();
         let jail = crate::jail::Jail::new(&root).unwrap();
         (root, jail)
@@ -2476,8 +2476,8 @@ mod tests {
         assert!(bare.glob.as_ref().unwrap().matches("src/ui/draw.rs"));
 
         // Named, a folder no walk enters on its own is searched.
-        let skills = Scope::of(&jail, ".rune/skills/**/SKILL.md").unwrap();
-        assert_eq!(skills.dir, root.join(".rune/skills"));
+        let skills = Scope::of(&jail, ".abyssal/skills/**/SKILL.md").unwrap();
+        assert_eq!(skills.dir, root.join(".abyssal/skills"));
         assert!(skills.glob.as_ref().unwrap().matches("one/SKILL.md"));
         let _ = std::fs::remove_dir_all(&root);
     }

@@ -590,12 +590,12 @@ result = []
 loop = GLib.MainLoop()
 
 class Receiver(dbus.service.Object):
-    @dbus.service.method("org.rune.KWinHelper", in_signature="s", out_signature="")
+    @dbus.service.method("org.abyss.KWinHelper", in_signature="s", out_signature="")
     def Report(self, payload):
         result.append(payload)
         loop.quit()
 
-svc = f"org.rune.KWinWin_{os.getpid()}"
+svc = f"org.abyss.KWinWin_{os.getpid()}"
 bus_name = dbus.service.BusName(svc, bus=bus)
 recv = Receiver(bus, "/Receiver")
 
@@ -623,7 +623,7 @@ for (var i = 0; i < wins.length; i++) {{
         active: workspace.activeWindow === w && (w.onAllDesktops || !w.desktops || w.desktops.length === 0 || w.desktops.indexOf(workspace.currentDesktop) !== -1)
     }});
 }}
-callDBus("{svc}", "/Receiver", "org.rune.KWinHelper", "Report", JSON.stringify(out));
+callDBus("{svc}", "/Receiver", "org.abyss.KWinHelper", "Report", JSON.stringify(out));
 """
 fd, path = tempfile.mkstemp(suffix=".js")
 os.write(fd, js.encode("utf-8"))
@@ -631,7 +631,7 @@ os.close(fd)
 try:
     kwin = bus.get_object("org.kde.KWin", "/Scripting")
     scripting = dbus.Interface(kwin, "org.kde.kwin.Scripting")
-    plugin = f"rune_list_{os.getpid()}"
+    plugin = f"abyssal_list_{os.getpid()}"
     sid = scripting.loadScript(path, plugin, signature="ss")
     sobj = bus.get_object("org.kde.KWin", f"/Scripting/Script{sid}")
     dbus.Interface(sobj, "org.kde.kwin.Script").run()
@@ -961,7 +961,7 @@ pub fn arm_kde_pre_spawn_catcher() {
         return;
     }
     let seq = KWIN_SCRIPT_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let plugin = format!("rune_catch_{}_{}", std::process::id(), seq);
+    let plugin = format!("abyssal_catch_{}_{}", std::process::id(), seq);
     let preferred_id = {
         crate::panic::lock(&AI_DESKTOP_ID)
             .clone()
@@ -1030,7 +1030,7 @@ import sys, os, tempfile, time, dbus
 js_code = sys.stdin.read()
 plugin = sys.argv[1]
 bus = dbus.SessionBus()
-fd, path = tempfile.mkstemp(prefix="rune-catch-", suffix=".js")
+fd, path = tempfile.mkstemp(prefix="abyss-catch-", suffix=".js")
 os.write(fd, js_code.encode("utf-8"))
 os.close(fd)
 try:
@@ -1268,7 +1268,7 @@ fn move_window_to_empty_desktop_x11(handle: &str, prev_active: Option<&str>) -> 
 
 fn move_window_to_empty_desktop_kde(handle: &str, prev_active: Option<&str>) -> Option<String> {
     let seq = KWIN_SCRIPT_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let svc = format!("org.rune.KWinPlace_{}_{}", std::process::id(), seq);
+    let svc = format!("org.abyss.KWinPlace_{}_{}", std::process::id(), seq);
     let preferred_id = {
         crate::panic::lock(&AI_DESKTOP_ID)
             .clone()
@@ -1340,7 +1340,7 @@ if (targetWin && desktops.length > 1) {{
 }} else if (prevWin && prevWin !== targetWin) {{
     workspace.activeWindow = prevWin;
 }}
-callDBus("{svc}", "/Receiver", "org.rune.KWinPlace", "Report", JSON.stringify(out));
+callDBus("{svc}", "/Receiver", "org.abyss.KWinPlace", "Report", JSON.stringify(out));
 "#
     );
     let py = r#"
@@ -1356,7 +1356,7 @@ result = []
 loop = GLib.MainLoop()
 
 class Receiver(dbus.service.Object):
-    @dbus.service.method("org.rune.KWinPlace", in_signature="s", out_signature="")
+    @dbus.service.method("org.abyss.KWinPlace", in_signature="s", out_signature="")
     def Report(self, payload):
         result.append(payload)
         loop.quit()
@@ -1364,13 +1364,13 @@ class Receiver(dbus.service.Object):
 bus_name = dbus.service.BusName(svc, bus=bus)
 recv = Receiver(bus, "/Receiver")
 
-fd, path = tempfile.mkstemp(prefix="rune-place-", suffix=".js")
+fd, path = tempfile.mkstemp(prefix="abyss-place-", suffix=".js")
 os.write(fd, js_code.encode("utf-8"))
 os.close(fd)
 try:
     kwin = bus.get_object("org.kde.KWin", "/Scripting")
     scripting = dbus.Interface(kwin, "org.kde.kwin.Scripting")
-    plugin = "rune_place_" + str(os.getpid()) + "_" + svc.rsplit("_", 1)[-1]
+    plugin = "abyssal_place_" + str(os.getpid()) + "_" + svc.rsplit("_", 1)[-1]
     sid = scripting.loadScript(path, plugin, signature="ss")
     sobj = bus.get_object("org.kde.KWin", "/Scripting/Script" + str(sid))
     dbus.Interface(sobj, "org.kde.kwin.Script").run()
@@ -1405,7 +1405,7 @@ print(result[0] if result else "{}")
 fn focus_window_kde(handle: &str) -> Result<()> {
     let target = handle.trim();
     let seq = KWIN_SCRIPT_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let svc = format!("org.rune.KWinFocus_{}_{}", std::process::id(), seq);
+    let svc = format!("org.abyss.KWinFocus_{}_{}", std::process::id(), seq);
     let js = format!(
         r#"
 var target = {target_literal};
@@ -1426,7 +1426,7 @@ for (var i = 0; i < wins.length; i++) {{
         break;
     }}
 }}
-callDBus("{svc}", "/Receiver", "org.rune.KWinFocus", "Report", done);
+callDBus("{svc}", "/Receiver", "org.abyss.KWinFocus", "Report", done);
 "#,
         target_literal = serde_json::to_string(target).unwrap_or_else(|_| "\"\"".into()),
         svc = svc
@@ -1444,7 +1444,7 @@ result = []
 loop = GLib.MainLoop()
 
 class Receiver(dbus.service.Object):
-    @dbus.service.method("org.rune.KWinFocus", in_signature="s", out_signature="")
+    @dbus.service.method("org.abyss.KWinFocus", in_signature="s", out_signature="")
     def Report(self, payload):
         result.append(payload)
         loop.quit()
@@ -1452,13 +1452,13 @@ class Receiver(dbus.service.Object):
 bus_name = dbus.service.BusName(svc, bus=bus)
 recv = Receiver(bus, "/Receiver")
 
-fd, path = tempfile.mkstemp(prefix="rune-focus-", suffix=".js")
+fd, path = tempfile.mkstemp(prefix="abyss-focus-", suffix=".js")
 os.write(fd, js_code.encode("utf-8"))
 os.close(fd)
 try:
     kwin = bus.get_object("org.kde.KWin", "/Scripting")
     scripting = dbus.Interface(kwin, "org.kde.kwin.Scripting")
-    plugin = "rune_focus_" + str(os.getpid()) + "_" + svc.rsplit("_", 1)[-1]
+    plugin = "abyssal_focus_" + str(os.getpid()) + "_" + svc.rsplit("_", 1)[-1]
     sid = scripting.loadScript(path, plugin, signature="ss")
     sobj = bus.get_object("org.kde.KWin", "/Scripting/Script" + str(sid))
     dbus.Interface(sobj, "org.kde.kwin.Script").run()
@@ -1915,7 +1915,7 @@ def on_resp(code, results):
     loop.quit()
 
 import time as _time
-token = f"rune_shot_{os.getpid()}_{_time.time_ns() % 1000000000}"
+token = f"abyssal_shot_{os.getpid()}_{_time.time_ns() % 1000000000}"
 sender = bus.get_unique_name().lstrip(":").replace(".", "_")
 req_path = f"/org/freedesktop/portal/desktop/request/{sender}/{token}"
 bus.add_signal_receiver(on_resp, signal_name="Response", dbus_interface="org.freedesktop.portal.Request", path=req_path)
@@ -1958,7 +1958,7 @@ fn kde_restore_desktop_and_window(desktop_id: Option<&str>, prev_handle: Option<
     let win_lit =
         serde_json::to_string(prev_handle.unwrap_or("")).unwrap_or_else(|_| "\"\"".into());
     let seq = KWIN_SCRIPT_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let svc = format!("org.rune.KWinRest_{}_{}", std::process::id(), seq);
+    let svc = format!("org.abyss.KWinRest_{}_{}", std::process::id(), seq);
     let js = format!(
         r#"
 var deskId = {desk_lit};
@@ -1981,7 +1981,7 @@ if (winId) {{
         }}
     }}
 }}
-callDBus("{svc}", "/Receiver", "org.rune.KWinRest", "Report", "ok");
+callDBus("{svc}", "/Receiver", "org.abyss.KWinRest", "Report", "ok");
 "#
     );
     let py = r#"
@@ -1996,20 +1996,20 @@ bus = dbus.SessionBus()
 loop = GLib.MainLoop()
 
 class Receiver(dbus.service.Object):
-    @dbus.service.method("org.rune.KWinRest", in_signature="s", out_signature="")
+    @dbus.service.method("org.abyss.KWinRest", in_signature="s", out_signature="")
     def Report(self, payload):
         loop.quit()
 
 bus_name = dbus.service.BusName(svc, bus=bus)
 recv = Receiver(bus, "/Receiver")
 
-fd, path = tempfile.mkstemp(prefix="rune-rest-", suffix=".js")
+fd, path = tempfile.mkstemp(prefix="abyss-rest-", suffix=".js")
 os.write(fd, js_code.encode("utf-8"))
 os.close(fd)
 try:
     kwin = bus.get_object("org.kde.KWin", "/Scripting")
     scripting = dbus.Interface(kwin, "org.kde.kwin.Scripting")
-    plugin = "rune_rest_" + str(os.getpid()) + "_" + svc.rsplit("_", 1)[-1]
+    plugin = "abyssal_rest_" + str(os.getpid()) + "_" + svc.rsplit("_", 1)[-1]
     sid = scripting.loadScript(path, plugin, signature="ss")
     sobj = bus.get_object("org.kde.KWin", "/Scripting/Script" + str(sid))
     dbus.Interface(sobj, "org.kde.kwin.Script").run()
@@ -2222,7 +2222,7 @@ ops = json.loads(sys.stdin.read())
 dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
 bus = dbus.SessionBus()
 
-cache_dir = os.path.join(os.environ.get("XDG_CACHE_HOME", os.path.expanduser("~/.cache")), "rune")
+cache_dir = os.path.join(os.environ.get("XDG_CACHE_HOME", os.path.expanduser("~/.cache")), "abyss")
 os.makedirs(cache_dir, exist_ok=True)
 token_file = os.path.join(cache_dir, "portal_restore_token")
 restore_token = ""
@@ -2238,7 +2238,7 @@ sender = bus.get_unique_name().lstrip(":").replace(".", "_")
 def portal_call(method, *args):
     res = {}
     loop = GLib.MainLoop()
-    tok = f"rune_rd_{os.getpid()}_{int(time.monotonic_ns() % 1000000)}"
+    tok = f"abyssal_rd_{os.getpid()}_{int(time.monotonic_ns() % 1000000)}"
     req_path = f"/org/freedesktop/portal/desktop/request/{sender}/{tok}"
     def on_resp(code, results):
         res["code"] = int(code)
@@ -2259,7 +2259,7 @@ def portal_call(method, *args):
         sys.exit(1)
     return res.get("results", {})
 
-sess_tok = f"rune_sess_{os.getpid()}_{time.time_ns() % 1000000000}"
+sess_tok = f"abyssal_sess_{os.getpid()}_{time.time_ns() % 1000000000}"
 r1 = portal_call(rd.CreateSession, {"session_handle_token": sess_tok})
 sess_path = str(r1.get("session_handle", f"/org/freedesktop/portal/desktop/session/{sender}/{sess_tok}"))
 
@@ -2337,7 +2337,7 @@ try:
     pkts = bytearray()
     pkts += ei_msg(0, 0, struct.pack("<I", 1))
     pkts += ei_msg(0, 2, struct.pack("<I", 2))
-    pkts += ei_msg(0, 3, pack_str("rune-computer-use"))
+    pkts += ei_msg(0, 3, pack_str("abyss-computer-use"))
     for name, ver in [
         ("ei_connection", 1), ("ei_callback", 1), ("ei_pingpong", 1),
         ("ei_seat", 1), ("ei_device", 2),

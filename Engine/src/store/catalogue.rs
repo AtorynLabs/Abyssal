@@ -8,7 +8,7 @@
 //! This is the only code that touches the table. It opens the database
 //! exactly as the store does ([`super::connect`]: the busy timeout before
 //! anything else, WAL only when the file is not already), because a second
-//! Rune process starting alongside the first is refused instantly by a
+//! Abyssal process starting alongside the first is refused instantly by a
 //! connection with no busy handler. It does not run the store's start-up work:
 //! the schema is the store's migration's, and recovering another process's
 //! draft promotion from a settings read would be a write nobody asked for.
@@ -17,8 +17,8 @@
 //!
 //! The database is named by its path, never derived from where the settings
 //! live: in a split layout (a test, a second install) the settings directory
-//! has no database, and deriving one there made a second `rune.db` beside
-//! `rune.toml`.
+//! has no database, and deriving one there made a second `abyssal.db` beside
+//! `abyssal.toml`.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -202,7 +202,7 @@ mod tests {
 
     fn home(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir()
-            .join("rune-test")
+            .join("abyssal-test")
             .join(format!("catalogue-{}-{tag}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -210,7 +210,10 @@ mod tests {
     }
 
     fn catalogue(dir: &Path) -> Catalogue {
-        Catalogue::at(&dir.join("rune.db"), Shared::new(Configuration::default()))
+        Catalogue::at(
+            &dir.join("abyssal.db"),
+            Shared::new(Configuration::default()),
+        )
     }
 
     /// A database another process is still making — the file is there, the
@@ -220,7 +223,7 @@ mod tests {
     #[test]
     fn a_database_whose_schema_is_still_being_made_reads_as_empty() {
         let dir = home("half-made");
-        let db = dir.join("rune.db");
+        let db = dir.join("abyssal.db");
         drop(rusqlite::Connection::open(&db).unwrap());
         assert!(db.exists());
         let catalogue = catalogue(&dir);
@@ -247,12 +250,12 @@ mod tests {
         let dir = home("first");
         let catalogue = catalogue(&dir);
         assert!(catalogue.read().unwrap().is_empty());
-        assert!(!dir.join("rune.db").exists(), "a read made a database");
+        assert!(!dir.join("abyssal.db").exists(), "a read made a database");
 
         catalogue
             .replace("p", &[("m".into(), "{\"id\":\"m\"}".into())])
             .unwrap();
-        let db = crate::store::Db::open(&dir.join("rune.db"), std::time::Duration::from_secs(1))
+        let db = crate::store::Db::open(&dir.join("abyssal.db"), std::time::Duration::from_secs(1))
             .unwrap();
         let version: i64 = db
             .conn()
@@ -306,7 +309,7 @@ mod tests {
             .is_err());
 
         let dir = home("broken");
-        std::fs::write(dir.join("rune.db"), b"this is not a database").unwrap();
+        std::fs::write(dir.join("abyssal.db"), b"this is not a database").unwrap();
         assert!(catalogue(&dir).read().is_err());
         assert!(catalogue(&dir).forget_provider("p").is_err());
     }

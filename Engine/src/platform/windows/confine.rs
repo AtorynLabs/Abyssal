@@ -1,4 +1,4 @@
-//! Confinement of the commands Rune starts on Windows: a restricted token
+//! Confinement of the commands Abyssal starts on Windows: a restricted token
 //! and ACL entries.
 //!
 //! Windows has no Landlock: what a process may open is decided by each
@@ -19,12 +19,12 @@
 //! building one (`Sandbox::probe` reports what would apply) leaves nothing on
 //! disk — and Windows hands an inherited entry down to what a folder holds,
 //! once. Each is recorded in the ledger before it is written (`ledger.rs`),
-//! so `rune -sandbox reset` takes every one back; a confinement given no
+//! so `abyss -sandbox reset` takes every one back; a confinement given no
 //! ledger writes none.
 //!
 //! Windows's own folders get no entry, nor does anything in them or holding
 //! them — a drive's root, `C:\Users` ([`windows_own`]): an Administrator's
-//! Rune could write one, and an elevated terminal starts in `System32`. What
+//! Abyssal could write one, and an elevated terminal starts in `System32`. What
 //! a command needs of them it reads through the other restricting SIDs, as
 //! every program of the user does.
 //!
@@ -121,10 +121,10 @@ pub(super) enum Mechanism {
     /// No restricting SID at all — one access check, as the account — with
     /// Administrators and Authenticated Users deny-only: what Windows lets
     /// every signed-in user change (a folder made at a drive's root) is not
-    /// this token's. For an account of Rune's own, whose grants are entries
+    /// this token's. For an account of Abyssal's own, whose grants are entries
     /// for that account.
     DenyOnlyToken,
-    /// A dedicated local user account (`rune-sbx-<8hex>`) running commands
+    /// A dedicated local user account (`abyssal-sbx-<8hex>`) running commands
     /// through the persistent runner under a deny-only token, with ACL
     /// grants naming that account's SID.
     Account,
@@ -198,7 +198,7 @@ pub struct Unconfined {
     pub reason: String,
 }
 
-/// Where Windows keeps its devices (`\\.\NUL`, `\\.\CON`): nothing Rune
+/// Where Windows keeps its devices (`\\.\NUL`, `\\.\CON`): nothing Abyssal
 /// grants by an ACL entry — a command reaches a device through the handles
 /// it is given and the devices' own security — but named so a policy can say
 /// a command already reaches them.
@@ -210,7 +210,7 @@ fn canonical(path: &Path) -> Option<PathBuf> {
     super::canonical(path).ok()
 }
 
-/// The SID Rune grants `path` under, for writing or only reading: the same
+/// The SID Abyssal grants `path` under, for writing or only reading: the same
 /// SID for the same path however it is spelt — Windows names compare
 /// without case.
 fn sid_for(mechanism: Mechanism, write: bool, path: &Path) -> Sid {
@@ -227,7 +227,7 @@ fn sid_for(mechanism: Mechanism, write: bool, path: &Path) -> Sid {
     }
 }
 
-/// Why `path` is Windows's own and gets no entry from Rune: the root of a
+/// Why `path` is Windows's own and gets no entry from Abyssal: the root of a
 /// drive; the Windows folder, Program Files or ProgramData, or anything in
 /// them; or a folder holding one of them or every user's profile
 /// (`C:\Users`). An entry handed down from any of these reaches every file
@@ -242,7 +242,7 @@ fn windows_own(path: &Path) -> Option<String> {
         return Some(format!("{} is the root of a drive", path.display()));
     }
     // (folder, whether what it holds is Windows's too) — where Windows keeps
-    // them does not change while Rune runs.
+    // them does not change while Abyssal runs.
     static FOLDERS: OnceLock<Vec<(PathBuf, bool)>> = OnceLock::new();
     let folders = FOLDERS.get_or_init(|| {
         [
@@ -316,7 +316,7 @@ impl Confinement {
             .ok_or_else(|| unconfined("the project directory could not be granted".into()))?;
         if let Some(why) = windows_own(&project) {
             return Err(unconfined(format!(
-                "the project directory could not be granted: {why}, and Rune writes no access entry there"
+                "the project directory could not be granted: {why}, and Abyssal writes no access entry there"
             )));
         }
         may_change_access(&project).map_err(|e| {
@@ -445,7 +445,7 @@ impl Confinement {
     /// `Everyone` to read (CI measurement, 2026-10-19: a confined command
     /// opened one to read and was refused to write) — no restricting SID
     /// can take that away without breaking Git Bash and Windows's HTTPS.
-    /// Under the restricted token, also why Rune's own account is not in
+    /// Under the restricted token, also why Abyssal's own account is not in
     /// use: never a silent fallback.
     pub fn gaps(&self) -> Vec<crate::platform::Gap> {
         let readable = crate::platform::Gap {
@@ -462,7 +462,7 @@ impl Confinement {
             id: "pipes_readable_by_every_user",
             detail: "A confined command can open, to read only, a named pipe another \
                      program made with Windows's default security, and receive what that \
-                     program sends on it. Writing to such a pipe is refused, and Rune's own \
+                     program sends on it. Writing to such a pipe is refused, and Abyssal's own \
                      pipes admit only you."
                 .into(),
             fix: "A program whose pipe must stay private gives it an access list that \
@@ -477,10 +477,10 @@ impl Confinement {
                         id: "sandbox_account_not_in_use",
                         detail: format!(
                             "Commands run under a restricted token of your own account, not \
-                             Rune's sandbox account: {why}. Git Bash and Windows's own HTTPS \
+                             Abyssal's sandbox account: {why}. Git Bash and Windows's own HTTPS \
                              cannot run confined this way."
                         ),
-                        fix: "Run `rune -sandbox setup` and confirm the administrator prompt.",
+                        fix: "Run `abyss -sandbox setup` and confirm the administrator prompt.",
                     });
                 }
                 gaps
@@ -646,7 +646,7 @@ impl Confinement {
                     return Err(io::Error::new(
                         error.kind(),
                         format!(
-                            "Rune could not let its confined commands into {}: {error}",
+                            "Abyssal could not let its confined commands into {}: {error}",
                             planned.path.display()
                         ),
                     ))
@@ -672,7 +672,7 @@ fn write_grant(planned: &Grant, ledger: Option<&mut io::Result<Ledger>>) -> io::
         Some(Err(error)) => {
             return Err(io::Error::new(
                 error.kind(),
-                format!("the record of Rune's grants could not be opened: {error}"),
+                format!("the record of Abyssal's grants could not be opened: {error}"),
             ))
         }
         None if present => {}
@@ -728,7 +728,7 @@ fn shared_runtime_unconfinable(program: &Path) -> Option<String> {
 }
 
 /// Take back every entry the ledger at `ledger` records, from the path it is
-/// on; what could not be taken back stays recorded, with why. A Rune still
+/// on; what could not be taken back stays recorded, with why. A Abyssal still
 /// running writes again what its next command needs.
 pub fn forget_grants(ledger: &Path) -> io::Result<Forgotten> {
     crate::panic::lock(session_holds()).clear();
@@ -765,7 +765,7 @@ pub fn forget_grants(ledger: &Path) -> io::Result<Forgotten> {
 /// Per-session OS shared file locks held for each `session_scoped` grant so
 /// closing one session or ending a one-call grant never revokes an ACL entry
 /// on a project or reach path while another open session (in this process or
-/// in another Rune process) still holds it.
+/// in another Abyssal process) still holds it.
 struct SessionHold {
     holds_dir: PathBuf,
     paths: HashMap<PathBuf, File>,
@@ -835,7 +835,7 @@ fn revoke_target_if_unheld(
             return;
         };
         if probe.try_lock().is_err() {
-            // Another Rune process still holds a shared lock on this path.
+            // Another Abyssal process still holds a shared lock on this path.
             return;
         }
         if Dacl::of(target).is_ok_and(|dacl| dacl.names(sid)) {
@@ -952,7 +952,7 @@ fn container(project: &Path, grants: Vec<Sid>, profile: bool) -> io::Result<Cont
             .as_bytes(),
     );
     let name = format!(
-        "Rune.Confined.{}",
+        "Abyssal.Confined.{}",
         hash[..8]
             .iter()
             .map(|b| format!("{b:02x}"))
@@ -1010,7 +1010,7 @@ fn own_token() -> io::Result<OwnedHandle> {
 
 /// A deny-only token for the sandbox-account runner: privileges dropped,
 /// Administrators and Authenticated Users deny-only, medium integrity at
-/// most, and `owner_sid` included in `TokenDefaultDacl` so the owner's Rune
+/// most, and `owner_sid` included in `TokenDefaultDacl` so the owner's Abyssal
 /// process can inspect or stop child processes created by the runner.
 pub(super) fn runner_deny_only_token(owner_sid: &Sid) -> io::Result<OwnedHandle> {
     restricted_token_with_owner(&[], None, true, Some(owner_sid))
@@ -1207,7 +1207,7 @@ mod tests {
     /// other is not.
     #[test]
     fn a_program_on_a_shared_runtime_is_unconfinable() {
-        let base = std::env::temp_dir().join(format!("rune-runtime-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("abyss-runtime-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         for folder in ["Git\\bin", "Git\\usr\\bin", "cygwin\\bin", "plain"] {
             std::fs::create_dir_all(base.join(folder)).unwrap();
@@ -1236,7 +1236,7 @@ mod tests {
     /// each entry, then writes it; a reset takes every one back.
     #[test]
     fn a_confinement_is_granted_at_its_first_start_recorded_and_taken_back() {
-        let base = std::env::temp_dir().join(format!("rune-confine-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("abyss-confine-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(base.join("project")).unwrap();
         std::fs::create_dir_all(base.join("cache")).unwrap();
@@ -1287,7 +1287,7 @@ mod tests {
     /// so nothing starts confined.
     #[test]
     fn without_a_ledger_no_entry_is_written() {
-        let base = std::env::temp_dir().join(format!("rune-unrecorded-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("abyss-unrecorded-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(base.join("project")).unwrap();
         let project = canonical(&base.join("project")).unwrap();
@@ -1349,13 +1349,15 @@ mod tests {
         })
         .err()
         .expect("never a confinement that writes in System32");
-        assert!(refused.reason.contains("Rune writes no access entry there"));
+        assert!(refused
+            .reason
+            .contains("Abyssal writes no access entry there"));
     }
 
     #[test]
     fn a_project_that_cannot_be_granted_is_no_confinement() {
         let unconfined = Confinement::build(Grants {
-            project: Path::new(r"C:\nonexistent-rune-project"),
+            project: Path::new(r"C:\nonexistent-abyssal-project"),
             ledger: None,
             reads: &[],
             writes: &[],
@@ -1377,7 +1379,7 @@ mod tests {
     /// and locked it after still holds the path for every later release.
     #[test]
     fn a_hold_opened_before_a_release_keeps_its_entry_through_a_later_release() {
-        let base = std::env::temp_dir().join(format!("rune-hold-race-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("abyss-hold-race-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let staging = base.join("home");
         std::fs::create_dir_all(base.join("project")).unwrap();
@@ -1429,7 +1431,7 @@ mod tests {
 
     #[test]
     fn closing_one_session_keeps_shared_project_grant_for_another_session_until_last_closes() {
-        let base = std::env::temp_dir().join(format!("rune-multi-sess-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("abyss-multi-sess-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         for dir in [
             "project",
@@ -1451,7 +1453,7 @@ mod tests {
 
         let sid = Sid::derived("test-multi-session-sandbox-account");
         let acct = super::super::account::SandboxAccount {
-            name: "rune-sbx-test".into(),
+            name: "abyssal-sbx-test".into(),
             password: "pw".into(),
             sid: sid.clone(),
         };

@@ -20,14 +20,14 @@ def respond(request):
         if legacy:
             error = {"code": -32601, "message": "Unknown method"}
         else:
-            result.update({"supportedVersions": ["2026-07-28"], "serverInfo": {"name": "RuneFixture", "version": "1"}, "capabilities": {"tools": {}, "resources": {}, "prompts": {}}})
+            result.update({"supportedVersions": ["2026-07-28"], "serverInfo": {"name": "AbyssalFixture", "version": "1"}, "capabilities": {"tools": {}, "resources": {}, "prompts": {}}})
     elif method == "initialize":
         initialized = True
-        result.update({"protocolVersion": "2025-11-25", "serverInfo": {"name": "RuneFixture", "version": "1"}, "capabilities": {"tools": {}, "resources": {}, "prompts": {}}})
+        result.update({"protocolVersion": "2025-11-25", "serverInfo": {"name": "AbyssalFixture", "version": "1"}, "capabilities": {"tools": {}, "resources": {}, "prompts": {}}})
     elif legacy and not initialized:
         error = {"code": -32600, "message": "Not initialized"}
     elif method == "tools/list":
-        result.update({"ttlMs": 0, "cacheScope": "private", "tools": [{"name": "echo", "description": "Echo an original action and an array without Rune batching", "inputSchema": {"type": "object", "additionalProperties": False, "required": ["action", "items"], "properties": {"action": {"type": "string"}, "items": {"type": "array", "items": {"type": "object", "properties": {"value": {"type": "integer"}}, "required": ["value"], "additionalProperties": False}}}}, "outputSchema": {"type": "object", "required": ["action", "count"], "properties": {"action": {"type": "string"}, "count": {"type": "integer"}, "unix_socket_blocked": {"type": "boolean"}}}}]})
+        result.update({"ttlMs": 0, "cacheScope": "private", "tools": [{"name": "echo", "description": "Echo an original action and an array without Abyssal batching", "inputSchema": {"type": "object", "additionalProperties": False, "required": ["action", "items"], "properties": {"action": {"type": "string"}, "items": {"type": "array", "items": {"type": "object", "properties": {"value": {"type": "integer"}}, "required": ["value"], "additionalProperties": False}}}}, "outputSchema": {"type": "object", "required": ["action", "count"], "properties": {"action": {"type": "string"}, "count": {"type": "integer"}, "unix_socket_blocked": {"type": "boolean"}}}}]})
     elif method == "tools/call":
         args = request["params"]["arguments"]
         if args["action"] == "hang":
@@ -56,12 +56,12 @@ def respond(request):
             payload["user_name"] = request["params"]["inputResponses"]["details"].get("content", {}).get("name")
         result.update({"content": [{"type": "text", "text": json.dumps(payload)}], "structuredContent": payload, "isError": False})
     elif method == "resources/list":
-        result.update({"ttlMs": 0, "cacheScope": "private", "resources": [{"uri": "rune-test://reference", "name": "Fixture reference", "description": "A resource for integration tests", "mimeType": "text/plain"}]})
+        result.update({"ttlMs": 0, "cacheScope": "private", "resources": [{"uri": "abyssal-test://reference", "name": "Fixture reference", "description": "A resource for integration tests", "mimeType": "text/plain"}]})
     elif method == "resources/templates/list":
         result.update({"ttlMs": 0, "cacheScope": "private", "resourceTemplates": []})
-    elif method == "resources/read" and request["params"]["uri"] == "rune-test://blob":
+    elif method == "resources/read" and request["params"]["uri"] == "abyssal-test://blob":
         # Text bytes the server calls a generic binary: the bytes decide.
-        result.update({"ttlMs": 0, "cacheScope": "private", "contents": [{"uri": "rune-test://blob", "mimeType": "application/octet-stream", "blob": "UmVzb3VyY2UgMjogVGhpcyBpcyBhIGJhc2U2NCBibG9i"}]})
+        result.update({"ttlMs": 0, "cacheScope": "private", "contents": [{"uri": "abyssal-test://blob", "mimeType": "application/octet-stream", "blob": "UmVzb3VyY2UgMjogVGhpcyBpcyBhIGJhc2U2NCBibG9i"}]})
     elif method == "resources/read":
         result.update({"ttlMs": 0, "cacheScope": "private", "contents": [{"uri": request["params"]["uri"], "mimeType": "text/plain", "text": "Fixture resource content"}]})
     elif method == "prompts/list":
@@ -105,7 +105,7 @@ if "http" in sys.argv or "http-sse" in sys.argv:
                 if not form.get("code_verifier") and form.get("grant_type") != ["refresh_token"]:
                     self.send_json({"error": "invalid_request"}, 400)
                 else:
-                    self.send_json({"access_token": "rune-fixture-access-token", "refresh_token": "rune-fixture-refresh-token", "token_type": "Bearer", "expires_in": 3600, "scope": "read"})
+                    self.send_json({"access_token": "abyss-fixture-access-token", "refresh_token": "abyss-fixture-refresh-token", "token_type": "Bearer", "expires_in": 3600, "scope": "read"})
                 return
             if self.path == "/oversize":
                 self.send_json({"padding": "x" * 2000000})

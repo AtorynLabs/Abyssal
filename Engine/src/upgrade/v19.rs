@@ -13,7 +13,7 @@ pub(super) fn apply(settings: &Path, backup: &Path, plan: &mut Plan) -> Result<(
 pub(super) fn config(text: &str) -> Result<String> {
     let mut doc: toml_edit::DocumentMut = text
         .parse()
-        .map_err(|e| Error::invalid(format!("rune.toml: {e}")))?;
+        .map_err(|e| Error::invalid(format!("abyssal.toml: {e}")))?;
     let mut changed = false;
     for (section, service) in [("web_search", "search"), ("web_fetch", "fetch")] {
         let Some(pin) = doc

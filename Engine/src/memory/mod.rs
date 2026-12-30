@@ -43,7 +43,7 @@
 //! the agent writes, so memory is prompt-injection territory: no permission, no
 //! path allow-list, no limit, no configuration. It is prose for the model and
 //! nothing else, and it reaches the model only through
-//! [`crate::frame::block`], which keeps it from forging Rune's tags.
+//! [`crate::frame::block`], which keeps it from forging Abyssal's tags.
 //!
 //! # Shared by every session of the project
 //!
@@ -280,13 +280,13 @@ fn cap_index(text: &str, budget: usize) -> String {
 mod tests {
     use super::*;
 
-    /// The shipped default lives in `rune.toml`; this is what a test means by
+    /// The shipped default lives in `abyssal.toml`; this is what a test means by
     /// "a full index", not a second copy of the configuration.
     const CAP: usize = 20 * 1024;
 
     fn at(name: &str) -> (Memory, PathBuf) {
-        let dir = std::env::temp_dir().join("rune-test").join(format!(
-            "runemem-{}-{}",
+        let dir = std::env::temp_dir().join("abyssal-test").join(format!(
+            "abyssalmem-{}-{}",
             std::process::id(),
             name
         ));
@@ -367,7 +367,7 @@ mod tests {
     fn only_the_memorys_files_are_held() {
         let (memory, dir) = at("held");
         let canonical = memory.ensure().unwrap();
-        let outside = dir.with_file_name(format!("runemem-{}-outside.txt", std::process::id()));
+        let outside = dir.with_file_name(format!("abyssalmem-{}-outside.txt", std::process::id()));
         // Two holds on a file elsewhere at once: neither waits on the other.
         let first = memory.hold(&outside).unwrap();
         let second = memory.hold(&outside).unwrap();
@@ -510,7 +510,7 @@ mod tests {
     }
 
     /// The budget is the caller's value at the moment of the call: a budget
-    /// raised in `rune.toml` applies to the next recall, not to the next session.
+    /// raised in `abyssal.toml` applies to the next recall, not to the next session.
     #[test]
     fn the_budget_is_read_at_each_recall() {
         let m = scratch("livecap");

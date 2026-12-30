@@ -561,7 +561,11 @@ mod tests {
             ("/home/me/proj/src/**/x.rs", "/home/me/proj/src", "**/x.rs"),
             ("~/notes/**/*.md", "~/notes", "**/*.md"),
             ("~/x.md", "~", "x.md"),
-            (".rune/skills/**/SKILL.md", ".rune/skills", "**/SKILL.md"),
+            (
+                ".abyssal/skills/**/SKILL.md",
+                ".abyssal/skills",
+                "**/SKILL.md",
+            ),
             ("a[bc]/d.rs", "", "a[bc]/d.rs"),
             ("src//main.rs", "src/", "main.rs"),
         ] {

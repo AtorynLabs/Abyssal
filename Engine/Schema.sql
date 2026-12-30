@@ -1,4 +1,4 @@
--- Rune local schema v19. Runtime migrations are maintained in src/store/mod.rs.
+-- Abyssal local schema v19. Runtime migrations are maintained in src/store/mod.rs.
 -- Generated from an isolated integration-test database; contains no user data.
 
 CREATE TABLE checkpoints (

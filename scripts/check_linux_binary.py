@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Check that a Linux release of rune starts on the Linux it is meant for.
+"""Check that a Linux release of abyss starts on the Linux it is meant for.
 
-    python3 -I scripts/check_linux_binary.py <rune> --libc gnu|musl
+    python3 -I scripts/check_linux_binary.py <abyss> --libc gnu|musl
 
 gnu:  every glibc symbol version the program asks for is at most GLIBC_2.17
       (the floor scripts/build_linux_release.sh builds for, and the oldest

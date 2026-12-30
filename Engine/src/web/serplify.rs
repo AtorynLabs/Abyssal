@@ -4,7 +4,7 @@
 //! `status_url` that is asked until it answers 200 — never sent again, which
 //! would pay for a second search.
 //!
-//! Serplify requires a location and a language. Rune sends the same ones
+//! Serplify requires a location and a language. Abyssal sends the same ones
 //! every time, compiled in (owner, 2026-10-14: no locale in the tool's
 //! schema, no setting): the United States in English on a desktop — Google's
 //! largest index, where the documentation a coding agent looks for mostly is,

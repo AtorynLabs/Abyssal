@@ -109,7 +109,7 @@ impl FileIdentity {
 
 /// `path` with every link resolved, as the volume names it — spelt without
 /// the `\\?\` that `GetFinalPathNameByHandle` puts first wherever the
-/// path reads the same without it, so a path Rune shows, compares or starts a
+/// path reads the same without it, so a path Abyssal shows, compares or starts a
 /// command in (`cmd.exe` takes no `\\?\` folder) is the person's spelling.
 pub fn canonical(path: &Path) -> io::Result<PathBuf> {
     let verbatim = std::fs::canonicalize(path)?;
@@ -520,7 +520,7 @@ impl Handed {
 #[derive(Debug)]
 pub struct KeptFromChildren;
 
-/// A child of Rune's on Windows gets the handles its start lists and no
+/// A child of Abyssal's on Windows gets the handles its start lists and no
 /// other (`PROC_THREAD_ATTRIBUTE_HANDLE_LIST`), so a lock is never one of
 /// them: nothing to note.
 pub fn keep_from_children(_file: &File) -> KeptFromChildren {
@@ -565,7 +565,7 @@ mod tests {
     #[test]
     fn a_replace_waits_for_a_program_holding_the_file() {
         use std::os::windows::fs::OpenOptionsExt;
-        let dir = std::env::temp_dir().join(format!("rune-replace-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("abyss-replace-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let to = dir.join("composer.json");
@@ -601,11 +601,11 @@ mod tests {
     }
 
     /// A path past `MAX_PATH` — a project deep in folders — is opened by
-    /// Rune's own calls as by the standard library's: made private, its ACL
+    /// Abyssal's own calls as by the standard library's: made private, its ACL
     /// read, told private.
     #[test]
-    fn a_path_past_max_path_is_reached_by_rune_s_own_calls() {
-        let mut deep = std::env::temp_dir().join(format!("rune-long-{}", std::process::id()));
+    fn a_path_past_max_path_is_reached_by_abyssal_s_own_calls() {
+        let mut deep = std::env::temp_dir().join(format!("abyss-long-{}", std::process::id()));
         let base = deep.clone();
         while deep.as_os_str().len() < 300 {
             deep = deep.join("a-folder-name-that-is-forty-characters-long");
@@ -620,7 +620,7 @@ mod tests {
     }
 
     fn scratch(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("rune-files-{tag}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("abyss-files-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir.canonicalize().unwrap()

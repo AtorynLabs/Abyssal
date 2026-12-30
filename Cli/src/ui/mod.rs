@@ -17,7 +17,7 @@
 //! # Why a full screen rather than inline
 //!
 //! The session panel is drawn **beside the transcript**, and a panel cannot be
-//! drawn next to scrollback the program no longer owns. So Rune takes the
+//! drawn next to scrollback the program no longer owns. So Abyssal takes the
 //! alternate screen, keeps its own scrollback, and hands the terminal back
 //! untouched on the way out — printing the tail of the conversation as it goes,
 //! so a session still leaves something behind.
@@ -38,6 +38,7 @@ pub mod input;
 mod keys;
 mod links;
 pub mod markdown;
+pub mod migrate_ui;
 pub mod model_picker;
 mod multiplexer;
 mod panel_view;
@@ -69,7 +70,7 @@ mod workspace_wizard;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::{Duration, Instant};
 
-use runeengine::{Command, Event};
+use abyssalengine::{Command, Event};
 use serde_json::Value;
 
 use crate::driver::Driver;
@@ -77,7 +78,7 @@ use blocks::{Block, Tool, ToolState};
 use input::Key;
 
 /// Counter animation cadence, matching a browser's requestAnimationFrame. The
-/// event loop skips paint when no visible value changed, so idle Rune does not
+/// event loop skips paint when no visible value changed, so idle Abyssal does not
 /// compose sixty identical frames per second.
 #[cfg(test)]
 const TICK: Duration = Duration::from_millis(16);
@@ -93,7 +94,7 @@ pub(crate) enum Msg {
     Key(Key),
     Event(Event),
     Tick,
-    RemoteCommand(runeengine::proto::Command),
+    RemoteCommand(abyssalengine::proto::Command),
     SessionDetached(i64),
     HostUpgrade(i64),
     /// The event stream of a session ended without its host saying it was
@@ -192,7 +193,7 @@ pub enum Awaiting {
     Catalogue(String),
     Prompt {
         text: String,
-        media: Vec<runeengine::media::Attachment>,
+        media: Vec<abyssalengine::media::Attachment>,
     },
     /// A mode switch, shown before the engine agreed: `previous` is what the
     /// footer goes back to if it refuses, so the screen never claims a mode the
@@ -243,7 +244,7 @@ pub enum Awaiting {
         provider: String,
         model: String,
         select_session: Option<i64>,
-        previous: Option<Box<runeengine::settings::providers::ModelInfo>>,
+        previous: Option<Box<abyssalengine::settings::providers::ModelInfo>>,
     },
 }
 
@@ -389,11 +390,11 @@ pub struct App {
     /// The release the session's host runs, as it reported it — what the
     /// window follows when the host is later (`is_cli_outdated`). Never what
     /// the screen calls this window's version: that is the build this process
-    /// runs, `runeengine::VERSION` (owner, 2026-10-10 — a window still on
+    /// runs, `abyssalengine::VERSION` (owner, 2026-10-10 — a window still on
     /// 0.3.7 showed its host's 0.3.8 and looked updated when it was not).
     pub host_version: String,
     /// The attached host announced `HostUpgrading` for this handover. Until
-    /// then the window leaves the upgrade to its host, so the `Updating Rune`
+    /// then the window leaves the upgrade to its host, so the `Updating Abyssal`
     /// transition is shown instead of racing ahead with a silent exec.
     pub host_upgraded: bool,
     /// Whether this window said a newer build is installed where it cannot
@@ -424,7 +425,7 @@ pub struct App {
     /// Held here rather than written into the text, because a path in a sentence
     /// is a path the model reads and an attachment is a file the model *sees* —
     /// and only one of those two can be taken back with a keystroke.
-    pub attached: Vec<runeengine::media::Attachment>,
+    pub attached: Vec<abyssalengine::media::Attachment>,
     pub attachment_catalogues: std::collections::HashSet<String>,
     pub cursor: usize,
     /// The composer's text column width as of the last frame — the width its
@@ -624,8 +625,8 @@ pub struct App {
     /// window's message drawn, a waiting message inserted after it).
     pub round: u64,
     /// Whether the terminal is reporting the pointer to us. Read from
-    /// `~/.rune/rune.toml` at start-up and switchable from the settings
-    /// screen. When on, Rune owns selection and copies it on release; when off,
+    /// `~/.atoryn/abyssal/abyssal.toml` at start-up and switchable from the settings
+    /// screen. When on, Abyssal owns selection and copies it on release; when off,
     /// the terminal owns selection and alternate scrolling.
     pub mouse: bool,
     /// The active visual color theme.
@@ -647,12 +648,12 @@ pub struct App {
     pub workspace_wizard: Option<workspace_wizard::State>,
     pub tasks: Vec<Value>,
     /// The session's log: read when the panel opens, extended live.
-    pub logs: Vec<runeengine::proto::LogEntry>,
+    pub logs: Vec<abyssalengine::proto::LogEntry>,
     /// What the model holds that the conversation does not show: system prompt,
     /// tools, injected messages, summary and status.
     pub context_view: Value,
     /// Live background shell summaries pushed by `Event::BackgroundTasks`.
-    pub background_tasks: Vec<runeengine::proto::BackgroundShell>,
+    pub background_tasks: Vec<abyssalengine::proto::BackgroundShell>,
     /// Number of background shells currently running or waiting for input.
     pub running_shells: usize,
     /// Detailed background shell entries (including live output tail) for `/shells`.
@@ -664,13 +665,13 @@ pub struct App {
     /// footer only while that panel is open.
     pub shell_scrolls: std::collections::HashMap<i64, ShellScroll>,
     /// Live and recent sub-agents in this session (`/sub-agent`).
-    pub sub_agents: Vec<runeengine::proto::SubAgentSummary>,
+    pub sub_agents: Vec<abyssalengine::proto::SubAgentSummary>,
     /// Sub-agent ID currently opened in `/sub-agent` detail view.
     pub sub_agent_open: Option<String>,
     /// Sub-agent ID currently viewed in full read-only session UI mode.
     pub viewing_sub_agent: Option<String>,
     /// Live metadata of the sub-agent currently being viewed.
-    pub viewing_sub_agent_meta: Option<runeengine::proto::SubAgentSummary>,
+    pub viewing_sub_agent_meta: Option<abyssalengine::proto::SubAgentSummary>,
     /// Alert shown in sub-agent view when the main orchestrator needs user input.
     pub parent_needs_input: Option<String>,
     /// When returning from sub-agent view via Esc, reopen `/sub-agent` after parent view loads.
@@ -720,7 +721,7 @@ pub struct App {
     /// Newer release label reported by `api.atoryn.com/Studio/version.json`, if any.
     pub available_update: Option<String>,
     /// The least severe line the panel shows (`/logs warn`, `/logs error`).
-    pub log_floor: runeengine::proto::LogLevel,
+    pub log_floor: abyssalengine::proto::LogLevel,
     /// Entries whose detail view is open in `/logs` (supports multiple open).
     pub log_open: std::collections::HashSet<LogEntryKey>,
     pub session_picker: Option<picker::SessionPicker>,
@@ -765,7 +766,7 @@ pub struct App {
     pub accumulated_seconds: u64,
     pub steps: usize,
     pub turns: usize,
-    /// Set after the first ctrl+c; another within the deadline leaves Rune.
+    /// Set after the first ctrl+c; another within the deadline leaves Abyssal.
     pub quit_armed: bool,
     pub quit_armed_at: Option<Instant>,
     /// Set after the first Esc while AI is running; a second Esc stops it.
@@ -791,7 +792,7 @@ pub struct App {
     /// True after Tier-1 Esc 2x cancelled compact until the engine confirms inactive.
     pub compact_cancelling: bool,
     /// Tracks the workspace directory while in draft mode (no detached host yet).
-    workspace_watch: Option<runeengine::platform::WorkspaceHandle>,
+    workspace_watch: Option<abyssalengine::platform::WorkspaceHandle>,
     workspace_poll_at: Option<Instant>,
     workspace_missing_noted: bool,
     /// Whether the event currently being dispatched came from OS key auto-repeat.
@@ -820,37 +821,37 @@ pub struct App {
     pub quit: bool,
 }
 
-pub(crate) fn runtime_configuration() -> &'static runeengine::settings::configuration::Shared {
-    static CONFIG: std::sync::OnceLock<runeengine::settings::configuration::Shared> =
+pub(crate) fn runtime_configuration() -> &'static abyssalengine::settings::configuration::Shared {
+    static CONFIG: std::sync::OnceLock<abyssalengine::settings::configuration::Shared> =
         std::sync::OnceLock::new();
     CONFIG.get_or_init(|| {
         settings_home()
-            .and_then(|home| runeengine::settings::configuration::Shared::load(&home))
+            .and_then(|home| abyssalengine::settings::configuration::Shared::load(&home))
             .unwrap_or_default()
     })
 }
 
-/// The home whose `rune.toml` a window reads. A test reads none and runs on
+/// The home whose `abyssal.toml` a window reads. A test reads none and runs on
 /// the defaults in `FIELDS`: reading the owner's live file made a test's
-/// result depend on how the owner had set Rune up (found 2026-10-09, when the
+/// result depend on how the owner had set Abyssal up (found 2026-10-09, when the
 /// owner's `ui.scroll_lines = 3` failed a test of the default).
-fn settings_home() -> runeengine::Result<std::path::PathBuf> {
+fn settings_home() -> abyssalengine::Result<std::path::PathBuf> {
     #[cfg(test)]
     {
-        Err(runeengine::Error::NotFound(
+        Err(abyssalengine::Error::NotFound(
             "a test reads no configuration".into(),
         ))
     }
     #[cfg(not(test))]
     {
-        runeengine::store::Db::home_dir()
+        abyssalengine::store::Db::home_dir()
     }
 }
 
 impl App {
     pub fn current_active_seconds(&self) -> u64 {
         if self.run_started_at > 0 {
-            let elapsed = (runeengine::store::now_ms() - self.run_started_at).max(0) / 1000;
+            let elapsed = (abyssalengine::store::now_ms() - self.run_started_at).max(0) / 1000;
             self.accumulated_seconds.saturating_add(elapsed as u64)
         } else {
             self.accumulated_seconds
@@ -868,8 +869,8 @@ impl App {
     pub fn set_theme(&mut self, next: theme::ThemeMode) {
         #[cfg(not(test))]
         {
-            let saved = runeengine::store::Db::home_dir().and_then(|home| {
-                runeengine::settings::configuration::Configuration::edit(
+            let saved = abyssalengine::store::Db::home_dir().and_then(|home| {
+                abyssalengine::settings::configuration::Configuration::edit(
                     &home,
                     Some("ui.theme"),
                     Some(serde_json::Value::String(next.name().to_string())),
@@ -895,8 +896,8 @@ impl App {
     pub fn set_sidebar(&mut self, enabled: bool) {
         #[cfg(not(test))]
         {
-            let _ = runeengine::store::Db::home_dir().and_then(|home| {
-                runeengine::settings::configuration::Configuration::edit(
+            let _ = abyssalengine::store::Db::home_dir().and_then(|home| {
+                abyssalengine::settings::configuration::Configuration::edit(
                     &home,
                     Some("ui.sidebar"),
                     Some(serde_json::Value::Bool(enabled)),
@@ -918,12 +919,12 @@ impl App {
 #[cfg(test)]
 pub fn test_driver(name: &str) -> Driver {
     let base = std::env::temp_dir()
-        .join("rune-test")
-        .join(format!("rune-{name}-{}", std::process::id()));
+        .join("abyssal-test")
+        .join(format!("abyssal-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     std::fs::create_dir_all(&base).unwrap();
     Driver::start(crate::driver::Options {
-        db: Some(base.join("rune.db")),
+        db: Some(base.join("abyssal.db")),
         read_only: false,
         one_shot: false,
         script: None,
@@ -940,7 +941,7 @@ impl App {
         let mut app = App::new(
             Some(1),
             "/tmp/project".into(),
-            &runeengine::proto::SandboxReport {
+            &abyssalengine::proto::SandboxReport {
                 kind: "landlock".into(),
                 abi: 6,
                 enforced: true,
@@ -948,12 +949,12 @@ impl App {
                 escapes: Vec::new(),
             },
         );
-        // App::new reads the developer's real ~/.rune for theme/sidebar/mouse/spend,
+        // App::new reads the developer's real ~/.atoryn/abyssal for theme/sidebar/mouse/spend,
         // which makes any UI test that asserts an initial value host-dependent (a
-        // `sidebar = true` in the owner's rune.toml fails `!app.sidebar`). Pin every
+        // `sidebar = true` in the owner's abyssal.toml fails `!app.sidebar`). Pin every
         // environment-read field to the engine default so a test means the same thing
         // on every machine.
-        let defaults = runeengine::limits::Limits::default();
+        let defaults = abyssalengine::limits::Limits::default();
         app.theme = theme::ThemeMode::Violet;
         app.sidebar = defaults.sidebar();
         app.mouse = defaults.mouse();
@@ -974,10 +975,10 @@ impl App {
 type StartupLoad = (
     Option<i64>,
     Option<Value>,
-    runeengine::proto::SandboxReport,
+    abyssalengine::proto::SandboxReport,
     Value,
     Option<Value>,
-    Option<runeengine::store::composer::Composer>,
+    Option<abyssalengine::store::composer::Composer>,
     Option<Result<Value, String>>,
     Option<Value>,
 );
@@ -989,7 +990,7 @@ type SwitchLoad = (
     i64,
     Value,
     Result<Value, String>,
-    Option<runeengine::store::composer::Composer>,
+    Option<abyssalengine::store::composer::Composer>,
 );
 
 /// Open the window. `handed` is what a previous window handed over when it
@@ -1021,7 +1022,7 @@ pub fn start_driver_with_loading(
         return Ok((crate::driver::Driver::start(options)?, None));
     }
     let initial_limits = settings_home()
-        .and_then(|home| runeengine::limits::Limits::load(&home))
+        .and_then(|home| abyssalengine::limits::Limits::load(&home))
         .unwrap_or_default();
     if let Some(tm) = theme::ThemeMode::parse(&initial_limits.theme()) {
         theme::set_theme(tm);
@@ -1054,13 +1055,13 @@ pub fn run_with_term(
 ) -> Result<(), String> {
     if existing_term.is_none() && !term::is_tty() {
         return Err(
-            "rune's screen needs a terminal. Use `rune -p \"…\"` in a pipe, or `rune -host`."
+            "abyss's screen needs a terminal. Use `abyss -p \"…\"` in a pipe, or `abyss -host`."
                 .into(),
         );
     }
 
     let initial_limits = settings_home()
-        .and_then(|home| runeengine::limits::Limits::load(&home))
+        .and_then(|home| abyssalengine::limits::Limits::load(&home))
         .unwrap_or_default();
     if let Some(tm) = theme::ThemeMode::parse(&initial_limits.theme()) {
         theme::set_theme(tm);
@@ -1147,7 +1148,7 @@ pub fn run_with_term(
             let report = session
                 .and_then(|session| d.engine.sandbox_of(session).ok())
                 .map(|s| s.report().clone())
-                .unwrap_or_else(|| runeengine::proto::SandboxReport {
+                .unwrap_or_else(|| abyssalengine::proto::SandboxReport {
                     kind: "none".into(),
                     abi: 0,
                     enforced: false,
@@ -1212,13 +1213,13 @@ pub fn run_with_term(
     let mut app = App::new(session, project, &report);
     if handed.is_some() {
         app.note_transition(format!(
-            "Rune CLI updated to v{} (live).",
-            runeengine::DISPLAY_VERSION
+            "Abyssal CLI updated to v{} (live).",
+            abyssalengine::DISPLAY_VERSION
         ));
     }
     if let Some(why) = refused {
         app.note_transition(format!(
-            "Rune was updated, but what the previous window handed over could not be read ({why}); it starts fresh."
+            "Abyssal was updated, but what the previous window handed over could not be read ({why}); it starts fresh."
         ));
     }
     theme::set_theme(app.theme);
@@ -1664,7 +1665,7 @@ pub fn run_with_term(
                         Command::CapabilityManage {
                             id,
                             session,
-                            request: runeengine::capabilities::manage::Request {
+                            request: abyssalengine::capabilities::manage::Request {
                                 group: "skills".into(),
                                 operation: "list".into(),
                                 arguments: Vec::new(),
@@ -1745,7 +1746,11 @@ pub fn run_with_term(
     settings::flush_deferred(&mut app, &mut d, true);
     app.sync_composer(&mut d, true);
     drop(terminal.take());
-    app.farewell();
+    let receipt_w = migrate_ui::flush_deferred_receipt();
+    if receipt_w.is_some() && app.farewell_text(false, None).is_some() {
+        println!();
+    }
+    app.farewell(receipt_w);
     d.shutdown();
     Ok(())
 }
@@ -1758,16 +1763,16 @@ pub fn run_with_term(
 /// over meanwhile (measured: 6 times in 25 s, each one a redraw and a
 /// reconnect), as every window does that moves before its host.
 fn is_cli_outdated(exe: &std::path::Path, host_version: &str) -> bool {
-    crate::build::replaced(exe) || crate::build::later(host_version, runeengine::VERSION)
+    crate::build::replaced(exe) || crate::build::later(host_version, abyssalengine::VERSION)
 }
 
 /// Whether the window should leave this handover to its attached host: the
 /// host sees the replaced binary on its next idle look, announces
-/// `HostUpgrading`, and the window shows `Updating Rune` before reconnecting
+/// `HostUpgrading`, and the window shows `Updating Abyssal` before reconnecting
 /// and following it. A host on a later release has already moved, so the
 /// window follows directly then.
 fn host_will_upgrade(attached: bool, host_upgraded: bool, host_version: &str) -> bool {
-    attached && !host_upgraded && !crate::build::later(host_version, runeengine::VERSION)
+    attached && !host_upgraded && !crate::build::later(host_version, abyssalengine::VERSION)
 }
 
 pub(crate) fn perform_cli_handover(
@@ -1794,9 +1799,9 @@ pub(crate) fn perform_cli_handover(
             return false;
         }
         // Where a process cannot become another program (Windows), a newer
-        // build takes over when Rune is opened again (owner, 2026-10-17): the
+        // build takes over when Abyssal is opened again (owner, 2026-10-17): the
         // window says so once, and keeps working on this one.
-        if !runeengine::platform::REPLACES_IN_PLACE {
+        if !abyssalengine::platform::REPLACES_IN_PLACE {
             app.tell_newer_build();
             return false;
         }
@@ -1814,9 +1819,9 @@ pub(crate) fn perform_cli_handover(
 
         let readiness = crate::build::readiness(&exe, Some(&d.db_path));
         if !readiness.ok {
-            static LAST_REFUSED: std::sync::Mutex<Option<runeengine::platform::FileIdentity>> =
+            static LAST_REFUSED: std::sync::Mutex<Option<abyssalengine::platform::FileIdentity>> =
                 std::sync::Mutex::new(None);
-            let identity = runeengine::platform::FileIdentity::of_path(&exe).ok();
+            let identity = abyssalengine::platform::FileIdentity::of_path(&exe).ok();
             let mut last = LAST_REFUSED.lock().unwrap_or_else(|e| e.into_inner());
             if identity.is_none() || *last != identity {
                 *last = identity;
@@ -1824,9 +1829,9 @@ pub(crate) fn perform_cli_handover(
                     .reason
                     .as_deref()
                     .unwrap_or("readiness probe failed");
-                app.log(runeengine::proto::LogEntry {
-                    at: runeengine::store::now_ms(),
-                    level: runeengine::proto::LogLevel::Warn,
+                app.log(abyssalengine::proto::LogEntry {
+                    at: abyssalengine::store::now_ms(),
+                    level: abyssalengine::proto::LogLevel::Warn,
                     source: "update".into(),
                     code: "handover_not_ready".into(),
                     message: format!(
@@ -1865,7 +1870,7 @@ pub(crate) fn perform_cli_handover(
             term.hand_over();
         }
 
-        let mut cmd = runeengine::platform::program_command(&exe);
+        let mut cmd = abyssalengine::platform::program_command(&exe);
         cmd.arg("-project").arg(&app.project);
         if let Some(session) = app.session {
             cmd.arg("-resume").arg(session.to_string());
@@ -1983,7 +1988,8 @@ impl App {
             self.cursor -= 1;
         }
         for path in &window.attached {
-            if let Ok(attachment) = runeengine::media::Attachment::at(std::path::Path::new(path)) {
+            if let Ok(attachment) = abyssalengine::media::Attachment::at(std::path::Path::new(path))
+            {
                 if !self.attached.iter().any(|a| a.path == attachment.path) {
                     self.attached.push(attachment);
                 }
@@ -1999,8 +2005,10 @@ impl App {
                     .get("Service")
                     .and_then(|s| s.get("service"))
                     .and_then(|s| {
-                        serde_json::from_value::<runeengine::settings::services::Service>(s.clone())
-                            .ok()
+                        serde_json::from_value::<abyssalengine::settings::services::Service>(
+                            s.clone(),
+                        )
+                        .ok()
                     })
                     .map(|service| settings::Page::WebProviders { service })
                     .or_else(|| serde_json::from_value::<settings::Page>(page).ok());
@@ -2059,7 +2067,7 @@ fn startup_loading_spec(
     let label = match (resume, branch) {
         (Some(id), Some(b)) if b != "main" => format!("Loading session #{id} (branch {b})…"),
         (Some(id), _) => format!("Loading session #{id}…"),
-        (None, _) => "Starting Rune…".to_string(),
+        (None, _) => "Starting Abyssal…".to_string(),
     };
     let min_dwell = if resume.is_some() {
         Duration::from_millis(80)
@@ -2075,35 +2083,35 @@ fn startup_loading_spec(
 /// replaced `0.13.1` is still distinguishable. Without a readable build the
 /// generic label is kept. The spinner is the progress mark, so no label ends
 /// in an ellipsis.
-fn updating_rune_label(
+fn updating_abyssal_label(
     old: &str,
     old_commit: &str,
     new: Option<&crate::build::BuildInfo>,
 ) -> String {
     let Some(new) = new else {
-        return "Updating Rune".to_string();
+        return "Updating Abyssal".to_string();
     };
     if new.version != old {
-        return format!("Updating Rune {old} > {}", new.version);
+        return format!("Updating Abyssal {old} > {}", new.version);
     }
     let old_commit = crate::build::short_commit(old_commit);
     match new.commit.as_deref() {
         Some(new_commit) if !old_commit.is_empty() && !new_commit.is_empty() => format!(
-            "Updating Rune {old} ({old_commit}) > {} ({new_commit})",
+            "Updating Abyssal {old} ({old_commit}) > {} ({new_commit})",
             new.version
         ),
-        _ => "Updating Rune".to_string(),
+        _ => "Updating Abyssal".to_string(),
     }
 }
 
 #[cfg(not(test))]
-fn installed_rune_build(_d: &Driver) -> Option<crate::build::BuildInfo> {
+fn installed_abyssal_build(_d: &Driver) -> Option<crate::build::BuildInfo> {
     let exe = crate::build::installed().ok()?;
     crate::build::version_of(&exe)
 }
 
 #[cfg(test)]
-fn installed_rune_build(_d: &Driver) -> Option<crate::build::BuildInfo> {
+fn installed_abyssal_build(_d: &Driver) -> Option<crate::build::BuildInfo> {
     None
 }
 
@@ -2116,16 +2124,16 @@ fn start_reconnect(app: &mut App, d: &mut Driver, tx: &Sender<Msg>, session: i64
         app.host_upgraded = true;
     }
     let label = if upgrading {
-        updating_rune_label(
-            runeengine::DISPLAY_VERSION,
-            env!("RUNE_GIT_COMMIT"),
-            installed_rune_build(d).as_ref(),
+        updating_abyssal_label(
+            abyssalengine::DISPLAY_VERSION,
+            env!("ABYSSAL_GIT_COMMIT"),
+            installed_abyssal_build(d).as_ref(),
         )
     } else {
         "Reconnecting session".to_string()
     };
     app.begin_transition(label, Duration::from_millis(260));
-    app.note("Activating the installed Rune release; reconnecting");
+    app.note("Activating the installed Abyssal release; reconnecting");
     #[cfg(not(test))]
     let launcher = d.launcher(session, &app.project).ok();
     #[cfg(not(test))]
@@ -2134,7 +2142,7 @@ fn start_reconnect(app: &mut App, d: &mut Driver, tx: &Sender<Msg>, session: i64
     let store: Option<std::path::PathBuf> = None;
     let tx = tx.clone();
     std::thread::Builder::new()
-        .name(format!("rune-reconnect-{session}"))
+        .name(format!("abyss-reconnect-{session}"))
         .spawn(move || {
             let found = if upgrading {
                 crate::driver::find_host_through_upgrade(
@@ -2278,19 +2286,21 @@ fn spawn_sources(tx: &Sender<Msg>, events: Receiver<Event>, session: Option<i64>
 
 #[cfg(not(test))]
 fn spawn_version_heartbeat(tx: Sender<Msg>) {
-    if std::env::var_os("RUNE_NO_UPDATE_CHECK").is_some() {
+    if abyssalengine::store::identity::user_env("ABYSSAL_NO_UPDATE_CHECK", "RUNE_NO_UPDATE_CHECK")
+        .is_some()
+    {
         return;
     }
     let _ = std::thread::Builder::new()
-        .name("rune-version-check".into())
+        .name("abyss-version-check".into())
         .spawn(move || {
-            use runeengine::net::version_check::{
+            use abyssalengine::net::version_check::{
                 available_update_label, check_latest, CheckOutcome,
             };
             // Deterministic per-process jitter (1..=3s initial delay, ±30s heartbeat)
             // prevents synchronized client spikes while keeping startup instant.
             let seed = u64::from(std::process::id())
-                ^ (runeengine::store::now_ms().unsigned_abs() & 0xffff);
+                ^ (abyssalengine::store::now_ms().unsigned_abs() & 0xffff);
             let initial_ms = 1200 + (seed % 1800);
             std::thread::sleep(Duration::from_millis(initial_ms));
 
@@ -2314,8 +2324,11 @@ fn spawn_version_heartbeat(tx: Sender<Msg>) {
                     CheckOutcome::Updated(rel) => {
                         backoff_failures = 0;
                         etag = rel.etag.clone();
-                        let avail =
-                            available_update_label(&rel, runeengine::VERSION, runeengine::CHANNEL);
+                        let avail = available_update_label(
+                            &rel,
+                            abyssalengine::VERSION,
+                            abyssalengine::CHANNEL,
+                        );
                         last_avail = avail.clone();
                         if tx.send(Msg::LatestRelease(avail)).is_err() {
                             return;
@@ -2361,18 +2374,18 @@ impl App {
     fn new(
         session: Option<i64>,
         project: String,
-        report: &runeengine::proto::SandboxReport,
+        report: &abyssalengine::proto::SandboxReport,
     ) -> App {
-        // Read from `~/.rune/rune.toml`, which the sandbox does not grant —
+        // Read from `~/.atoryn/abyssal/abyssal.toml`, which the sandbox does not grant —
         // so nothing the agent runs can raise its own ceiling or turn the user's
         // pointer back on.
         let limits = settings_home()
-            .and_then(|home| runeengine::limits::Limits::load(&home))
+            .and_then(|home| abyssalengine::limits::Limits::load(&home))
             .unwrap_or_default();
         let theme_mode =
             theme::ThemeMode::parse(&limits.theme()).unwrap_or_else(theme::current_theme);
         App {
-            host_version: runeengine::VERSION.to_string(),
+            host_version: abyssalengine::VERSION.to_string(),
             host_upgraded: false,
             told_newer_build: false,
             queued_prompt: None,
@@ -2436,7 +2449,7 @@ impl App {
             workspace_watch: {
                 let p = std::path::Path::new(&project);
                 (session.is_none() && p.is_dir())
-                    .then(|| runeengine::platform::WorkspaceHandle::open(p))
+                    .then(|| abyssalengine::platform::WorkspaceHandle::open(p))
             },
             workspace_poll_at: None,
             workspace_missing_noted: false,
@@ -2467,7 +2480,7 @@ impl App {
             unpriced_model_counts: Vec::new(),
             priced_calls: 0,
             round: 0,
-            // Read from `~/.rune/rune.toml`, which the sandbox does not grant
+            // Read from `~/.atoryn/abyssal/abyssal.toml`, which the sandbox does not grant
             // — so nothing the agent runs can raise its own ceiling.
             warn_spend: limits.warn_spend_usd(),
             mouse: limits.mouse(),
@@ -2509,7 +2522,7 @@ impl App {
             sidebar_cache: None,
             transition: None,
             available_update: None,
-            log_floor: runeengine::proto::LogLevel::Info,
+            log_floor: abyssalengine::proto::LogLevel::Info,
             log_open: std::collections::HashSet::new(),
             session_picker: None,
             pending_session_switch: None,
@@ -2599,7 +2612,7 @@ impl App {
         self.warned_spend = true;
         self.blocks.push(Block::Notice {
             text: format!(
-                "This session has now spent ${:.2}, past the ${:.2} you asked to be told about.                  Nothing has been stopped — `esc` twice stops the turn; `ctrl+c` twice leaves Rune.",
+                "This session has now spent ${:.2}, past the ${:.2} you asked to be told about.                  Nothing has been stopped — `esc` twice stops the turn; `ctrl+c` twice leaves Abyssal.",
                 self.cost, self.warn_spend
             ),
             bad: false,
@@ -2610,7 +2623,7 @@ impl App {
         &self,
         provider: &str,
         model_id: &str,
-    ) -> Option<runeengine::settings::providers::ModelInfo> {
+    ) -> Option<abyssalengine::settings::providers::ModelInfo> {
         let direct = (self.providers["provider"].as_str() == Some(provider))
             .then(|| self.providers["configured"].as_array())
             .flatten();
@@ -2656,7 +2669,7 @@ impl App {
     pub fn update_cached_model(
         &mut self,
         provider: &str,
-        model: &runeengine::settings::providers::ModelInfo,
+        model: &abyssalengine::settings::providers::ModelInfo,
     ) {
         let val = serde_json::to_value(model).unwrap_or(serde_json::Value::Null);
         if self.providers["provider"].as_str() == Some(provider) {
@@ -3204,8 +3217,8 @@ impl App {
     /// a model since deleted included (owner, 2026-10-15).
     fn recalled(
         &self,
-        mut entry: runeengine::store::composer::Composer,
-    ) -> runeengine::store::composer::Composer {
+        mut entry: abyssalengine::store::composer::Composer,
+    ) -> abyssalengine::store::composer::Composer {
         let now = self.composer_snapshot();
         entry.settings = now.settings;
         entry.mode = now.mode;
@@ -3373,7 +3386,7 @@ impl App {
         self.sub_agent_open = None;
         if let Some(sa_val) = view.get("sub_agent").filter(|v| !v.is_null()) {
             if let Ok(meta) =
-                serde_json::from_value::<runeengine::proto::SubAgentSummary>(sa_val.clone())
+                serde_json::from_value::<abyssalengine::proto::SubAgentSummary>(sa_val.clone())
             {
                 self.viewing_sub_agent = Some(meta.id.clone());
                 self.viewing_sub_agent_meta = Some(meta);
@@ -3467,7 +3480,7 @@ impl App {
         self.shown_pending.clear();
         let must_restore_composer =
             branch_switched || std::mem::take(&mut self.restore_composer_on_view);
-        if let Ok(composer) = serde_json::from_value::<runeengine::store::composer::Composer>(
+        if let Ok(composer) = serde_json::from_value::<abyssalengine::store::composer::Composer>(
             view["composer"].clone(),
         ) {
             if must_restore_composer {
@@ -3723,11 +3736,12 @@ impl App {
                         // ran: reconstruct its stopped step so replay shows
                         // exactly what the live queue showed (Poin 3).
                         if !executed_manual_turns.contains(&turn) {
-                            if let Some(cmd) = runeengine::session::manual_shell::command(&text) {
-                                let program = runeengine::tools::terminal::shell(
+                            if let Some(cmd) = abyssalengine::session::manual_shell::command(&text)
+                            {
+                                let program = abyssalengine::tools::terminal::shell(
                                     &runtime_configuration().text("terminal.shell"),
                                 );
-                                let shell = runeengine::shell::ShellInfo::new(&program);
+                                let shell = abyssalengine::shell::ShellInfo::new(&program);
                                 let mut tool = Tool::queued_manual(cmd, Some(shell));
                                 tool.id = format!("manual-{}-{turn}", self.session.unwrap_or(0));
                                 tool.state = ToolState::Stopped;
@@ -3756,8 +3770,8 @@ impl App {
                         }
                     }
                 }
-                // Rune's own rows, drawn by what the engine says they are. What
-                // Rune told the model behind the conversation — the opening
+                // Abyssal's own rows, drawn by what the engine says they are. What
+                // Abyssal told the model behind the conversation — the opening
                 // context, a status update, a changed AGENTS.md or memory
                 // index, a memory notice, a restore — is not drawn (owner,
                 // 2026-10-09): it is still sent, and `/context` and `/logs`
@@ -3777,14 +3791,15 @@ impl App {
                                 let mut tool = Tool::new(
                                     id.clone(),
                                     "terminal_use".into(),
-                                    runeengine::session::manual_shell::USER_COMMAND_ACTION.into(),
+                                    abyssalengine::session::manual_shell::USER_COMMAND_ACTION
+                                        .into(),
                                 );
                                 let mut args = note["args"].clone();
                                 if let Some(obj) = args.as_object_mut() {
                                     obj.insert(
                                         "action".into(),
                                         Value::String(
-                                            runeengine::session::manual_shell::USER_COMMAND_ACTION
+                                            abyssalengine::session::manual_shell::USER_COMMAND_ACTION
                                                 .into(),
                                         ),
                                     );
@@ -3927,7 +3942,7 @@ impl App {
                     if let Some(tool) = self.tool_by_id(id) {
                         tool.content = text;
                         if tool.summary.is_empty() {
-                            let parsed = runeengine::tools::notice::split(&tool.content);
+                            let parsed = abyssalengine::tools::notice::split(&tool.content);
                             let first_line = parsed
                                 .notices
                                 .first()
@@ -4001,7 +4016,7 @@ impl App {
                     } else if msg_at > 0 {
                         msg_at
                     } else {
-                        runeengine::store::now_ms()
+                        abyssalengine::store::now_ms()
                     };
                     let duration_ms = if turn_started_at > 0 && completed_at_ms >= turn_started_at {
                         (completed_at_ms - turn_started_at) as u64
@@ -4064,12 +4079,12 @@ impl App {
 
     /// Keep one log line: for the panel, and said once in the status line when
     /// it is a warning or an error.
-    pub fn log(&mut self, entry: runeengine::proto::LogEntry) {
+    pub fn log(&mut self, entry: abyssalengine::proto::LogEntry) {
         // The same line can arrive live and in the read that opened the panel.
         if self.logs.last() == Some(&entry) {
             return;
         }
-        if entry.level >= runeengine::proto::LogLevel::Warn
+        if entry.level >= abyssalengine::proto::LogLevel::Warn
             && self.panel != Panel::Logs
             && !matches!(
                 entry.source.as_str(),
@@ -4087,7 +4102,7 @@ impl App {
                     ansi::truncate(&entry.message, 50)
                 };
                 let note = match entry.level {
-                    runeengine::proto::LogLevel::Error => {
+                    abyssalengine::proto::LogLevel::Error => {
                         format!(
                             "Error ({}): {} · view in /logs error",
                             entry.source, preview
@@ -4223,7 +4238,7 @@ impl App {
         }
     }
 
-    pub fn log_key(entry: &runeengine::proto::LogEntry) -> LogEntryKey {
+    pub fn log_key(entry: &abyssalengine::proto::LogEntry) -> LogEntryKey {
         (
             entry.at,
             entry.source.clone(),
@@ -4232,11 +4247,11 @@ impl App {
         )
     }
 
-    pub fn is_log_open(&self, entry: &runeengine::proto::LogEntry) -> bool {
+    pub fn is_log_open(&self, entry: &abyssalengine::proto::LogEntry) -> bool {
         self.log_open.contains(&Self::log_key(entry))
     }
 
-    pub fn toggle_log_entry(&mut self, entry: &runeengine::proto::LogEntry) -> bool {
+    pub fn toggle_log_entry(&mut self, entry: &abyssalengine::proto::LogEntry) -> bool {
         let key = Self::log_key(entry);
         if !self.log_open.remove(&key) {
             self.log_open.insert(key);
@@ -4248,7 +4263,7 @@ impl App {
 
     #[cfg(test)]
     pub fn open_log_at(&mut self, index: usize) {
-        let shown: Vec<&runeengine::proto::LogEntry> = self
+        let shown: Vec<&abyssalengine::proto::LogEntry> = self
             .logs
             .iter()
             .filter(|entry| entry.level >= self.log_floor)
@@ -4471,7 +4486,7 @@ impl App {
     }
 
     /// Open the log panel, reading the session's whole log from disk.
-    pub fn open_logs(&mut self, d: &mut Driver, floor: runeengine::proto::LogLevel) {
+    pub fn open_logs(&mut self, d: &mut Driver, floor: abyssalengine::proto::LogLevel) {
         self.show_panel(Panel::Logs);
         self.log_floor = floor;
         self.log_open.clear();
@@ -4499,11 +4514,11 @@ impl App {
 
     /// Say that a newer build is installed which this process cannot become
     /// in place (`platform::REPLACES_IN_PLACE`) — once per window, as it
-    /// stays true until Rune is opened again.
+    /// stays true until Abyssal is opened again.
     fn tell_newer_build(&mut self) {
         if !self.told_newer_build {
             self.told_newer_build = true;
-            self.note("A newer Rune is installed; it is used when Rune is opened again.");
+            self.note("A newer Abyssal is installed; it is used when Abyssal is opened again.");
         }
     }
 
@@ -4545,7 +4560,7 @@ impl App {
     /// `Instant` for a moment of the engine's clock (Unix ms), so a timer that
     /// started before this window did still reads the time it has really run.
     pub fn instant_at(at_ms: i64) -> Instant {
-        let now_ms = runeengine::store::now_ms();
+        let now_ms = abyssalengine::store::now_ms();
         let ago = if at_ms > 0 {
             now_ms.saturating_sub(at_ms).max(0) as u64
         } else {
@@ -4610,7 +4625,7 @@ impl App {
         session: i64,
         turn: i64,
         text: String,
-        media: Vec<runeengine::media::Attachment>,
+        media: Vec<abyssalengine::media::Attachment>,
         time: String,
     ) {
         self.transcript_dirty = true;
@@ -4656,7 +4671,7 @@ impl App {
         }
         // A manual command this window never queued: its step is drawn from
         // `ToolCall`/`ToolResult`, never as a user chat box.
-        if runeengine::session::manual_shell::command(&text).is_some() {
+        if abyssalengine::session::manual_shell::command(&text).is_some() {
             return;
         }
         // 2. Another window's message: drawn before any queued tail items.
@@ -4750,7 +4765,7 @@ impl App {
     /// window of the session — as the window that sent them drew them — so all
     /// show the same. A message this window sent is already there and is only
     /// recognised; another window's is drawn where queued messages go.
-    pub fn sync_pending(&mut self, pending: &[runeengine::store::composer::PendingPrompt]) {
+    pub fn sync_pending(&mut self, pending: &[abyssalengine::store::composer::PendingPrompt]) {
         let live: std::collections::HashSet<i64> = pending.iter().map(|p| p.id).collect();
         self.shown_pending.retain(|id| live.contains(id));
         for entry in pending {
@@ -4773,10 +4788,10 @@ impl App {
             let block = if entry.manual_shell {
                 // Another window's queued `!` command: drawn as its own queued
                 // step here too, so every window shows the same block (Poin 3).
-                let program = runeengine::tools::terminal::shell(
+                let program = abyssalengine::tools::terminal::shell(
                     &runtime_configuration().text("terminal.shell"),
                 );
-                let shell = runeengine::shell::ShellInfo::new(&program);
+                let shell = abyssalengine::shell::ShellInfo::new(&program);
                 Block::of(Tool::queued_manual(&entry.text, Some(shell)))
             } else {
                 Block::user_timed(
@@ -4839,7 +4854,7 @@ impl App {
             .find_map(|b| b.tool_mut().filter(|t| t.id == id))
     }
 
-    /// Follow `rune.toml` when it changed on disk — by this window, another
+    /// Follow `abyssal.toml` when it changed on disk — by this window, another
     /// one, or the owner's editor. Takes the handle it reads from, so a test can
     /// give it a home of its own; `true` when the screen has to be redrawn.
     ///
@@ -4849,7 +4864,7 @@ impl App {
     /// (`every_literal_key_the_code_reads_is_a_field_of_the_right_kind`).
     pub(crate) fn reload_configuration(
         &mut self,
-        config: &runeengine::settings::configuration::Shared,
+        config: &abyssalengine::settings::configuration::Shared,
     ) -> bool {
         let mut changed = false;
         // By generation, not by this call's own reload: the shared handle also
@@ -4900,13 +4915,13 @@ impl App {
         }
         // What the configuration was misread as, if anything: a bug in this
         // build, said once in /logs rather than guessed at silently.
-        for line in runeengine::settings::configuration::take_misuse() {
-            self.log(runeengine::proto::LogEntry {
-                at: runeengine::store::now_ms(),
-                level: runeengine::proto::LogLevel::Warn,
+        for line in abyssalengine::settings::configuration::take_misuse() {
+            self.log(abyssalengine::proto::LogEntry {
+                at: abyssalengine::store::now_ms(),
+                level: abyssalengine::proto::LogLevel::Warn,
                 source: "config".into(),
                 code: "config_key".into(),
-                message: format!("Rune read a configuration setting wrongly: {line}."),
+                message: format!("Abyssal read a configuration setting wrongly: {line}."),
                 turn: None,
                 detail: None,
             });
@@ -4937,7 +4952,7 @@ impl App {
         }
         // Release idle allocator arenas roughly once per minute in the UI process.
         if !self.working() && self.frame > 0 && self.frame.is_multiple_of(1800) {
-            runeengine::platform::trim_heap();
+            abyssalengine::platform::trim_heap();
         }
         if self.panel == Panel::Shells && self.running_shells > 0 {
             if before / 10 != self.frame / 10 {
@@ -5100,7 +5115,7 @@ impl App {
         if self.workspace_watch.is_none() {
             let p = std::path::Path::new(&self.project);
             if p.is_dir() {
-                self.workspace_watch = Some(runeengine::platform::WorkspaceHandle::open(p));
+                self.workspace_watch = Some(abyssalengine::platform::WorkspaceHandle::open(p));
             } else {
                 if !self.workspace_missing_noted {
                     self.workspace_missing_noted = true;
@@ -5115,16 +5130,16 @@ impl App {
         }
         let state = self.workspace_watch.as_ref().unwrap().check();
         match state {
-            runeengine::platform::WorkspaceState::Same => {
+            abyssalengine::platform::WorkspaceState::Same => {
                 self.workspace_missing_noted = false;
                 false
             }
-            runeengine::platform::WorkspaceState::Moved(new_path) => {
-                let new_canon = runeengine::platform::canonical(&new_path).unwrap_or(new_path);
+            abyssalengine::platform::WorkspaceState::Moved(new_path) => {
+                let new_canon = abyssalengine::platform::canonical(&new_path).unwrap_or(new_path);
                 let new_str = new_canon.to_string_lossy().into_owned();
                 if new_str == self.project {
                     self.workspace_watch =
-                        Some(runeengine::platform::WorkspaceHandle::open(&new_canon));
+                        Some(abyssalengine::platform::WorkspaceHandle::open(&new_canon));
                     return false;
                 }
                 let preserved_input = self.input.clone();
@@ -5141,7 +5156,7 @@ impl App {
                 let _ = std::env::set_current_dir(&new_canon);
                 self.project = new_str.clone();
                 self.workspace_watch =
-                    Some(runeengine::platform::WorkspaceHandle::open(&new_canon));
+                    Some(abyssalengine::platform::WorkspaceHandle::open(&new_canon));
                 self.workspace_missing_noted = false;
 
                 if let Ok(data) = d.local(Command::DraftOpen {
@@ -5149,9 +5164,10 @@ impl App {
                     project: new_str.clone(),
                     token: old_token,
                 }) {
-                    if let Ok(mut draft) = serde_json::from_value::<runeengine::store::drafts::Draft>(
-                        data["draft"].clone(),
-                    ) {
+                    if let Ok(mut draft) = serde_json::from_value::<
+                        abyssalengine::store::drafts::Draft,
+                    >(data["draft"].clone())
+                    {
                         draft.composer.text = preserved_input.clone();
                         draft.composer.cursor = preserved_cursor.min(preserved_input.len());
                         draft.composer.mode = preserved_mode.clone();
@@ -5178,7 +5194,7 @@ impl App {
                 self.note(format!("Workspace moved to {}", new_str));
                 true
             }
-            runeengine::platform::WorkspaceState::Missing => {
+            abyssalengine::platform::WorkspaceState::Missing => {
                 if !self.workspace_missing_noted {
                     self.workspace_missing_noted = true;
                     self.note(format!(
@@ -5669,7 +5685,8 @@ impl App {
                     let _ = std::env::set_current_dir(&dest);
                     let p = std::path::Path::new(&dest);
                     if p.is_dir() {
-                        self.workspace_watch = Some(runeengine::platform::WorkspaceHandle::open(p));
+                        self.workspace_watch =
+                            Some(abyssalengine::platform::WorkspaceHandle::open(p));
                     }
                     self.workspace_missing_noted = false;
                     self.project = dest;
@@ -5824,7 +5841,7 @@ impl App {
                     self.notified.remove(at);
                 }
             }
-            // What Rune told the model behind the conversation draws nothing,
+            // What Abyssal told the model behind the conversation draws nothing,
             // except user-triggered skill activations and MCP prompts (matching
             // replay above).
             Event::Context { kind, note, .. } => {
@@ -5853,7 +5870,7 @@ impl App {
                 self.set_retry_status(None);
                 self.busy = true;
                 self.active_turn = turn;
-                let now = runeengine::store::now_ms();
+                let now = abyssalengine::store::now_ms();
                 let was_idle = self.turn_started.is_none();
                 if was_idle {
                     self.turn_tok_in = 0;
@@ -6349,7 +6366,7 @@ impl App {
                 self.retry_status = None;
                 self.busy = false;
                 let now = Instant::now();
-                let now_epoch_ms = runeengine::store::now_ms();
+                let now_epoch_ms = abyssalengine::store::now_ms();
                 let duration_ms = self
                     .turn_started
                     .map(|start| now.saturating_duration_since(start).as_millis() as u64)
@@ -6370,7 +6387,7 @@ impl App {
                     .iter()
                     .any(|b| matches!(b, Block::Notice { bad: true, .. }));
                 let status = match stop {
-                    runeengine::proto::StopReason::End => {
+                    abyssalengine::proto::StopReason::End => {
                         if had_error {
                             "failed".to_string()
                         } else if let Some(id) = bg_task {
@@ -6379,9 +6396,9 @@ impl App {
                             "done".to_string()
                         }
                     }
-                    runeengine::proto::StopReason::Cancelled => "stopped by user".to_string(),
-                    runeengine::proto::StopReason::Refused => "refused".to_string(),
-                    runeengine::proto::StopReason::Failed => "failed".to_string(),
+                    abyssalengine::proto::StopReason::Cancelled => "stopped by user".to_string(),
+                    abyssalengine::proto::StopReason::Refused => "refused".to_string(),
+                    abyssalengine::proto::StopReason::Failed => "failed".to_string(),
                 };
 
                 let has_agentic_work = self.turn_tok_in > 0 || self.turn_tok_out > 0;
@@ -6395,7 +6412,7 @@ impl App {
                         status,
                         completed_at_ms: now_epoch_ms,
                     };
-                    if !matches!(stop, runeengine::proto::StopReason::End)
+                    if !matches!(stop, abyssalengine::proto::StopReason::End)
                         && self.queued_prompt.is_none()
                     {
                         let rel_insert = self.blocks[start_idx..]
@@ -6424,7 +6441,7 @@ impl App {
                 let now = Instant::now();
                 for tool in self.blocks.iter_mut().filter_map(Block::tool_mut) {
                     if !tool.state.finished() {
-                        tool.state = if stop == runeengine::proto::StopReason::Cancelled {
+                        tool.state = if stop == abyssalengine::proto::StopReason::Cancelled {
                             ToolState::Stopped
                         } else {
                             ToolState::Failed
@@ -6439,10 +6456,10 @@ impl App {
                 self.stop_armed = false;
                 self.stop_armed_at = None;
                 match stop {
-                    runeengine::proto::StopReason::Refused => {
+                    abyssalengine::proto::StopReason::Refused => {
                         self.note_control("The model declined the request.");
                     }
-                    runeengine::proto::StopReason::Cancelled if self.queued_prompt.is_none() => {
+                    abyssalengine::proto::StopReason::Cancelled if self.queued_prompt.is_none() => {
                         self.note_control("stopped");
                     }
                     _ => self.clear_status(),
@@ -6451,9 +6468,9 @@ impl App {
                 // this run's time to the session before it says `done`: this
                 // window adds the same, rounded the same way, and stops its clock.
                 if self.run_started_at > 0 {
-                    let spent = (runeengine::store::now_ms().saturating_sub(self.run_started_at)
-                        + 500)
-                        / 1000;
+                    let spent =
+                        (abyssalengine::store::now_ms().saturating_sub(self.run_started_at) + 500)
+                            / 1000;
                     self.accumulated_seconds =
                         self.accumulated_seconds.saturating_add(spent.max(0) as u64);
                     self.run_started_at = 0;
@@ -6488,7 +6505,7 @@ impl App {
             }
             // Consumed by the event source, which starts the reconnect.
             // A window talks to a session host over its socket; `upgrading`
-            // belongs to the stdio host (`rune -host`) and never reaches it.
+            // belongs to the stdio host (`abyss -host`) and never reaches it.
             Event::HostUpgrading { .. } | Event::Upgrading => {}
             // Behind the conversation: kept for the log panel, never drawn into
             // the transcript. A warning or an error is counted in the footer
@@ -6706,7 +6723,7 @@ impl App {
                             continue;
                         }
                         if let Ok(file) =
-                            runeengine::media::Attachment::at(std::path::Path::new(path))
+                            abyssalengine::media::Attachment::at(std::path::Path::new(path))
                         {
                             self.attached.push(file);
                         }
@@ -6785,7 +6802,7 @@ impl App {
                     let submitted = self.composition.submitted.take();
                     let submits = std::mem::take(&mut self.composition.submits);
                     let visible = self.composer_snapshot();
-                    let committed = runeengine::store::composer::Composer {
+                    let committed = abyssalengine::store::composer::Composer {
                         settings: serde_json::from_value(self.settings["settings"].clone())
                             .unwrap_or_default(),
                         mode: self.mode.clone(),
@@ -6860,8 +6877,10 @@ impl App {
             }
             Awaiting::Prompt { .. } => {
                 if let Some(saved) = data.get("composer").and_then(|value| {
-                    serde_json::from_value::<runeengine::store::composer::Composer>(value.clone())
-                        .ok()
+                    serde_json::from_value::<abyssalengine::store::composer::Composer>(
+                        value.clone(),
+                    )
+                    .ok()
                 }) {
                     // A boundary flush on another subscribed connection can
                     // observe a newer revision before this prompt's queued ACK
@@ -6892,13 +6911,13 @@ impl App {
                     self.mode = mode.to_string();
                 }
                 self.protocol_skew = data.get("protocol").and_then(Value::as_u64)
-                    != Some(u64::from(runeengine::proto::PROTOCOL));
+                    != Some(u64::from(abyssalengine::proto::PROTOCOL));
                 self.preferences.pending = None;
                 self.pending_provider_refresh = true;
                 self.transcript_dirty = true;
                 self.resync = true;
                 self.handover_due = true;
-                self.note_transition("Updated Rune engine is active; session reconnected.");
+                self.note_transition("Updated Abyssal engine is active; session reconnected.");
             }
             Awaiting::Mode { next, .. } => {
                 self.mode = next.clone();
@@ -7331,23 +7350,67 @@ impl App {
     }
 
     /// What is left in the real terminal after the screen is given back.
-    fn farewell(&self) {
-        if self.turns == 0 && self.input_tokens == 0 && self.blocks.is_empty() {
+    fn farewell(&self, divider_w: Option<usize>) {
+        let rich = cli_ui::is_rich();
+        let Some(text) = self.farewell_text(rich, divider_w) else {
             return;
+        };
+        print!("{text}");
+    }
+
+    fn farewell_text(&self, rich: bool, divider_w: Option<usize>) -> Option<String> {
+        if self.turns == 0 && self.input_tokens == 0 && self.blocks.is_empty() {
+            return None;
         }
         let done = self
             .blocks
             .iter()
             .filter(|b| matches!(b, Block::Tool(_)))
             .count();
-        let Some(session) = self.session else {
-            return;
-        };
-        println!(
-            "rune · session #{} · {} tool call(s) · {} tokens in, {} out",
-            session, done, self.input_tokens, self.output_tokens
-        );
-        println!("resume it with: rune -resume {}", session);
+        let session = self.session?;
+        let mut out = String::with_capacity(256);
+        if let Some(w) = divider_w {
+            out.push_str(&format!("{}\n\n", cli_ui::rule(w, rich)));
+        }
+        if rich {
+            out.push_str(&format!(
+                "{}{}Other{}\n",
+                ansi::ACCENT,
+                ansi::BOLD,
+                ansi::RESET
+            ));
+        } else {
+            out.push_str("Other\n");
+        }
+        out.push_str(&format!(
+            "{}\n",
+            cli_ui::kv("Session", &format!("#{session}"), 16, rich)
+        ));
+        out.push_str(&format!(
+            "{}\n",
+            cli_ui::kv("Tools Call", &done.to_string(), 16, rich)
+        ));
+        out.push_str(&format!(
+            "{}\n",
+            cli_ui::kv("TokIn", &draw::format_tokens(self.input_tokens), 16, rich)
+        ));
+        out.push_str(&format!(
+            "{}\n",
+            cli_ui::kv("TokOut", &draw::format_tokens(self.output_tokens), 16, rich)
+        ));
+        out.push_str(&format!(
+            "{}\n\n",
+            cli_ui::kv("CacheIn", &draw::format_tokens(self.cache_in), 16, rich)
+        ));
+        out.push_str(&format!(
+            "{}\n",
+            cli_ui::notice(
+                cli_ui::Badge::Info,
+                &format!("Resume it with: abyss -resume {session}"),
+                rich
+            )
+        ));
+        Some(out)
     }
 }
 
@@ -7355,7 +7418,7 @@ impl App {
 /// or already mandatory without a distinct effort level.
 ///
 /// Only explicit effort is shown; binary reasoning has no extra badge.
-pub use runeengine::settings::providers::ROUTE_DEFAULT;
+pub use abyssalengine::settings::providers::ROUTE_DEFAULT;
 
 /// An effort choice as the settings screen words it.
 pub fn effort_label(choice: &str) -> &str {
@@ -7375,6 +7438,28 @@ mod overlay_tests {
     use super::*;
     use serde_json::json;
 
+    #[test]
+    fn farewell_formats_tokens_compactly() {
+        let mut app = App::for_test();
+        app.session = Some(959);
+        app.turns = 12;
+        app.input_tokens = 161_395_498;
+        app.output_tokens = 753_781;
+        app.cache_in = 141_245_687;
+        let text = app.farewell_text(false, Some(69)).expect("farewell text");
+        assert!(text.contains("Other\n"), "got: {text}");
+        assert!(text.contains("  Session           #959"), "got: {text}");
+        assert!(text.contains("  Tools Call        0"), "got: {text}");
+        assert!(text.contains("  TokIn             161.4m"), "got: {text}");
+        assert!(text.contains("  TokOut            754k"), "got: {text}");
+        assert!(text.contains("  CacheIn           141.25m"), "got: {text}");
+        assert!(
+            text.contains("Resume it with: abyss -resume 959"),
+            "got: {text}"
+        );
+        assert!(text.contains(&"─".repeat(69)), "missing divider: {text}");
+    }
+
     /// The session-list load never replaces or ends a full-screen transition
     /// begun elsewhere, its own indicator never sticks when another screen
     /// replaces the load, and a panel load never steals the screen's owner
@@ -7386,11 +7471,11 @@ mod overlay_tests {
 
         // A running update owns the screen: /session must not replace its
         // indicator, and the list's ack must not end it either.
-        app.begin_transition("Updating Rune", std::time::Duration::ZERO);
+        app.begin_transition("Updating Abyssal", std::time::Duration::ZERO);
         app.slash("session", &mut d);
         assert_eq!(
             app.transition.as_ref().map(|t| t.label.as_str()),
-            Some("Updating Rune"),
+            Some("Updating Abyssal"),
             "the session list's indicator never replaces a running update"
         );
         let id = app
@@ -7407,19 +7492,19 @@ mod overlay_tests {
         });
         assert_eq!(
             app.transition.as_ref().map(|t| t.label.as_str()),
-            Some("Updating Rune"),
+            Some("Updating Abyssal"),
             "the sessions ack never ends another transition"
         );
         assert!(app.session_picker.is_some(), "the picker still opens");
 
         // Esc cancelling the load ends only that load's own indicator.
         let mut app = App::for_test();
-        app.begin_transition("Updating Rune", std::time::Duration::ZERO);
+        app.begin_transition("Updating Abyssal", std::time::Duration::ZERO);
         app.awaiting.insert(91, Awaiting::Sessions);
         app.on_key(Key::Esc, &mut d);
         assert_eq!(
             app.transition.as_ref().map(|t| t.label.as_str()),
-            Some("Updating Rune"),
+            Some("Updating Abyssal"),
             "Esc never ends another transition"
         );
 
@@ -7475,7 +7560,7 @@ mod animation_tests {
         app.on_event(Event::Done {
             session: old,
             turn: 1,
-            stop: runeengine::proto::StopReason::End,
+            stop: abyssalengine::proto::StopReason::End,
         });
         assert!(app.blocks.is_empty());
         assert!(!app.busy);
@@ -7566,7 +7651,7 @@ mod animation_tests {
         assert_eq!(app.status.as_deref(), Some("existing status"));
     }
 
-    /// Owner, 2026-10-09: what Rune tells the model behind the conversation
+    /// Owner, 2026-10-09: what Abyssal tells the model behind the conversation
     /// — a status update, a changed AGENTS.md or memory index, a memory
     /// notice, a restore — is not drawn, live or replayed; `/context` and
     /// `/logs` keep it. A background task's notification still is.
@@ -7589,7 +7674,7 @@ mod animation_tests {
             session,
             turn: 2,
             kind: "skill".into(),
-            note: "rune-sub-agents:67298328b8c06745".into(),
+            note: "abyssal-sub-agents:67298328b8c06745".into(),
             at: 2,
         });
         assert_eq!(
@@ -7657,7 +7742,7 @@ mod animation_tests {
             session,
             turn: 2,
             kind: "skill".into(),
-            note: "rune-sub-agents:67298328b8c06745".into(),
+            note: "abyssal-sub-agents:67298328b8c06745".into(),
             at: 3,
         });
         assert!(!app.skill_catalog_refresh_due);
@@ -7716,7 +7801,7 @@ mod animation_tests {
     /// until the panel is opened; the conversation itself never shows it.
     #[test]
     fn a_logged_warning_waits_in_the_footer_not_in_the_transcript() {
-        use runeengine::proto::{LogEntry, LogLevel};
+        use abyssalengine::proto::{LogEntry, LogLevel};
         let mut app = App::for_test();
         let session = app.session;
         let blocks = app.blocks.len();
@@ -7749,7 +7834,7 @@ mod animation_tests {
         assert_eq!(app.panel, Panel::Logs);
     }
 
-    /// A turn the engine opens on Rune's own notification is drawn as one, by
+    /// A turn the engine opens on Abyssal's own notification is drawn as one, by
     /// the flag the engine sets — and a compaction divider sits BEFORE the
     /// active turn it did not summarise, matching the engine's wire order.
     #[test]
@@ -8067,7 +8152,7 @@ mod animation_tests {
         let mut nested = App::for_test();
         nested.panel = Panel::Settings;
         nested.preferences.navigate(settings::Page::WebProviders {
-            service: runeengine::settings::services::Service::Search,
+            service: abyssalengine::settings::services::Service::Search,
         });
         let handed = nested.handover_window(78, nested.next_handover(1_000).unwrap());
         let mut resumed = App::for_test();
@@ -8097,7 +8182,7 @@ mod animation_tests {
         assert_eq!(
             resumed.preferences.location.page,
             settings::Page::WebProviders {
-                service: runeengine::settings::services::Service::Search
+                service: abyssalengine::settings::services::Service::Search
             }
         );
         assert!(resumed.preferences.back());
@@ -8122,7 +8207,7 @@ mod animation_tests {
         assert!(app.next_handover(now + 11).is_some(), "a pause resets it");
 
         let exe = std::env::current_exe().unwrap();
-        assert!(!is_cli_outdated(&exe, runeengine::VERSION));
+        assert!(!is_cli_outdated(&exe, abyssalengine::VERSION));
         assert!(is_cli_outdated(&exe, "99.0.0"), "a host on a later release");
         assert!(
             !is_cli_outdated(&exe, "0.0.1"),
@@ -8179,7 +8264,7 @@ mod animation_tests {
         app.on_event(Event::Done {
             session: app.session.unwrap(),
             turn: 1,
-            stop: runeengine::proto::StopReason::Cancelled,
+            stop: abyssalengine::proto::StopReason::Cancelled,
         });
         assert!(app.retry_status.is_none());
     }
@@ -8678,7 +8763,7 @@ mod parity;
 #[cfg(test)]
 mod reload_tests {
     use super::*;
-    use runeengine::settings::configuration::{Configuration, Shared};
+    use abyssalengine::settings::configuration::{Configuration, Shared};
     use serde_json::json;
 
     /// Where a newer build cannot be taken in place, the window says so
@@ -8689,7 +8774,7 @@ mod reload_tests {
         app.tell_newer_build();
         assert_eq!(
             app.status.as_deref(),
-            Some("A newer Rune is installed; it is used when Rune is opened again.")
+            Some("A newer Abyssal is installed; it is used when Abyssal is opened again.")
         );
         app.clear_status();
         app.tell_newer_build();
@@ -8716,18 +8801,18 @@ mod reload_tests {
     }
 
     /// The crash that ended every window on a Ctrl+O: the toggle writes
-    /// `ui.sidebar`, every window sees `rune.toml` change at once, and the one
+    /// `ui.sidebar`, every window sees `abyssal.toml` change at once, and the one
     /// reading the file asked for settings by names that do not exist. A window
     /// has to follow the file, not die of it.
     #[test]
-    fn a_window_follows_a_changed_rune_toml_instead_of_dying() {
-        let home = std::env::temp_dir().join(format!("rune-reload-{}", std::process::id()));
+    fn a_window_follows_a_changed_abyssal_toml_instead_of_dying() {
+        let home = std::env::temp_dir().join(format!("abyss-reload-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(&home).unwrap();
         let mut app = App::for_test();
         app.sidebar = true;
         std::fs::write(
-            home.join("rune.toml"),
+            home.join("abyssal.toml"),
             format!("[ui]\nsidebar = true\ntheme = \"{}\"\n", app.theme.name()),
         )
         .unwrap();
@@ -8794,7 +8879,7 @@ mod wheel_tests {
     #[test]
     fn a_visible_transition_defers_window_handover_and_keeps_the_spinner_ticking() {
         let mut app = App::for_test();
-        app.begin_transition("Updating Rune", Duration::from_millis(260));
+        app.begin_transition("Updating Abyssal", Duration::from_millis(260));
         assert!(
             app.handover_waits(),
             "handover must not block the transition"
@@ -8823,7 +8908,7 @@ mod wheel_tests {
     fn typed_text_waits_only_for_the_hands_to_rest() {
         let mut app = App::for_test();
         app.input = "a draft half written".into();
-        app.attached.push(runeengine::media::Attachment {
+        app.attached.push(abyssalengine::media::Attachment {
             name: "notes.txt".into(),
             path: "/tmp/notes.txt".into(),
             ..Default::default()
@@ -9042,7 +9127,7 @@ mod wheel_tests {
 
         // Remote TurnStart and queued pending for manual_shell also never push Block::User
         app.adopt_or_draw_user(session, 1, "!/etc".into(), Vec::new(), "22:15".into());
-        app.sync_pending(&[runeengine::store::composer::PendingPrompt {
+        app.sync_pending(&[abyssalengine::store::composer::PendingPrompt {
             id: 99,
             manual_shell: true,
             text: "!ls".into(),
@@ -9203,7 +9288,7 @@ mod wheel_tests {
         app.on_event(Event::Done {
             session,
             turn: 2,
-            stop: runeengine::proto::StopReason::End,
+            stop: abyssalengine::proto::StopReason::End,
         });
         let notifications = app
             .blocks
@@ -9425,9 +9510,9 @@ mod wave3_tests {
             session,
             id: "manual-1-7".into(),
             name: "terminal_use".into(),
-            action: runeengine::session::manual_shell::USER_COMMAND_ACTION.into(),
+            action: abyssalengine::session::manual_shell::USER_COMMAND_ACTION.into(),
             args: json!({
-                "action": runeengine::session::manual_shell::USER_COMMAND_ACTION,
+                "action": abyssalengine::session::manual_shell::USER_COMMAND_ACTION,
                 "command": "echo hi",
             }),
             at: 1_000,
@@ -9560,7 +9645,7 @@ mod wave3_tests {
     fn draft_signal_keeps_local_typing_and_follows_a_promotion() {
         let name = "draft-signal-follow";
         let mut d = test_driver(name);
-        let project = runeengine::platform::canonical(&std::env::temp_dir()).unwrap();
+        let project = abyssalengine::platform::canonical(&std::env::temp_dir()).unwrap();
         let opened = d
             .local(Command::DraftOpen {
                 id: 0,
@@ -9581,8 +9666,8 @@ mod wave3_tests {
         assert!(app.sync_composer(&mut d, true), "the seed draft saves");
 
         let root = std::env::temp_dir()
-            .join("rune-test")
-            .join(format!("rune-{name}-{}", std::process::id()));
+            .join("abyssal-test")
+            .join(format!("abyssal-{name}-{}", std::process::id()));
         let registry: Value = serde_json::from_str(
             &std::fs::read_to_string(root.join("drafts.json")).expect("registry"),
         )
@@ -9679,12 +9764,12 @@ mod wave3_tests {
         let mut app = App::for_test();
         app.session = None;
         app.project = "/tmp".into();
-        let base = runeengine::store::composer::Composer {
+        let base = abyssalengine::store::composer::Composer {
             revision: 3,
             ..Default::default()
         };
         app.restore_composer(base.clone(), true);
-        let mut incoming = runeengine::store::drafts::Draft {
+        let mut incoming = abyssalengine::store::drafts::Draft {
             token: "tok".into(),
             project: "/tmp".into(),
             generation: 1,
@@ -10236,7 +10321,7 @@ mod wave3_tests {
         app.on_event(Event::Done {
             session: 1,
             turn: 1,
-            stop: runeengine::proto::StopReason::End,
+            stop: abyssalengine::proto::StopReason::End,
         });
         assert!(
             !app.notified.iter().any(|t| t.contains("bg_1")),
@@ -10247,15 +10332,15 @@ mod wave3_tests {
     #[test]
     fn window_leaves_the_upgrade_to_its_attached_host_until_the_host_moves() {
         assert!(
-            host_will_upgrade(true, false, runeengine::VERSION),
-            "an attached host that has not moved yet shows Updating Rune first"
+            host_will_upgrade(true, false, abyssalengine::VERSION),
+            "an attached host that has not moved yet shows Updating Abyssal first"
         );
         assert!(
-            !host_will_upgrade(false, false, runeengine::VERSION),
+            !host_will_upgrade(false, false, abyssalengine::VERSION),
             "without a host the window follows the installed build itself"
         );
         assert!(
-            !host_will_upgrade(true, true, runeengine::VERSION),
+            !host_will_upgrade(true, true, abyssalengine::VERSION),
             "after HostUpgrading the window follows its host"
         );
         assert!(
@@ -10283,32 +10368,32 @@ mod wave3_tests {
             commit: Some("aaaaaaa".to_string()),
         };
         assert_eq!(
-            updating_rune_label("0.13.1", "57800f1", Some(&newer)),
-            "Updating Rune 0.13.1 > 0.13.2"
+            updating_abyssal_label("0.13.1", "57800f1", Some(&newer)),
+            "Updating Abyssal 0.13.1 > 0.13.2"
         );
         assert_eq!(
-            updating_rune_label("0.13.1", "57800f1", None),
-            "Updating Rune"
+            updating_abyssal_label("0.13.1", "57800f1", None),
+            "Updating Abyssal"
         );
         let same = crate::build::BuildInfo {
             version: "0.13.1".to_string(),
             commit: Some("1c97e26".to_string()),
         };
         assert_eq!(
-            updating_rune_label("0.13.1", "57800f1", Some(&same)),
-            "Updating Rune 0.13.1 (57800f1) > 0.13.1 (1c97e26)"
+            updating_abyssal_label("0.13.1", "57800f1", Some(&same)),
+            "Updating Abyssal 0.13.1 (57800f1) > 0.13.1 (1c97e26)"
         );
         let no_commit = crate::build::BuildInfo {
             version: "0.13.1".to_string(),
             commit: None,
         };
         assert_eq!(
-            updating_rune_label("0.13.1", "57800f1", Some(&no_commit)),
-            "Updating Rune"
+            updating_abyssal_label("0.13.1", "57800f1", Some(&no_commit)),
+            "Updating Abyssal"
         );
         assert!(
-            !updating_rune_label("0.13.1", "57800f1", Some(&newer)).ends_with('…')
-                && !updating_rune_label("0.13.1", "57800f1", Some(&same)).ends_with('…'),
+            !updating_abyssal_label("0.13.1", "57800f1", Some(&newer)).ends_with('…')
+                && !updating_abyssal_label("0.13.1", "57800f1", Some(&same)).ends_with('…'),
             "the spinner is the progress mark; update labels carry no ellipsis"
         );
 
@@ -10321,7 +10406,7 @@ mod wave3_tests {
         assert_eq!(label_branch, "Loading session #42 (branch exp)…");
 
         let (label_fresh, show_fresh, dwell_fresh) = startup_loading_spec(None, None, false);
-        assert_eq!(label_fresh, "Starting Rune…");
+        assert_eq!(label_fresh, "Starting Abyssal…");
         assert_eq!(show_fresh, Duration::ZERO);
         assert_eq!(dwell_fresh, Duration::ZERO);
     }
@@ -10365,7 +10450,7 @@ mod wave3_tests {
         app.on_event(Event::Done {
             session,
             turn: 2,
-            stop: runeengine::proto::StopReason::End,
+            stop: abyssalengine::proto::StopReason::End,
         });
         if let Some(t) = app.transition.as_mut() {
             t.min_until = Some(Instant::now());
@@ -10388,7 +10473,7 @@ mod wave3_tests {
         app.on_event(Event::WorkspaceRequest {
             session,
             req: req.clone(),
-            issue: runeengine::proto::WorkspaceIssue::Moved,
+            issue: abyssalengine::proto::WorkspaceIssue::Moved,
             from: "/tmp/old".into(),
             detected: Some("/tmp/new".into()),
         });

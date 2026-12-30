@@ -4,12 +4,21 @@ use std::path::PathBuf;
 
 /// The person's home folder: `$HOME` when it names an absolute path.
 ///
-/// An empty or relative `$HOME` is no home: joined with `.rune` it named a
-/// folder under whatever directory Rune was started in — possibly a project
+/// An empty or relative `$HOME` is no home: joined with `.abyssal` it named a
+/// folder under whatever directory Abyssal was started in — possibly a project
 /// the agent may write, holding the grants and keys of the very process it
 /// should be kept out of.
 pub fn home_dir() -> Option<PathBuf> {
     home_from(std::env::var_os("HOME"))
+}
+
+/// Where this user's application data lives (`$XDG_DATA_HOME` when absolute,
+/// else `$HOME/.local/share`).
+pub fn app_data_dir() -> Option<PathBuf> {
+    std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .or_else(|| home_dir().map(|home| home.join(".local").join("share")))
 }
 
 fn home_from(value: Option<std::ffi::OsString>) -> Option<PathBuf> {
@@ -54,7 +63,7 @@ mod tests {
     /// A bare name is what the first executable of that name on PATH is.
     #[test]
     fn a_program_is_found_on_path_where_it_is_executable() {
-        let dir = std::env::temp_dir().join(format!("rune-find-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("abyssal-find-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("plain")).unwrap();
         std::fs::create_dir_all(dir.join("run")).unwrap();
@@ -76,7 +85,7 @@ mod tests {
     #[test]
     fn the_default_shell_is_bash_on_path_else_the_posix_shell() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("rune-shell-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("abyssal-shell-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("nix/bin")).unwrap();
         std::fs::create_dir_all(dir.join("empty")).unwrap();
@@ -92,7 +101,7 @@ mod tests {
     }
 
     /// An empty or relative `$HOME` names no home — never a folder under
-    /// the directory Rune happened to start in.
+    /// the directory Abyssal happened to start in.
     #[test]
     fn only_an_absolute_home_is_a_home() {
         assert_eq!(

@@ -6,7 +6,7 @@
 //! (`session::background_report`); a log it wants more of is a file it reads
 //! with `inspect_file` at the path that line names. So this tool has no report
 //! mode: asking it for a status was a whole API request spent re-reading what
-//! Rune had already been given (owner, 2026-11-03).
+//! Abyssal had already been given (owner, 2026-11-03).
 //!
 //! What is left is what a wake cannot do by itself:
 //!
@@ -15,7 +15,7 @@
 //!    mode decides (a line read wants Enter; a single-key read does not, and an
 //!    Enter left over there would answer the next question).
 //!  * **stop** a task and its whole tree (`platform::terminate_tree`), the one
-//!    platform-neutral way to end what Rune started — `kill` spelled in a shell
+//!    platform-neutral way to end what Abyssal started — `kill` spelled in a shell
 //!    reaches the wrong process on Windows and misses a daemon's double fork.
 //!
 //! Typed text can be typing a command (the waiting process may be a shell or a
@@ -85,7 +85,7 @@ impl Tool for ProcessControl {
 
     /// Typed text may reach any program — a shell among them — so it is judged
     /// in every language a shell of this OS reads, the worst verdict winning
-    /// (bash alone on Linux and macOS). A stop is Rune's own marked tree and
+    /// (bash alone on Linux and macOS). A stop is Abyssal's own marked tree and
     /// nothing else, so it carries no command risk of its own.
     fn risk(&self, args: &Value) -> Risk {
         if field_opt_str(args, "do").map(str::trim) != Some("type") {
@@ -422,7 +422,7 @@ mod tests {
     }
 
     /// Typed text can be a command (the process may be a shell), so it is
-    /// judged like one; stopping Rune's own task carries no command risk.
+    /// judged like one; stopping Abyssal's own task carries no command risk.
     #[test]
     fn typed_text_is_judged_like_a_command_and_a_stop_is_not() {
         let t = tool();

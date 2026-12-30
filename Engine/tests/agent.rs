@@ -6,10 +6,10 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use runeengine::engine::{Config, Engine};
-use runeengine::proto::{Command, Decision, Event, StopReason};
-use runeengine::provider::scripted::Scripted;
-use runeengine::provider::{Chunk, Flow, Provider, Request};
+use abyssalengine::engine::{Config, Engine};
+use abyssalengine::proto::{Command, Decision, Event, StopReason};
+use abyssalengine::provider::scripted::Scripted;
+use abyssalengine::provider::{Chunk, Flow, Provider, Request};
 use serde_json::{json, Value};
 
 struct Harness {
@@ -45,7 +45,7 @@ fn print_server_errors(dir: &std::path::Path) {
             print_server_errors(&path);
         } else if path.file_name()
             == Some(std::ffi::OsStr::new(
-                runeengine::capabilities::mcp::STDERR_LOG,
+                abyssalengine::capabilities::mcp::STDERR_LOG,
             ))
         {
             let text = std::fs::read_to_string(&path).unwrap_or_default();
@@ -63,8 +63,8 @@ fn print_server_errors(dir: &std::path::Path) {
 }
 
 fn temp(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join("rune-test").join(format!(
-        "rune-it-{}-{}",
+    let dir = std::env::temp_dir().join("abyssal-test").join(format!(
+        "abyss-it-{}-{}",
         std::process::id(),
         name
     ));
@@ -89,10 +89,10 @@ fn harness_with(name: &str, provider: Arc<dyn Provider>) -> Harness {
     .unwrap();
     std::fs::write(project.join("Cargo.toml"), "[package]\nname = \"demo\"\n").unwrap();
 
-    let db_path = base.join("rune.db");
+    let db_path = base.join("abyssal.db");
     // These scripted providers exercise the agent/policy contract, not the
     // extractor protocol. Default-on extraction has its own real-engine cases.
-    runeengine::settings::configuration::Configuration::edit(
+    abyssalengine::settings::configuration::Configuration::edit(
         &base.join("data"),
         Some("sanitizer.enabled"),
         Some(json!(false)),
@@ -100,7 +100,7 @@ fn harness_with(name: &str, provider: Arc<dyn Provider>) -> Harness {
         None,
     )
     .unwrap();
-    runeengine::testing::posix_shell_for_tests(&base.join("data"));
+    abyssalengine::testing::posix_shell_for_tests(&base.join("data"));
     let cfg = Config::at(db_path.clone(), base.join("data"), provider).unwrap();
     let (mut engine, events) = Engine::start(cfg).unwrap();
     let session = engine.open(project.to_str().unwrap()).unwrap().id();
@@ -157,7 +157,7 @@ fn reported_input(input: u64) -> Chunk {
         input,
         output: 10,
         cached: 0,
-        details: runeengine::provider::UsageDetails {
+        details: abyssalengine::provider::UsageDetails {
             measured: true,
             input_known: true,
             output_known: true,
@@ -235,9 +235,9 @@ fn a_read_only_turn_runs_without_asking_anyone() {
 
 /// Nothing in the project is hidden from a search (owner, 2026-10-11): a file
 /// an ignore file names and a hidden one are found like any other, and only
-/// `.git` and `.rune` are never entered — whatever `rune.toml` once said.
+/// `.git` and `.abyssal` are never entered — whatever `abyssal.toml` once said.
 #[test]
-fn a_search_sees_ignored_and_hidden_files_but_never_git_or_rune() {
+fn a_search_sees_ignored_and_hidden_files_but_never_git_or_abyssal() {
     let fixture = json!({
         "responses": [
             { "chunks": [
@@ -262,7 +262,7 @@ fn a_search_sees_ignored_and_hidden_files_but_never_git_or_rune() {
         ".hidden/Secret.txt",
         "Plain.txt",
         ".git/Inside.txt",
-        ".rune/Inside.txt",
+        ".abyssal/Inside.txt",
     ] {
         write(path);
     }
@@ -293,7 +293,7 @@ fn a_search_sees_ignored_and_hidden_files_but_never_git_or_rune() {
         }
         assert!(
             !result.contains("Inside.txt"),
-            ".git/.rune are never entered: {result}"
+            ".git/.abyssal are never entered: {result}"
         );
     }
 }
@@ -526,7 +526,7 @@ fn patch_results_do_not_echo_inputs_and_identical_replacements_do_not_write() {
         .any(|event| matches!(event, Event::Checkpoint { files: 1, .. })));
 }
 
-/// What Rune adds to a tool's result is a notice at its head, in one line, and
+/// What Abyssal adds to a tool's result is a notice at its head, in one line, and
 /// only when the output does not say it itself: a command's exit code when it
 /// failed or printed nothing (the output cannot say it then), nothing when it
 /// succeeded and printed its result. There is no status line: the kind of ending
@@ -619,11 +619,11 @@ fn terminal_argument_stream_carries_engine_shell_before_the_call_executes() {
         vec![Chunk::Text("Verified.".into())],
     ]));
     let mut h = harness_with("stream-terminal-shell", provider);
-    let expected_config = runeengine::settings::configuration::Configuration::load(
+    let expected_config = abyssalengine::settings::configuration::Configuration::load(
         &h.db_path.parent().unwrap().join("data"),
     )
     .unwrap();
-    let expected = runeengine::shell::ShellInfo::new(&runeengine::tools::terminal::shell(
+    let expected = abyssalengine::shell::ShellInfo::new(&abyssalengine::tools::terminal::shell(
         expected_config.text("terminal.shell"),
     ));
     let events = prompt(&mut h, "run the preview fixture", Decision::AllowOnce);
@@ -670,7 +670,7 @@ fn terminal_argument_stream_carries_engine_shell_before_the_call_executes() {
 /// line, its lines one after another.
 #[test]
 fn the_windows_shells_run_commands_as_they_read_them() {
-    if runeengine::platform::OS != runeengine::platform::Os::Windows {
+    if abyssalengine::platform::OS != abyssalengine::platform::Os::Windows {
         return;
     }
     let root = std::env::var_os("SystemRoot")
@@ -727,7 +727,7 @@ fn the_windows_shells_run_commands_as_they_read_them() {
     }
 }
 
-/// What happens behind the conversation — the context Rune told the model, a
+/// What happens behind the conversation — the context Abyssal told the model, a
 /// request's cost — is in the session's log, never in the conversation.
 #[test]
 fn what_happens_behind_the_conversation_is_in_the_session_log() {
@@ -736,7 +736,7 @@ fn what_happens_behind_the_conversation_is_in_the_session_log() {
         json!({ "responses": [ { "chunks": [ { "text": "hello back" } ] } ] }),
     );
     let events = prompt(&mut h, "hello", Decision::AllowOnce);
-    let live: Vec<&runeengine::proto::LogEntry> = events
+    let live: Vec<&abyssalengine::proto::LogEntry> = events
         .iter()
         .filter_map(|e| match e {
             Event::Log { entry, .. } => Some(entry),
@@ -829,7 +829,7 @@ fn a_changed_agents_md_is_told_to_a_running_session_once_and_shown() {
     );
 }
 
-/// A session opened before Rune fingerprinted the context's file-born parts
+/// A session opened before Abyssal fingerprinted the context's file-born parts
 /// runs on the newest build like any other (owner, 2026-10-14): upgrade format
 /// 16 marks what it holds `unknown`, and its next request tells the model once
 /// that those parts may have changed — then they are fingerprinted, so a later
@@ -872,12 +872,12 @@ fn a_session_whose_context_predates_fingerprints_is_told_once_and_then_tracked()
         let mut row: Value = serde_json::from_str(line).unwrap();
         if row["context"]["kind"] == "session" {
             let unknown: serde_json::Map<String, Value> =
-                runeengine::session::context::SOURCE_PARTS
+                abyssalengine::session::context::SOURCE_PARTS
                     .iter()
                     .map(|part| {
                         (
                             part.to_string(),
-                            json!(runeengine::session::context::UNKNOWN_SOURCE),
+                            json!(abyssalengine::session::context::UNKNOWN_SOURCE),
                         )
                     })
                     .collect();
@@ -1067,7 +1067,7 @@ fn a_failed_summary_is_retried_only_when_the_person_says_so() {
     ] });
     let provider = Arc::new(Scripted::from_value(&fixture, "test".into()).unwrap());
     let mut h = harness_with("summary-once", Arc::clone(&provider) as Arc<dyn Provider>);
-    runeengine::settings::configuration::Configuration::edit(
+    abyssalengine::settings::configuration::Configuration::edit(
         &h.db_path.parent().unwrap().join("data"),
         Some("compact.fallback_context_tokens"),
         Some(json!(60000)),
@@ -1087,7 +1087,7 @@ fn a_failed_summary_is_retried_only_when_the_person_says_so() {
         .iter()
         .filter(|e| {
             matches!(e, Event::Log { entry, .. }
-                if entry.source == "compact" && entry.level == runeengine::proto::LogLevel::Warn)
+                if entry.source == "compact" && entry.level == abyssalengine::proto::LogLevel::Warn)
         })
         .count();
     assert_eq!(failures, 1, "the failure is told once");
@@ -1379,7 +1379,7 @@ fn history_survives_the_turn_and_holds_every_role() {
     // second round no real provider would accept.
     //
     // The session's opening context is a row of its own too, written as the
-    // turn starts and marked as Rune's: a frontend draws it (or not) by its
+    // turn starts and marked as Abyssal's: a frontend draws it (or not) by its
     // kind, never by reading tags out of its text.
     assert_eq!(
         roles,
@@ -1394,7 +1394,7 @@ fn history_survives_the_turn_and_holds_every_role() {
     assert_eq!(calls[0]["name"], "find_files");
 }
 
-/// One admission for every message (RuneLiveProviderPTY, under load): a window
+/// One admission for every message (AbyssalLiveProviderPTY, under load): a window
 /// that had seen a turn's `Done` sent its next message as `prompt` while the
 /// turn had not let go yet, was refused "already running a turn", and put the
 /// message back into the composer — the next words typed were glued on. A
@@ -1915,7 +1915,7 @@ fn read_only_mode_does_not_offer_a_single_writing_tool() {
     let cfg = Config {
         read_only: true,
         ..Config::at(
-            base.join("rune.db"),
+            base.join("abyssal.db"),
             base.join("data"),
             Arc::new(Scripted::new(Vec::new())),
         )
@@ -2045,7 +2045,7 @@ fn auto_mode_writes_without_asking_but_still_stops_at_the_dangerous_ones() {
 #[test]
 fn full_access_lets_a_tool_leave_the_workspace_and_says_so_loudly() {
     let outside = std::env::temp_dir()
-        .join("rune-test")
+        .join("abyssal-test")
         .join(format!("outside-{}.txt", std::process::id()));
     let _ = std::fs::remove_file(&outside);
 
@@ -2114,7 +2114,7 @@ fn full_access_lets_a_tool_leave_the_workspace_and_says_so_loudly() {
 fn a_whole_filesystem_call_asks_in_confined_modes_and_restores_them_afterward() {
     // Git Bash's `/` is Git's own folder: on Windows the root is the system
     // drive's, named in the shell Windows runs commands in by default.
-    let windows = runeengine::platform::OS == runeengine::platform::Os::Windows;
+    let windows = abyssalengine::platform::OS == abyssalengine::platform::Os::Windows;
     let root = if windows {
         format!(
             "{}\\",
@@ -2184,7 +2184,7 @@ fn a_whole_filesystem_call_asks_in_confined_modes_and_restores_them_afterward() 
 fn a_mode_chosen_during_a_full_access_call_is_the_one_in_force_after_it() {
     // Git Bash's `/` is Git's own folder: on Windows the root is the system
     // drive's, named in the shell Windows runs commands in by default.
-    let windows = runeengine::platform::OS == runeengine::platform::Os::Windows;
+    let windows = abyssalengine::platform::OS == abyssalengine::platform::Os::Windows;
     let command = if windows {
         format!(
             "Start-Sleep -Seconds 1; Get-Item -Path {}\\",
@@ -2272,16 +2272,16 @@ fn a_mode_chosen_during_a_full_access_call_is_the_one_in_force_after_it() {
     }
     assert_eq!(
         said_during_the_call,
-        Some(runeengine::perm::Mode::Auto),
+        Some(abyssalengine::perm::Mode::Auto),
         "the session said another mode than the person's while the call ran"
     );
     let state = h.engine.session(h.session).unwrap().state;
-    assert_eq!(state.mode(), runeengine::perm::Mode::Ask);
+    assert_eq!(state.mode(), abyssalengine::perm::Mode::Ask);
     assert_eq!(
         h.engine.sandbox_of(h.session).unwrap().enforced(),
-        runeengine::sandbox::Sandbox::prepare(&runeengine::sandbox::Policy::for_project(
+        abyssalengine::sandbox::Sandbox::prepare(&abyssalengine::sandbox::Policy::for_project(
             &h.project,
-            &std::env::temp_dir().join("rune-modemidcall-probe"),
+            &std::env::temp_dir().join("abyss-modemidcall-probe"),
         ))
         .enforced(),
         "confinement did not come back after the call"
@@ -2350,7 +2350,7 @@ fn auto_asks_before_a_command_that_nothing_would_confine() {
             .recv_timeout(std::time::Duration::from_secs(10))
             .expect("workspace_request expected before API call on deleted project")
         {
-            assert_eq!(issue, runeengine::proto::WorkspaceIssue::Missing);
+            assert_eq!(issue, abyssalengine::proto::WorkspaceIssue::Missing);
             break req;
         }
     };
@@ -2358,7 +2358,7 @@ fn auto_asks_before_a_command_that_nothing_would_confine() {
         id: 62,
         session: h.session,
         req: ws_req,
-        decision: runeengine::proto::WorkspaceDecision::Stop,
+        decision: abyssalengine::proto::WorkspaceDecision::Stop,
     });
     wait_for_ack(&h.events, 62);
     loop {
@@ -2470,12 +2470,12 @@ fn workspace_rename_waits_for_next_api_call_and_continues_same_turn() {
                     saw_tool_result,
                     "tool result must finish and persist before workspace wizard opens"
                 );
-                assert_eq!(issue, runeengine::proto::WorkspaceIssue::Moved);
+                assert_eq!(issue, abyssalengine::proto::WorkspaceIssue::Moved);
                 assert_eq!(std::path::Path::new(&from), old_project);
                 let det = detected.expect("detected path expected on rename");
                 assert_eq!(
                     std::path::Path::new(&det),
-                    runeengine::platform::canonical(&moved_holder).unwrap()
+                    abyssalengine::platform::canonical(&moved_holder).unwrap()
                 );
                 break req;
             }
@@ -2497,7 +2497,7 @@ fn workspace_rename_waits_for_next_api_call_and_continues_same_turn() {
         id: 72,
         session: h.session,
         req: req.clone(),
-        decision: runeengine::proto::WorkspaceDecision::Switch {
+        decision: abyssalengine::proto::WorkspaceDecision::Switch {
             path: Some(bad.to_string_lossy().into_owned()),
         },
     });
@@ -2511,7 +2511,7 @@ fn workspace_rename_waits_for_next_api_call_and_continues_same_turn() {
         id: 73,
         session: h.session,
         req,
-        decision: runeengine::proto::WorkspaceDecision::Switch { path: None },
+        decision: abyssalengine::proto::WorkspaceDecision::Switch { path: None },
     });
     let mut saw_resolved = false;
     let mut continued_text = String::new();
@@ -2532,7 +2532,7 @@ fn workspace_rename_waits_for_next_api_call_and_continues_same_turn() {
             Event::WorkspaceResolved { .. } => saw_resolved = true,
             Event::Text { delta, .. } => continued_text.push_str(&delta),
             Event::Done { stop, .. } => {
-                assert_eq!(stop, runeengine::proto::StopReason::End);
+                assert_eq!(stop, abyssalengine::proto::StopReason::End);
                 saw_done = true;
             }
             _ => {}
@@ -2543,7 +2543,7 @@ fn workspace_rename_waits_for_next_api_call_and_continues_same_turn() {
         continued_text.contains("continued cleanly"),
         "{continued_text}"
     );
-    let expected_moved = runeengine::platform::canonical(&moved_holder)
+    let expected_moved = abyssalengine::platform::canonical(&moved_holder)
         .unwrap()
         .to_string_lossy()
         .into_owned();
@@ -2598,7 +2598,7 @@ fn workspace_missing_stop_stays_idle_then_rechecks_on_next_prompt() {
                 .recv_timeout(std::time::Duration::from_secs(10))
                 .expect("expected WorkspaceRequest::Missing before API call")
             {
-                assert_eq!(issue, runeengine::proto::WorkspaceIssue::Missing);
+                assert_eq!(issue, abyssalengine::proto::WorkspaceIssue::Missing);
                 assert_eq!(detected, None);
                 break req;
             }
@@ -2607,7 +2607,7 @@ fn workspace_missing_stop_stays_idle_then_rechecks_on_next_prompt() {
             id: reply_id,
             session: h.session,
             req,
-            decision: runeengine::proto::WorkspaceDecision::Stop,
+            decision: abyssalengine::proto::WorkspaceDecision::Stop,
         });
         wait_for_ack(&h.events, reply_id);
         loop {
@@ -2616,7 +2616,7 @@ fn workspace_missing_stop_stays_idle_then_rechecks_on_next_prompt() {
                 .recv_timeout(std::time::Duration::from_secs(10))
                 .expect("expected Done::Cancelled after Stop")
             {
-                assert_eq!(stop, runeengine::proto::StopReason::Cancelled);
+                assert_eq!(stop, abyssalengine::proto::StopReason::Cancelled);
                 break;
             }
         }
@@ -2708,7 +2708,7 @@ fn task_id_in(content: &str) -> String {
         .to_string()
 }
 
-/// Wait for the turn a wake of Rune's opens — the first whose message holds
+/// Wait for the turn a wake of Abyssal's opens — the first whose message holds
 /// `needle` — and for that turn to end; every event seen on the way.
 fn wake_turn_from(h: &mut Harness, needle: &str, initial: Vec<Event>) -> Vec<Event> {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
@@ -2815,8 +2815,8 @@ fn execution_mode_measures_the_extra_roundtrip_only_explicit_background_needs() 
             assert_eq!(calls, 1, "{events:?}");
             assert_eq!(tasks.len(), 1);
             assert!(!launch.contains("dependency-result"), "{launch}");
-            let db =
-                runeengine::store::Db::open(&h.db_path, std::time::Duration::from_secs(5)).unwrap();
+            let db = abyssalengine::store::Db::open(&h.db_path, std::time::Duration::from_secs(5))
+                .unwrap();
             let told: Vec<String> = db
                 .history(h.session)
                 .unwrap()
@@ -2927,7 +2927,7 @@ fn foreground_handoff_counts_its_live_screen_against_the_background_log_cap() {
         let info = background.get(&task).unwrap();
         if !matches!(
             info.status,
-            runeengine::session::background::BackgroundTaskStatus::Running
+            abyssalengine::session::background::BackgroundTaskStatus::Running
         ) {
             break info;
         }
@@ -3041,7 +3041,7 @@ fn a_background_log_reads_like_the_terminal_did() {
         let info = background.get(&task).expect("the task is listed");
         if !matches!(
             info.status,
-            runeengine::session::background::BackgroundTaskStatus::Running
+            abyssalengine::session::background::BackgroundTaskStatus::Running
         ) {
             break info;
         }
@@ -3091,7 +3091,7 @@ fn process_control_has_no_report_no_listing_and_no_way_to_wait() {
 
 #[test]
 fn a_command_with_a_detached_pty_descendant_moves_to_the_background_on_time() {
-    let Some(detached) = runeengine::testing::leaving_its_group("sleep 8") else {
+    let Some(detached) = abyssalengine::testing::leaving_its_group("sleep 8") else {
         return;
     };
     let mut h = harness_with_config(
@@ -3155,13 +3155,13 @@ fn typing_into_a_running_command_unblocks_it() {
                 h.engine.handle(Command::ToolInput {
                     id: 3,
                     session: h.session,
-                    data: "rune\n".into(),
+                    data: "abyss\n".into(),
                 });
             }
             Event::ToolResult { content: body, .. } => {
                 assert!(typed, "the command never printed its prompt");
                 assert!(
-                    body.contains("got=rune"),
+                    body.contains("got=abyss"),
                     "input did not reach the command: {body}"
                 );
                 assert!(
@@ -3208,7 +3208,7 @@ fn a_direct_tool_call_lands_in_the_audit_trail() {
     // The protocol does not expose tool calls, so read the audit store directly —
     // that is exactly what a later audit view would do. The audit trail is the
     // per-session JSONL now, reached through Db::toolcalls.
-    let db = runeengine::store::Db::open(&h.db_path, std::time::Duration::from_secs(5)).unwrap();
+    let db = abyssalengine::store::Db::open(&h.db_path, std::time::Duration::from_secs(5)).unwrap();
     let latest = db
         .toolcalls(h.session, 1)
         .unwrap()
@@ -3252,7 +3252,7 @@ fn deleting_a_session_takes_its_history_and_frees_its_content() {
         .unwrap()
         .contains("bye"));
 
-    let db = runeengine::store::Db::open(&h.db_path, std::time::Duration::from_secs(5)).unwrap();
+    let db = abyssalengine::store::Db::open(&h.db_path, std::time::Duration::from_secs(5)).unwrap();
     assert!(db.get_session(h.session).is_err());
     assert_eq!(db.history(h.session).unwrap().len(), 0);
 }
@@ -3306,7 +3306,7 @@ fn wait_for_refusal(rx: &std::sync::mpsc::Receiver<Event>, id: u64) -> String {
 /// A session history without its opening context row: for tests whose
 /// contract is the conversation's own turns.
 /// The session's opening context, as the model received it.
-fn opening(sent: &runeengine::provider::scripted::Sent) -> &str {
+fn opening(sent: &abyssalengine::provider::scripted::Sent) -> &str {
     sent.messages
         .iter()
         .find(|m| m.starts_with("context:") && m.contains("<status>"))
@@ -3328,7 +3328,7 @@ fn without_opening(ack: &Value) -> Vec<&Value> {
 /// classifier does with a confined command needs it on Windows, where the
 /// tests' Git Bash is beyond the sandbox and so always put to the person.
 fn confinable_shell(h: &mut Harness) {
-    if runeengine::platform::OS != runeengine::platform::Os::Windows {
+    if abyssalengine::platform::OS != abyssalengine::platform::Os::Windows {
         return;
     }
     h.engine.handle(Command::SettingsSet {
@@ -3383,7 +3383,7 @@ fn resume_without_a_branch_keeps_the_last_one_and_refuses_foreign_writes() {
     let ack = wait_for_ack(&h.events, 3);
     assert_eq!(ack["branch"].as_str(), Some(archived.as_str()));
 
-    // `/session` then Enter, `rune -resume <id>` and a detached host all send
+    // `/session` then Enter, `abyss -resume <id>` and a detached host all send
     // `branch: None`. That must reopen the branch last left active, never
     // silently reset the session to `main`.
     h.engine.handle(Command::SessionResume {
@@ -3471,7 +3471,7 @@ fn wait_for_ack_result(rx: &std::sync::mpsc::Receiver<Event>, id: u64) -> (bool,
 
 /// The one memory directory this harness's engine created.
 fn memory_dir(h: &Harness) -> PathBuf {
-    let dir = runeengine::project::find(h.db_path.parent().unwrap(), &h.project)
+    let dir = abyssalengine::project::find(h.db_path.parent().unwrap(), &h.project)
         .expect("the project has its folder")
         .join("memory");
     assert!(
@@ -3578,13 +3578,14 @@ fn a_session_leaves_nothing_outside_its_project_folder_but_the_shared_files() {
     top.sort();
     // `project` is the harness's workspace and `data` its settings home.
     let shared = [
+        ".atoryn-abyssal-owner.json",
         "data",
         "drafts.json",
         "project",
         "projects",
-        "rune.db",
-        "rune.db-shm",
-        "rune.db-wal",
+        "abyssal.db",
+        "abyssal.db-shm",
+        "abyssal.db-wal",
         "run",
         // Windows: the access entries its confinements wrote, one record
         // for every session (`sandbox::grants_ledger`).
@@ -3596,7 +3597,8 @@ fn a_session_leaves_nothing_outside_its_project_folder_but_the_shared_files() {
             "{name} lies outside the layout: {top:?}"
         );
     }
-    let folder = runeengine::project::find(&home, &h.project).expect("the project has its folder");
+    let folder =
+        abyssalengine::project::find(&home, &h.project).expect("the project has its folder");
     for part in ["project.json", "memory/MEMORY.md", "objects", "sessions"] {
         assert!(
             folder.join(part).exists(),
@@ -3631,7 +3633,7 @@ fn a_session_leaves_nothing_outside_its_project_folder_but_the_shared_files() {
 }
 
 /// A write that pushes the memory index past its budget is told to the model
-/// at the very next request, as a notice of Rune's own — not folded into the
+/// at the very next request, as a notice of Abyssal's own — not folded into the
 /// write tool's result, whose output is the write and nothing else.
 #[test]
 fn an_index_written_past_the_recall_budget_is_told_at_the_next_request() {
@@ -3779,7 +3781,7 @@ fn opening_a_workspace_nobody_has_spoken_in_reuses_the_session_it_already_has() 
     assert_ne!(
         fresh,
         next.id(),
-        "a bare Rune launch must not reuse another window's empty session"
+        "a bare Abyssal launch must not reuse another window's empty session"
     );
     h.engine.handle(Command::SessionMode {
         id: 615,
@@ -3972,7 +3974,7 @@ fn two_direct_tool_calls_in_the_same_millisecond_are_both_recorded() {
         }
     }
 
-    let db = runeengine::store::Db::open(&h.db_path, std::time::Duration::from_secs(5)).unwrap();
+    let db = abyssalengine::store::Db::open(&h.db_path, std::time::Duration::from_secs(5)).unwrap();
     let rows = db
         .toolcalls(h.session, 1000)
         .unwrap()
@@ -4105,7 +4107,7 @@ fn a_session_can_be_renamed_over_the_protocol() {
     });
     assert_eq!(wait_for_ack(&h.events, 100)["renamed"], json!(true));
 
-    let db = runeengine::store::Db::open(&h.db_path, std::time::Duration::from_secs(5)).unwrap();
+    let db = abyssalengine::store::Db::open(&h.db_path, std::time::Duration::from_secs(5)).unwrap();
     assert_eq!(
         db.get_session(h.session).unwrap().title.as_deref(),
         Some("auth rewrite")
@@ -4184,7 +4186,7 @@ fn real_pty_spinners_and_cursor_redraws_have_one_live_and_final_screen() {
         args: json!({"action":"exercise real terminal redraws", "command":
             "printf '⠋'; sleep 0.3; printf '\\b⠙'; sleep 0.3; printf '\\r\\033[2Kdownload 10%%\\ncompile 10%%\\n'; sleep 0.3; printf '\\033[2A\\r\\033[2Kdownload 100%%\\n\\033[2Kcompile 100%%\\n'"}),
     });
-    let mut live = runeengine::terminal_screen::Screen::new(10, 72, 10000);
+    let mut live = abyssalengine::terminal_screen::Screen::new(10, 72, 10000);
     let mut frames = Vec::new();
     let final_text = loop {
         match h
@@ -4245,8 +4247,8 @@ fn a_nonsense_terminal_size_is_refused_at_the_edge() {
     assert_eq!(
         h.engine.session(h.session).unwrap().state.term_size(),
         (
-            runeengine::tools::terminal::DEFAULT_ROWS,
-            runeengine::tools::terminal::DEFAULT_COLS
+            abyssalengine::tools::terminal::DEFAULT_ROWS,
+            abyssalengine::tools::terminal::DEFAULT_COLS
         )
     );
 }
@@ -4556,13 +4558,14 @@ fn cancelling_a_call_that_is_not_running_is_not_an_error() {
 
 // ─── Configured limits ────────────────────────────────────────────────────────
 
-/// Like [`harness`], but writes `rune.toml` into the engine home first.
+/// Like [`harness`], but writes `abyssal.toml` into the engine home first.
 fn harness_with_config(name: &str, config: &str, fixture: Value) -> Harness {
     harness_with_config_and(
         name,
         config,
         Arc::new(
-            runeengine::provider::scripted::Scripted::from_value(&fixture, "test".into()).unwrap(),
+            abyssalengine::provider::scripted::Scripted::from_value(&fixture, "test".into())
+                .unwrap(),
         ),
     )
 }
@@ -4576,12 +4579,12 @@ fn harness_with_config_and(name: &str, config: &str, provider: Arc<dyn Provider>
 
     let data_dir = base.join("data");
     std::fs::create_dir_all(&data_dir).unwrap();
-    std::fs::write(data_dir.join("rune.toml"), config).unwrap();
+    std::fs::write(data_dir.join("abyssal.toml"), config).unwrap();
     if !config.contains("shell") {
-        runeengine::testing::posix_shell_for_tests(&data_dir);
+        abyssalengine::testing::posix_shell_for_tests(&data_dir);
     }
 
-    let db_path = base.join("rune.db");
+    let db_path = base.join("abyssal.db");
     let cfg = Config::at(db_path.clone(), data_dir, provider).unwrap();
     let (mut engine, events) = Engine::start(cfg).unwrap();
     let session = engine.open(project.to_str().unwrap()).unwrap().id();
@@ -4596,7 +4599,7 @@ fn harness_with_config_and(name: &str, config: &str, provider: Arc<dyn Provider>
 }
 
 /// Configure providers the way a person does: in the engine home's
-/// `rune.toml`, through the engine's own edit path. TOML has no null, so an
+/// `abyssal.toml`, through the engine's own edit path. TOML has no null, so an
 /// absent field is left out rather than written empty.
 fn configure_providers(data_dir: &std::path::Path, providers: Value) {
     fn without_nulls(value: Value) -> Value {
@@ -4611,7 +4614,7 @@ fn configure_providers(data_dir: &std::path::Path, providers: Value) {
             other => other,
         }
     }
-    runeengine::settings::configuration::Configuration::edit(
+    abyssalengine::settings::configuration::Configuration::edit(
         data_dir,
         Some("providers"),
         Some(without_nulls(providers)),
@@ -4623,8 +4626,8 @@ fn configure_providers(data_dir: &std::path::Path, providers: Value) {
 
 #[test]
 fn a_config_another_process_wrote_reaches_this_engine_without_a_restart() {
-    // The owner's rule, 2026-09-30: realtime is global. Two `rune` windows, or a
-    // window and a `rune -set …` in another terminal, edit the same rune.toml. A
+    // The owner's rule, 2026-09-30: realtime is global. Two `abyss` windows, or a
+    // window and a `abyss -set …` in another terminal, edit the same abyssal.toml. A
     // long-lived host must pick that up on its own — not the next launch, and
     // not only when a turn happens to be running in the process that edited it.
     // Realtime lives in what the engine enforces; the declarations stay byte
@@ -4645,7 +4648,7 @@ fn a_config_another_process_wrote_reaches_this_engine_without_a_restart() {
     let data_dir = h.db_path.parent().unwrap().join("data");
     std::thread::sleep(std::time::Duration::from_millis(1100));
     std::fs::write(
-        data_dir.join("rune.toml"),
+        data_dir.join("abyssal.toml"),
         "[tasks]\nmax_chars_per_task = 70\n",
     )
     .unwrap();
@@ -4664,7 +4667,7 @@ fn a_config_another_process_wrote_reaches_this_engine_without_a_restart() {
 
 /// The owner's report, 2026-10-14: a global setting saved in one window's
 /// Settings did not show in another until it was relaunched. A window still on
-/// its draft answers Settings from its own engine, which read `rune.toml` once;
+/// its draft answers Settings from its own engine, which read `abyssal.toml` once;
 /// every engine now meets the file as disk holds it on every command — a draft,
 /// a session, and a key reset to its default, which leaves the file and is this
 /// build's default.
@@ -4678,7 +4681,7 @@ fn settings_another_process_saved_reach_a_draft_and_a_session_without_a_relaunch
     let data_dir = h.db_path.parent().unwrap().join("data");
     let shown = |settings: &Value| settings["configuration"]["sanitizer"]["timeout"].clone();
     let save = |value: Option<Value>| {
-        runeengine::settings::configuration::Configuration::edit(
+        abyssalengine::settings::configuration::Configuration::edit(
             &data_dir,
             Some("sanitizer.timeout"),
             value,
@@ -4687,7 +4690,7 @@ fn settings_another_process_saved_reach_a_draft_and_a_session_without_a_relaunch
         )
         .unwrap();
     };
-    let project = runeengine::platform::canonical(&h.project).unwrap();
+    let project = abyssalengine::platform::canonical(&h.project).unwrap();
     let opened = h
         .engine
         .dispatch_local(Command::DraftOpen {
@@ -4698,7 +4701,7 @@ fn settings_another_process_saved_reach_a_draft_and_a_session_without_a_relaunch
         .unwrap()
         .unwrap();
     assert_eq!(shown(&opened["settings"]), json!("77s"));
-    let draft: runeengine::store::drafts::Draft =
+    let draft: abyssalengine::store::drafts::Draft =
         serde_json::from_value(opened["draft"].clone()).unwrap();
 
     // Another process saves; the draft window asks for its Settings.
@@ -4732,7 +4735,7 @@ fn settings_another_process_saved_reach_a_draft_and_a_session_without_a_relaunch
         session: h.session,
     });
     assert_eq!(shown(&wait_for_ack(&h.events, 901)), json!("120s"));
-    let file = std::fs::read_to_string(data_dir.join("rune.toml")).unwrap();
+    let file = std::fs::read_to_string(data_dir.join("abyssal.toml")).unwrap();
     assert!(!file.contains("timeout"), "{file}");
 }
 
@@ -4743,14 +4746,14 @@ fn settings_another_process_saved_reach_a_draft_and_a_session_without_a_relaunch
 fn a_shared_configuration_follows_the_file_on_its_own_and_keeps_out_a_broken_one() {
     let home = temp("shared-follows");
     std::fs::create_dir_all(&home).unwrap();
-    std::fs::write(home.join("rune.toml"), "[tasks]\nmax_tasks = 7\n").unwrap();
-    let shared = runeengine::settings::configuration::Shared::load(&home).unwrap();
+    std::fs::write(home.join("abyssal.toml"), "[tasks]\nmax_tasks = 7\n").unwrap();
+    let shared = abyssalengine::settings::configuration::Shared::load(&home).unwrap();
     let first = shared.generation();
     assert_eq!(shared.number("tasks.max_tasks"), 7);
     let pace =
-        runeengine::settings::configuration::FOLLOW_EVERY + std::time::Duration::from_millis(50);
+        abyssalengine::settings::configuration::FOLLOW_EVERY + std::time::Duration::from_millis(50);
 
-    runeengine::settings::configuration::Configuration::edit(
+    abyssalengine::settings::configuration::Configuration::edit(
         &home,
         Some("tasks.max_tasks"),
         Some(json!(9)),
@@ -4769,11 +4772,11 @@ fn a_shared_configuration_follows_the_file_on_its_own_and_keeps_out_a_broken_one
 
     // A file another editor left half-written is kept out, the last good
     // configuration stays, and the next good save is taken in.
-    std::fs::write(home.join("rune.toml"), "[tasks\nmax_tasks = 3\n").unwrap();
+    std::fs::write(home.join("abyssal.toml"), "[tasks\nmax_tasks = 3\n").unwrap();
     std::thread::sleep(pace);
     assert_eq!(shared.number("tasks.max_tasks"), 9);
     assert_eq!(shared.generation(), second);
-    std::fs::write(home.join("rune.toml"), "[tasks]\nmax_tasks = 11\n").unwrap();
+    std::fs::write(home.join("abyssal.toml"), "[tasks]\nmax_tasks = 11\n").unwrap();
     std::thread::sleep(pace);
     assert_eq!(shared.number("tasks.max_tasks"), 11);
     let _ = std::fs::remove_dir_all(&home);
@@ -4844,11 +4847,11 @@ fn a_configured_command_timeout_stays_out_of_the_schema() {
     // And the same engine refuses a config that contradicts itself.
     let base = temp("cfgbad");
     std::fs::create_dir_all(base.join("data")).unwrap();
-    std::fs::write(base.join("data/rune.toml"), "[scan]\nmax_depth = 0\n").unwrap();
+    std::fs::write(base.join("data/abyssal.toml"), "[scan]\nmax_depth = 0\n").unwrap();
     let started = Config::at(
-        base.join("rune.db"),
+        base.join("abyssal.db"),
         base.join("data"),
-        Arc::new(runeengine::provider::scripted::Scripted::new(Vec::new())),
+        Arc::new(abyssalengine::provider::scripted::Scripted::new(Vec::new())),
     )
     .and_then(Engine::start);
     match started {
@@ -4923,8 +4926,8 @@ fn the_agent_can_keep_a_plan_and_a_frontend_sees_every_change() {
     match updates[1] {
         Event::Tasks { tasks, .. } => {
             assert_eq!(tasks.len(), 3);
-            assert_eq!(tasks[0].status, runeengine::store::tasks::Status::Done);
-            assert_eq!(tasks[1].status, runeengine::store::tasks::Status::Doing);
+            assert_eq!(tasks[0].status, abyssalengine::store::tasks::Status::Done);
+            assert_eq!(tasks[1].status, abyssalengine::store::tasks::Status::Doing);
         }
         _ => unreachable!(),
     }
@@ -4996,7 +4999,7 @@ fn a_plan_survives_the_session_it_was_written_in() {
     prompt(&mut h, "plan it", Decision::Deny);
 
     // A fresh engine over the same database, as a restart would be.
-    let db = runeengine::store::Db::open(&h.db_path, std::time::Duration::from_secs(5)).unwrap();
+    let db = abyssalengine::store::Db::open(&h.db_path, std::time::Duration::from_secs(5)).unwrap();
     let tasks = db.tasks(h.session).unwrap();
     assert_eq!(tasks.len(), 1);
     assert_eq!(tasks[0].text, "carry on tomorrow");
@@ -5016,7 +5019,7 @@ impl Provider for Panicking {
         &self,
         _req: &Request,
         _sink: &mut dyn FnMut(Chunk) -> Flow,
-    ) -> runeengine::error::Result<()> {
+    ) -> abyssalengine::error::Result<()> {
         panic!("a bug, right in the middle of a turn");
     }
 }
@@ -5055,8 +5058,8 @@ impl Provider for StreamFailingProvider {
         &self,
         _req: &Request,
         _sink: &mut dyn FnMut(Chunk) -> Flow,
-    ) -> runeengine::error::Result<()> {
-        Err(runeengine::error::Error::Provider(
+    ) -> abyssalengine::error::Result<()> {
+        Err(abyssalengine::error::Error::Provider(
             "HTTP 400: invalid model ID".into(),
         ))
     }
@@ -5106,7 +5109,7 @@ fn the_third_failure_is_told(name: &str, actions: [&str; 3]) {
         .unwrap();
     assert_eq!(detail["status"], "repeated_failure");
     assert_eq!(detail["code"], "not_found");
-    let db = runeengine::store::Db::open(&h.db_path, std::time::Duration::from_secs(5)).unwrap();
+    let db = abyssalengine::store::Db::open(&h.db_path, std::time::Duration::from_secs(5)).unwrap();
     let row = db
         .toolcalls(h.session, 100)
         .unwrap()
@@ -5126,7 +5129,7 @@ fn the_third_failure_is_told(name: &str, actions: [&str; 3]) {
     let loop_notices: Vec<_> = rows
         .iter()
         .filter(|m| {
-            m.role == runeengine::store::sessions::Role::Context
+            m.role == abyssalengine::store::sessions::Role::Context
                 && m.content.contains("Loop detected")
         })
         .collect();
@@ -5151,12 +5154,12 @@ fn the_sixth_identical_failure_demands_an_alternative_approach() {
     for res in &results {
         assert!(!res.contains("Loop detected"), "tool result is pure: {res}");
     }
-    let db = runeengine::store::Db::open(&h.db_path, std::time::Duration::from_secs(5)).unwrap();
+    let db = abyssalengine::store::Db::open(&h.db_path, std::time::Duration::from_secs(5)).unwrap();
     let rows = db.history(h.session).unwrap();
     let loop_notices: Vec<_> = rows
         .iter()
         .filter(|m| {
-            m.role == runeengine::store::sessions::Role::Context
+            m.role == abyssalengine::store::sessions::Role::Context
                 && m.content.contains("Loop detected")
         })
         .collect();
@@ -5182,13 +5185,13 @@ fn a_failed_turn_is_logged_as_its_own_error_line() {
     );
     let events = prompt(&mut h, "go", Decision::AllowOnce);
     assert_eq!(stop_of(&events), StopReason::Failed);
-    let db = runeengine::store::Db::open(&h.db_path, std::time::Duration::from_secs(5)).unwrap();
+    let db = abyssalengine::store::Db::open(&h.db_path, std::time::Duration::from_secs(5)).unwrap();
     let logs = db.jsonl.read_logs(h.session, 100).unwrap();
     let line = logs
         .iter()
         .find(|entry| entry.source == "turn")
         .expect("the failed turn is in the session's log");
-    assert_eq!(line.level, runeengine::proto::LogLevel::Error);
+    assert_eq!(line.level, abyssalengine::proto::LogLevel::Error);
     assert_eq!(line.code, "provider");
     assert!(
         line.message.contains("invalid model ID"),
@@ -5213,7 +5216,7 @@ fn a_retry_line_keeps_the_providers_own_words() {
         events.iter().any(|e| matches!(e, Event::Retrying { .. })),
         "the frontend is told the attempt failed"
     );
-    let db = runeengine::store::Db::open(&h.db_path, std::time::Duration::from_secs(5)).unwrap();
+    let db = abyssalengine::store::Db::open(&h.db_path, std::time::Duration::from_secs(5)).unwrap();
     let logs = db.jsonl.read_logs(h.session, 100).unwrap();
     let line = logs
         .iter()
@@ -5251,12 +5254,12 @@ fn a_third_and_sixth_identical_call_emits_system_notice_and_leaves_results_pure(
         assert!(res.contains("fn main"), "file content preserved: {res}");
     }
     // Check context messages in DB: loop warnings are emitted via <system_notice>
-    let db = runeengine::store::Db::open(&h.db_path, std::time::Duration::from_secs(5)).unwrap();
+    let db = abyssalengine::store::Db::open(&h.db_path, std::time::Duration::from_secs(5)).unwrap();
     let rows = db.history(h.session).unwrap();
     let loop_notices: Vec<_> = rows
         .iter()
         .filter(|m| {
-            m.role == runeengine::store::sessions::Role::Context
+            m.role == abyssalengine::store::sessions::Role::Context
                 && m.content.contains("Loop detected")
         })
         .collect();
@@ -5303,12 +5306,12 @@ fn a_sixth_repeated_process_control_instructs_to_await_the_wake() {
             "tool result must stay clean: {res}"
         );
     }
-    let db = runeengine::store::Db::open(&h.db_path, std::time::Duration::from_secs(5)).unwrap();
+    let db = abyssalengine::store::Db::open(&h.db_path, std::time::Duration::from_secs(5)).unwrap();
     let rows = db.history(h.session).unwrap();
     let loop_notices: Vec<_> = rows
         .iter()
         .filter(|m| {
-            m.role == runeengine::store::sessions::Role::Context
+            m.role == abyssalengine::store::sessions::Role::Context
                 && m.content.contains("Loop detected")
         })
         .collect();
@@ -5360,12 +5363,12 @@ fn the_plan_comes_back_between_calls_at_the_tool_cadence() {
     for res in &results {
         assert!(!res.contains("Plan reminder"), "tool result is pure: {res}");
     }
-    let db = runeengine::store::Db::open(&h.db_path, std::time::Duration::from_secs(5)).unwrap();
+    let db = abyssalengine::store::Db::open(&h.db_path, std::time::Duration::from_secs(5)).unwrap();
     let rows = db.history(h.session).unwrap();
     let reminders: Vec<_> = rows
         .iter()
         .filter(|m| {
-            m.role == runeengine::store::sessions::Role::Context
+            m.role == abyssalengine::store::sessions::Role::Context
                 && m.content.contains("Plan reminder")
         })
         .collect();
@@ -5373,14 +5376,14 @@ fn the_plan_comes_back_between_calls_at_the_tool_cadence() {
     let reminder_idx = rows
         .iter()
         .position(|m| {
-            m.role == runeengine::store::sessions::Role::Context
+            m.role == abyssalengine::store::sessions::Role::Context
                 && m.content.contains("Plan reminder")
         })
         .expect("reminder row present");
     assert!(reminder_idx > 0);
     assert_eq!(
         rows[reminder_idx - 1].role,
-        runeengine::store::sessions::Role::Tool,
+        abyssalengine::store::sessions::Role::Tool,
         "a plan reminder row is placed after the tool result, never before it"
     );
     assert!(
@@ -5430,12 +5433,12 @@ fn repeated_calls_across_diverse_tools_trigger_exact_guards() {
             );
         }
         let db =
-            runeengine::store::Db::open(&h.db_path, std::time::Duration::from_secs(5)).unwrap();
+            abyssalengine::store::Db::open(&h.db_path, std::time::Duration::from_secs(5)).unwrap();
         let rows = db.history(h.session).unwrap();
         let loop_notices: Vec<_> = rows
             .iter()
             .filter(|m| {
-                m.role == runeengine::store::sessions::Role::Context
+                m.role == abyssalengine::store::sessions::Role::Context
                     && m.content.contains("Loop detected")
                     && m.content.contains(tool_name)
             })
@@ -5478,9 +5481,9 @@ impl Provider for CutOff {
         &self,
         _req: &Request,
         sink: &mut dyn FnMut(Chunk) -> Flow,
-    ) -> runeengine::error::Result<()> {
+    ) -> abyssalengine::error::Result<()> {
         sink(Chunk::Text("half an answer".into()));
-        Err(runeengine::error::Error::Incomplete("length".into()))
+        Err(abyssalengine::error::Error::Incomplete("length".into()))
     }
 }
 
@@ -5522,9 +5525,9 @@ impl Provider for OverflowOnce {
         &self,
         _req: &Request,
         sink: &mut dyn FnMut(Chunk) -> Flow,
-    ) -> runeengine::error::Result<()> {
+    ) -> abyssalengine::error::Result<()> {
         if self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
-            return Err(runeengine::error::Error::ContextOverflow(
+            return Err(abyssalengine::error::Error::ContextOverflow(
                 "prompt is too long".into(),
             ));
         }
@@ -5859,7 +5862,7 @@ fn an_inspected_binary_is_sealed_when_its_result_is_stored() {
     prompt(&mut h, "inspect the screenshot", Decision::AllowOnce);
     std::fs::write(h.project.join("shot.png"), b"\x89PNG\r\n\x1a\n\0\0new").unwrap();
 
-    let db = runeengine::store::Db::open(&h.db_path, std::time::Duration::from_secs(5)).unwrap();
+    let db = abyssalengine::store::Db::open(&h.db_path, std::time::Duration::from_secs(5)).unwrap();
     let attachment = db
         .history(h.session)
         .unwrap()
@@ -5868,7 +5871,7 @@ fn an_inspected_binary_is_sealed_when_its_result_is_stored() {
         .next()
         .expect("the tool result carried the file");
     let hash = attachment.sha.expect("the content's hash was kept");
-    assert_eq!(hash, runeengine::checkpoint::objects::hash_of(original));
+    assert_eq!(hash, abyssalengine::checkpoint::objects::hash_of(original));
     assert!(attachment.modified.is_some());
     assert!(
         attachment.text_chars.is_some(),
@@ -5906,7 +5909,7 @@ fn a_note_saved_mid_session_waits_for_the_next_opening() {
         "memory-mid-turn",
         Arc::clone(&provider) as Arc<dyn Provider>,
     );
-    let recalls = |sent: &runeengine::provider::scripted::Sent| {
+    let recalls = |sent: &abyssalengine::provider::scripted::Sent| {
         sent.messages
             .iter()
             .filter(|m| m.contains("<memory_recall"))
@@ -5941,7 +5944,7 @@ fn a_note_saved_mid_session_waits_for_the_next_opening() {
 /// The cache contract end to end, on the bytes a provider keys its cache on:
 /// every request — each round of a turn and each new turn — carries the previous
 /// one unchanged as its prefix, in both wire dialects, while the world moves
-/// under it: a note saved mid-turn, `AGENTS.md` edited, `rune.toml` retuned
+/// under it: a note saved mid-turn, `AGENTS.md` edited, `abyssal.toml` retuned
 /// (tool limits and the attachment text budget), and an attached file
 /// rewritten by the model's own write (what was sent comes back out of the
 /// undo store, owner 2026-10-11).
@@ -5993,7 +5996,7 @@ fn the_wire_prefix_survives_everything_that_moves_between_requests() {
     let data_dir = h.db_path.parent().unwrap().join("data");
     std::thread::sleep(std::time::Duration::from_millis(1100));
     std::fs::write(
-        data_dir.join("rune.toml"),
+        data_dir.join("abyssal.toml"),
         "[find_files]\nmatches = 7\n[attachments]\nmax_text_chars = 100\n",
     )
     .unwrap();
@@ -6079,12 +6082,12 @@ fn the_wire_prefix_survives_everything_that_moves_between_requests() {
     assert_eq!(last.matches("<status_update>").count(), 1, "{last}");
 }
 
-/// An attached file rewritten outside Rune: nothing kept what was sent, so
+/// An attached file rewritten outside Abyssal: nothing kept what was sent, so
 /// the attachment becomes the same `changed` tag on every request from the
 /// first one that sees it — the prefix is cut there once, and holds again
 /// from the next request on; the model is told, once.
 #[test]
-fn an_attachment_rewritten_outside_rune_changes_the_prefix_once_then_holds() {
+fn an_attachment_rewritten_outside_abyssal_changes_the_prefix_once_then_holds() {
     let fixture = json!({ "responses": [
         { "chunks": [ { "text": "seen" } ]},
         { "chunks": [ { "text": "noted the change" } ]},
@@ -6312,7 +6315,7 @@ fn agents_md_rides_the_opening_context_not_the_system_prompt() {
 fn a_clean_config_gives_the_full_32k_budget_to_agents_md() {
     let fixture = json!({ "responses": [ { "chunks": [ { "text": "hi" } ] } ] });
     let provider = Arc::new(
-        runeengine::provider::scripted::Scripted::from_value(&fixture, "test".into()).unwrap(),
+        abyssalengine::provider::scripted::Scripted::from_value(&fixture, "test".into()).unwrap(),
     );
     // No config file at all: every field falls back to its default, so what is
     // measured here is the *shipped* default, not a fixture's.
@@ -6343,10 +6346,10 @@ fn a_clean_config_gives_the_full_32k_budget_to_agents_md() {
 fn a_small_budget_truncates_honestly_on_the_wire() {
     let fixture = json!({ "responses": [ { "chunks": [ { "text": "hi" } ] } ] });
     let provider = Arc::new(
-        runeengine::provider::scripted::Scripted::from_value(&fixture, "test".into()).unwrap(),
+        abyssalengine::provider::scripted::Scripted::from_value(&fixture, "test".into()).unwrap(),
     );
 
-    // Written to rune.toml *before* the engine starts, so the first turn
+    // Written to abyssal.toml *before* the engine starts, so the first turn
     // already reads it.
     let base = temp("agentssmall");
     let project = base.join("project");
@@ -6355,13 +6358,13 @@ fn a_small_budget_truncates_honestly_on_the_wire() {
     let data_dir = base.join("data");
     std::fs::create_dir_all(&data_dir).unwrap();
     std::fs::write(
-        data_dir.join("rune.toml"),
+        data_dir.join("abyssal.toml"),
         "[instructions]\nmax_chars = 500\n",
     )
     .unwrap();
 
     let cfg = Config::at(
-        base.join("rune.db"),
+        base.join("abyssal.db"),
         data_dir,
         Arc::clone(&provider) as Arc<dyn Provider>,
     )
@@ -6373,7 +6376,7 @@ fn a_small_budget_truncates_honestly_on_the_wire() {
         events,
         project,
         session,
-        db_path: base.join("rune.db"),
+        db_path: base.join("abyssal.db"),
         _cleanup: Cleanup(base.clone()),
     };
 
@@ -6424,7 +6427,7 @@ fn live_state_is_not_in_the_system_prompt() {
     prompt(&mut h, "hello", Decision::AllowOnce);
 
     let sent = provider.last_sent().expect("the model was called");
-    assert_eq!(sent.system, runeengine::session::prompt::SYSTEM);
+    assert_eq!(sent.system, abyssalengine::session::prompt::SYSTEM);
     assert!(!sent.system.contains(h.project.to_str().unwrap()));
     // …and the values it does not hold are where they belong.
     let opening = opening(&sent);
@@ -6437,8 +6440,8 @@ fn live_state_is_not_in_the_system_prompt() {
         "{workspace}"
     );
     assert!(opening.contains("command timeout: "), "{opening}");
-    use runeengine::platform::InputWaitDetection;
-    let expected = match runeengine::platform::INPUT_WAIT_DETECTION {
+    use abyssalengine::platform::InputWaitDetection;
+    let expected = match abyssalengine::platform::INPUT_WAIT_DETECTION {
         InputWaitDetection::Every => "all typed-input waits",
         InputWaitDetection::HiddenOnly => "hidden typed-input waits only",
         InputWaitDetection::Never => "unavailable",
@@ -6467,12 +6470,12 @@ fn instruction_ownership_survives_tool_execution_and_both_wire_dialects() {
     );
     let sent = provider.last_sent().unwrap();
     assert_eq!(sent.request.tools.len(), 20);
-    let registry = runeengine::tools::Registry::default();
+    let registry = abyssalengine::tools::Registry::default();
     for declaration in &sent.request.tools {
         let action = &declaration.parameters["properties"]["action"];
         assert_eq!(
             action["description"].as_str().unwrap(),
-            runeengine::tools::ACTION_DESC,
+            abyssalengine::tools::ACTION_DESC,
             "{}",
             declaration.name
         );
@@ -6492,7 +6495,7 @@ fn instruction_ownership_survives_tool_execution_and_both_wire_dialects() {
     for wire in sent.wire() {
         let payload = wire.to_string();
         assert_eq!(
-            payload.matches(runeengine::tools::ACTION_DESC).count(),
+            payload.matches(abyssalengine::tools::ACTION_DESC).count(),
             20,
             "{payload}"
         );
@@ -6629,7 +6632,7 @@ impl Provider for ClassifierFixture {
         &self,
         request: &Request,
         sink: &mut dyn FnMut(Chunk) -> Flow,
-    ) -> runeengine::Result<()> {
+    ) -> abyssalengine::Result<()> {
         if request.control.role == Some("classifier") {
             let check = self
                 .checks
@@ -6813,7 +6816,7 @@ fn classifier_missing_policy_disabled_and_ask_make_zero_classifier_requests() {
             std::fs::write(h.project.join("CLASSIFIER.md"), "Deny everything.").unwrap();
         }
         let home = h.db_path.parent().unwrap().join("data");
-        runeengine::settings::configuration::Configuration::edit(
+        abyssalengine::settings::configuration::Configuration::edit(
             &home,
             Some("classifier.enabled"),
             Some(json!(enabled)),
@@ -6850,7 +6853,7 @@ impl Provider for PolicySnapshotFixture {
         &self,
         request: &Request,
         sink: &mut dyn FnMut(Chunk) -> Flow,
-    ) -> runeengine::Result<()> {
+    ) -> abyssalengine::Result<()> {
         if request.control.role == Some("classifier") {
             self.policies.lock().unwrap().push(request.system.clone());
             let ids: Vec<_> = request.messages[0]
@@ -7021,7 +7024,7 @@ fn classifier_snapshot_pins_content_missing_and_failed_reload_until_explicit_rel
 fn classifier_reload_is_admitted_only_when_idle_and_does_not_rewrite_main_history() {
     let mut h = harness("classifier-reload-admission", json!({"responses":[]}));
     let state = h.engine.session(h.session).unwrap().state;
-    let history = runeengine::store::Db::open(&h.db_path, std::time::Duration::from_secs(5))
+    let history = abyssalengine::store::Db::open(&h.db_path, std::time::Duration::from_secs(5))
         .unwrap()
         .history(h.session)
         .unwrap();
@@ -7065,7 +7068,7 @@ fn classifier_reload_is_admitted_only_when_idle_and_does_not_rewrite_main_histor
         }
     }
     assert!(!state.is_busy());
-    let after = runeengine::store::Db::open(&h.db_path, std::time::Duration::from_secs(5))
+    let after = abyssalengine::store::Db::open(&h.db_path, std::time::Duration::from_secs(5))
         .unwrap()
         .history(h.session)
         .unwrap();
@@ -7257,7 +7260,10 @@ fn file_sidebar_publishes_balanced_same_timestamp_edits_and_external_changes() {
             }
         }
     };
-    assert_eq!(change[0].change, runeengine::checkpoint::Change::Unchanged);
+    assert_eq!(
+        change[0].change,
+        abyssalengine::checkpoint::Change::Unchanged
+    );
     std::fs::remove_file(&file).unwrap();
     loop {
         if let Event::FileChanges { changes, .. } = h
@@ -7267,7 +7273,7 @@ fn file_sidebar_publishes_balanced_same_timestamp_edits_and_external_changes() {
         {
             if changes.iter().any(|c| {
                 c.path == "original.txt"
-                    && c.change == runeengine::checkpoint::Change::Deleted
+                    && c.change == abyssalengine::checkpoint::Change::Deleted
                     && c.removed == 3
             }) {
                 break;
@@ -7364,7 +7370,7 @@ fn multiple_writes_in_same_turn_emit_realtime_file_changes_without_undo() {
         ]
     });
     let provider = Arc::new(
-        runeengine::provider::scripted::Scripted::from_value(&fixture, "test".into()).unwrap(),
+        abyssalengine::provider::scripted::Scripted::from_value(&fixture, "test".into()).unwrap(),
     );
     let mut h = harness_with(
         "realtime-file-changes",
@@ -7466,7 +7472,7 @@ fn direct_tool_invocation_cannot_skip_classifier() {
 #[test]
 fn tool_wire_ids_can_repeat_without_overwriting_prior_audit_rows() {
     let h = harness("wire-id-audit", json!({"responses":[]}));
-    let db = runeengine::store::Db::open(&h.db_path, std::time::Duration::from_secs(5)).unwrap();
+    let db = abyssalengine::store::Db::open(&h.db_path, std::time::Duration::from_secs(5)).unwrap();
     let other = db.create_session("/different-project").unwrap();
     db.begin_toolcall("same", h.session, 1, "create_file", "{}")
         .unwrap();
@@ -7492,7 +7498,7 @@ fn tool_wire_ids_can_repeat_without_overwriting_prior_audit_rows() {
 
 #[test]
 fn question_form_survives_classifier_failure_and_rejects_invalid_replies() {
-    use runeengine::tools::questions::{Reply, UserAnswer};
+    use abyssalengine::tools::questions::{Reply, UserAnswer};
     use std::sync::atomic::Ordering;
     for malformed in [false, true] {
         let provider = Arc::new(ClassifierFixture {
@@ -7511,7 +7517,7 @@ fn question_form_survives_classifier_failure_and_rejects_invalid_replies() {
         )
         .unwrap();
         let home = h.db_path.parent().unwrap().join("data");
-        runeengine::settings::configuration::Configuration::edit(
+        abyssalengine::settings::configuration::Configuration::edit(
             &home,
             Some("classifier.enabled"),
             Some(json!(true)),
@@ -7572,7 +7578,7 @@ fn question_form_survives_classifier_failure_and_rejects_invalid_replies() {
                             id: q.id.clone(),
                             selected: vec![q.options[0].id.clone()],
                             custom: if q.selection
-                                == runeengine::tools::questions::Selection::Multiple
+                                == abyssalengine::tools::questions::Selection::Multiple
                             {
                                 "Do not enable manual sync".into()
                             } else {
@@ -7640,7 +7646,7 @@ fn classifier_excluded_tools_are_configurable_and_do_not_bypass_human_permission
     )
     .unwrap();
     let home = h.db_path.parent().unwrap().join("data");
-    runeengine::settings::configuration::Configuration::edit(
+    abyssalengine::settings::configuration::Configuration::edit(
         &home,
         Some("classifier.excluded_tools"),
         Some(json!(["ask_user_questions", "create_file"])),
@@ -7696,7 +7702,7 @@ fn classifier_excluded_tools_are_configurable_and_do_not_bypass_human_permission
     assert!(permission);
     assert!(!h.project.join("Ask.txt").exists());
     // Removing the exclusion takes effect at the next action boundary.
-    runeengine::settings::configuration::Configuration::edit(
+    abyssalengine::settings::configuration::Configuration::edit(
         &home,
         Some("classifier.excluded_tools"),
         Some(json!([])),
@@ -7733,17 +7739,17 @@ fn classifier_excluded_tools_are_configurable_and_do_not_bypass_human_permission
 }
 
 #[test]
-fn capability_catalog_unifies_rune_tools_and_product_skills_without_exposing_other_projects() {
-    let fixture = json!({"responses":[{"chunks":[{"tool_call":{"id":"discover","name":"discover_capabilities","args":{"action":"Find Rune capabilities","kind":"all","query":"Rune"}}}]},{"chunks":[{"text":"Done"}]}]});
+fn capability_catalog_unifies_abyssal_tools_and_product_skills_without_exposing_other_projects() {
+    let fixture = json!({"responses":[{"chunks":[{"tool_call":{"id":"discover","name":"discover_capabilities","args":{"action":"Find Abyssal capabilities","kind":"all","query":"Abyssal"}}}]},{"chunks":[{"text":"Done"}]}]});
     let mut h = harness("capability-products", fixture);
     let home = h.db_path.parent().unwrap().join("data");
-    let product = home.join("ProductSkills/rune-reference");
+    let product = home.join("ProductSkills/abyss-reference");
     std::fs::create_dir_all(&product).unwrap();
-    std::fs::write(product.join("SKILL.md"),"---\nname: rune-reference\ndescription: Rune product test reference\n---\nThis is fixture content only.\n").unwrap();
-    let mut cfg = runeengine::capabilities::config::Settings::default();
+    std::fs::write(product.join("SKILL.md"),"---\nname: abyss-reference\ndescription: Abyssal product test reference\n---\nThis is fixture content only.\n").unwrap();
+    let mut cfg = abyssalengine::capabilities::config::Settings::default();
     cfg.product_skill_roots
         .push(product.parent().unwrap().into());
-    runeengine::settings::configuration::Configuration::edit(
+    abyssalengine::settings::configuration::Configuration::edit(
         &home,
         Some("capabilities"),
         Some(serde_json::to_value(cfg).unwrap()),
@@ -7751,7 +7757,7 @@ fn capability_catalog_unifies_rune_tools_and_product_skills_without_exposing_oth
         None,
     )
     .unwrap();
-    let events = prompt(&mut h, "Find Rune product help", Decision::Deny);
+    let events = prompt(&mut h, "Find Abyssal product help", Decision::Deny);
     assert_eq!(stop_of(&events), StopReason::End);
     let results: Vec<_> = events
         .iter()
@@ -7763,11 +7769,11 @@ fn capability_catalog_unifies_rune_tools_and_product_skills_without_exposing_oth
             }
         })
         .collect();
-    assert!(results.iter().any(|s| s.contains("rune-product")));
-    // Rune's own tools are declared in every request; discovery lists only
+    assert!(results.iter().any(|s| s.contains("abyssal-product")));
+    // Abyssal's own tools are declared in every request; discovery lists only
     // what is not.
     assert!(
-        results.iter().all(|s| !s.contains("rune-builtin")),
+        results.iter().all(|s| !s.contains("abyssal-builtin")),
         "{results:?}"
     );
     let other = h.project.parent().unwrap().join("another-project");
@@ -7784,7 +7790,7 @@ fn capability_catalog_unifies_rune_tools_and_product_skills_without_exposing_oth
 }
 
 /// A registered SKILL.md is read like any other file, but only as the revision
-/// Rune vetted; reading it whole records it, so its package is checked before
+/// Abyssal vetted; reading it whole records it, so its package is checked before
 /// any command runs. Nothing wraps or restores it: once read, it is history
 /// like every other tool result, and compaction treats it so.
 #[test]
@@ -7802,9 +7808,9 @@ fn a_skill_read_whole_is_recorded_and_only_its_vetted_text_is_returned() {
         .capabilities
         .skill_entries(true)
         .iter()
-        .any(|s| s["id"] == runeengine::capabilities::product::ID));
+        .any(|s| s["id"] == abyssalengine::capabilities::product::ID));
     let path = package.join("SKILL.md").to_string_lossy().into_owned();
-    let loaded = |state: &runeengine::session::SessionState| {
+    let loaded = |state: &abyssalengine::session::SessionState| {
         state.capabilities.inventory()["active"]
             .as_array()
             .unwrap()
@@ -7868,7 +7874,7 @@ fn the_read_skill_record_is_written_only_when_it_changes() {
     let path = package.join("SKILL.md").to_string_lossy().into_owned();
     state.capabilities.read_skill(&path, true).unwrap().unwrap();
     // Kept with the session it belongs to, in its project's folder.
-    let file = runeengine::project::find(&home, &h.project)
+    let file = abyssalengine::project::find(&home, &h.project)
         .expect("the project has its folder")
         .join("sessions")
         .join(state.id.to_string())
@@ -7908,13 +7914,13 @@ fn the_read_skill_record_is_written_only_when_it_changes() {
 }
 
 #[test]
-fn discovery_immediately_reveals_installed_skills_and_prefers_rune_skills() {
+fn discovery_immediately_reveals_installed_skills_and_prefers_abyssal_skills() {
     let h = harness("skill-discovery-auto", json!({"responses":[]}));
-    let rune_skill = h.project.join(".rune/skills/agents-best-practices");
-    std::fs::create_dir_all(&rune_skill).unwrap();
+    let abyssal_skill = h.project.join(".abyssal/skills/agents-best-practices");
+    std::fs::create_dir_all(&abyssal_skill).unwrap();
     std::fs::write(
-        rune_skill.join("SKILL.md"),
-        "---\nname: agents-best-practices\ndescription: Best practices for agent skills in Rune\n---\nFollow these best practices.\n"
+        abyssal_skill.join("SKILL.md"),
+        "---\nname: agents-best-practices\ndescription: Best practices for agent skills in Abyssal\n---\nFollow these best practices.\n"
     ).unwrap();
     let mut engine = h.engine;
     let state = engine.open(h.project.to_str().unwrap()).unwrap().state;
@@ -7926,12 +7932,12 @@ fn discovery_immediately_reveals_installed_skills_and_prefers_rune_skills() {
         .capabilities
         .skill_entries(true)
         .iter()
-        .any(|s| s["id"] == runeengine::capabilities::product::ID));
+        .any(|s| s["id"] == abyssalengine::capabilities::product::ID));
     assert_eq!(
         state.capabilities.skill_entries(true)[0]["name"],
         "agents-best-practices"
     );
-    assert_eq!(state.capabilities.skill_entries(true)[0]["source"], "rune");
+    assert_eq!(state.capabilities.skill_entries(true)[0]["source"], "abyss");
 
     // 2. discover_capabilities finds it directly as an active callable capability
     engine.handle(Command::ToolInvoke {
@@ -7978,14 +7984,16 @@ fn mcp_stdio_both_eras_discovery_original_schema_resource_and_revocation() {
         let outside =
             std::env::temp_dir().join(format!("mcp-{}-{}.s", std::process::id(), legacy as u8));
         let _ = std::fs::remove_file(&outside);
-        let listener = runeengine::platform::LocalListener::bind(&outside).unwrap();
+        let listener = abyssalengine::platform::LocalListener::bind(&outside).unwrap();
         std::thread::spawn(move || for _ in listener.incoming() {});
-        let request = runeengine::capabilities::manage::Request {
+        let request = abyssalengine::capabilities::manage::Request {
             group: "mcp".into(),
             operation: "add".into(),
             arguments: vec![
                 "fixture".into(),
-                runeengine::testing::python().to_string_lossy().into_owned(),
+                abyssalengine::testing::python()
+                    .to_string_lossy()
+                    .into_owned(),
                 fixture.to_string_lossy().into_owned(),
                 if legacy {
                     "legacy".into()
@@ -7995,7 +8003,7 @@ fn mcp_stdio_both_eras_discovery_original_schema_resource_and_revocation() {
                 outside.to_string_lossy().into_owned(),
             ],
         };
-        runeengine::capabilities::manage::execute(
+        abyssalengine::capabilities::manage::execute(
             &state.capabilities,
             &state.registry,
             &request,
@@ -8011,7 +8019,7 @@ fn mcp_stdio_both_eras_discovery_original_schema_resource_and_revocation() {
             connected["protocol"],
             if legacy { "2025-11-25" } else { "2026-07-28" }
         );
-        let name = runeengine::capabilities::mcp::internal_name("fixture", "echo");
+        let name = abyssalengine::capabilities::mcp::internal_name("fixture", "echo");
         assert!(
             state.registry.get(&name).is_err(),
             "an MCP tool is reached through call_mcp_tool, never by its own name"
@@ -8041,7 +8049,7 @@ fn mcp_stdio_both_eras_discovery_original_schema_resource_and_revocation() {
             result["structuredContent"]["action"],
             "original remote field"
         );
-        if runeengine::platform::OS != runeengine::platform::Os::Windows {
+        if abyssalengine::platform::OS != abyssalengine::platform::Os::Windows {
             assert_eq!(
                 result["structuredContent"]["unix_socket_blocked"], true,
                 "an MCP server reached another program's socket"
@@ -8053,18 +8061,18 @@ fn mcp_stdio_both_eras_discovery_original_schema_resource_and_revocation() {
             .unwrap()
             .request(
                 "resource",
-                "rune-test://reference",
+                "abyssal-test://reference",
                 Value::Null,
                 &state.cancel,
             )
             .unwrap();
         assert_eq!(resource["contents"][0]["text"], "Fixture resource content");
-        let disable = runeengine::capabilities::manage::Request {
+        let disable = abyssalengine::capabilities::manage::Request {
             group: "mcp".into(),
             operation: "disable".into(),
             arguments: vec!["fixture".into()],
         };
-        runeengine::capabilities::manage::execute(
+        abyssalengine::capabilities::manage::execute(
             &state.capabilities,
             &state.registry,
             &disable,
@@ -8087,7 +8095,7 @@ impl McpHttpFixture {
         use std::io::BufRead;
         let path = project.join("McpFixture.py");
         std::fs::write(&path, include_str!("McpFixture.py")).unwrap();
-        let mut child = std::process::Command::new(runeengine::testing::python())
+        let mut child = std::process::Command::new(abyssalengine::testing::python())
             .arg(path)
             .arg(if sse { "http-sse" } else { "http" })
             .stdout(std::process::Stdio::piped())
@@ -8122,12 +8130,12 @@ fn mcp_http_json_sse_and_oauth_browser_callback_are_real_flows() {
         let mut engine = h.engine;
         let state = engine.open(h.project.to_str().unwrap()).unwrap().state;
         let fixture = McpHttpFixture::start(&h.project, sse);
-        let mut server = runeengine::capabilities::config::Server {
+        let mut server = abyssalengine::capabilities::config::Server {
             enabled: true,
             url: Some(fixture.endpoint.clone()),
             ..Default::default()
         };
-        let mut add = runeengine::capabilities::manage::Request {
+        let mut add = abyssalengine::capabilities::manage::Request {
             group: "mcp".into(),
             operation: "add".into(),
             arguments: vec![
@@ -8135,7 +8143,7 @@ fn mcp_http_json_sse_and_oauth_browser_callback_are_real_flows() {
                 serde_json::to_string(&server).unwrap(),
             ],
         };
-        runeengine::capabilities::manage::execute(
+        abyssalengine::capabilities::manage::execute(
             &state.capabilities,
             &state.registry,
             &add,
@@ -8158,7 +8166,7 @@ fn mcp_http_json_sse_and_oauth_browser_callback_are_real_flows() {
             .unwrap()
             .request(
                 "resource",
-                "rune-test://reference",
+                "abyssal-test://reference",
                 Value::Null,
                 &state.cancel,
             )
@@ -8168,13 +8176,13 @@ fn mcp_http_json_sse_and_oauth_browser_callback_are_real_flows() {
             .capabilities
             .disconnect("httpfixture", &state.registry);
         if !sse {
-            server.auth = runeengine::capabilities::config::Auth::Oauth {
-                client_id: Some("rune-test-client".into()),
+            server.auth = abyssalengine::capabilities::config::Auth::Oauth {
+                client_id: Some("abyssal-test-client".into()),
                 scopes: vec!["read".into()],
                 allowed_origins: Vec::new(),
             };
             add.arguments[1] = serde_json::to_string(&server).unwrap();
-            runeengine::capabilities::manage::execute(
+            abyssalengine::capabilities::manage::execute(
                 &state.capabilities,
                 &state.registry,
                 &add,
@@ -8245,12 +8253,12 @@ fn skill_zip_install_update_and_script_changes_are_integrity_checked() {
         zip.write_all(b"print('fixture')\n").unwrap();
         zip.finish().unwrap();
     }
-    let install = runeengine::capabilities::manage::Request {
+    let install = abyssalengine::capabilities::manage::Request {
         group: "skills".into(),
         operation: "install".into(),
         arguments: vec![archive.to_string_lossy().into_owned()],
     };
-    let installed = runeengine::capabilities::manage::execute(
+    let installed = abyssalengine::capabilities::manage::execute(
         &state.capabilities,
         &state.registry,
         &install,
@@ -8265,11 +8273,11 @@ fn skill_zip_install_update_and_script_changes_are_integrity_checked() {
     assert_eq!(installed["scope"], "project");
     assert_eq!(installed["replaced"], false);
     assert!(installed.get("approval_required").is_none());
-    let skills = runeengine::platform::canonical(&h.project)
+    let skills = abyssalengine::platform::canonical(&h.project)
         .unwrap()
-        .join(".rune/skills");
+        .join(".abyssal/skills");
     assert_eq!(target, skills.join("workflow"));
-    let home = runeengine::platform::canonical(&state.capabilities.home).unwrap();
+    let home = abyssalengine::platform::canonical(&state.capabilities.home).unwrap();
     assert!(!home.join("skills").exists());
     let entry = state.capabilities.inventory()["skills"][0].clone();
     let path = entry["path"].as_str().unwrap();
@@ -8280,11 +8288,11 @@ fn skill_zip_install_update_and_script_changes_are_integrity_checked() {
     )
     .unwrap();
     assert!(state.capabilities.validate_active_packages().is_err());
-    let update = runeengine::capabilities::manage::Request {
+    let update = abyssalengine::capabilities::manage::Request {
         operation: "update".into(),
         ..install.clone()
     };
-    let updated = runeengine::capabilities::manage::execute(
+    let updated = abyssalengine::capabilities::manage::execute(
         &state.capabilities,
         &state.registry,
         &update,
@@ -8305,7 +8313,7 @@ fn skill_zip_install_update_and_script_changes_are_integrity_checked() {
         .map(|e| e.unwrap().file_name())
         .collect();
     assert_eq!(beside, ["workflow"]);
-    let personal = runeengine::capabilities::manage::Request {
+    let personal = abyssalengine::capabilities::manage::Request {
         arguments: vec![
             archive.to_string_lossy().into_owned(),
             "--scope".into(),
@@ -8313,7 +8321,7 @@ fn skill_zip_install_update_and_script_changes_are_integrity_checked() {
         ],
         ..install
     };
-    let personal = runeengine::capabilities::manage::execute(
+    let personal = abyssalengine::capabilities::manage::execute(
         &state.capabilities,
         &state.registry,
         &personal,
@@ -8334,7 +8342,7 @@ fn skill_zip_install_update_and_script_changes_are_integrity_checked() {
         zip.write_all(b"bad").unwrap();
         zip.finish().unwrap();
     }
-    assert!(runeengine::capabilities::skills::install(
+    assert!(abyssalengine::capabilities::skills::install(
         &invalid,
         &h.project.join("Safe"),
         &Default::default(),
@@ -8344,10 +8352,10 @@ fn skill_zip_install_update_and_script_changes_are_integrity_checked() {
     assert!(!h.project.join("Escape.txt").exists());
     // Each result names only the follow-up its own kind of change needs.
     let manage = |group: &str, operation: &str, arguments: Vec<String>| {
-        runeengine::capabilities::manage::execute(
+        abyssalengine::capabilities::manage::execute(
             &state.capabilities,
             &state.registry,
-            &runeengine::capabilities::manage::Request {
+            &abyssalengine::capabilities::manage::Request {
                 group: group.into(),
                 operation: operation.into(),
                 arguments,
@@ -8358,10 +8366,10 @@ fn skill_zip_install_update_and_script_changes_are_integrity_checked() {
         .unwrap()
     };
     let skill = state.capabilities.select_skill("workflow").unwrap().id;
-    let retired = runeengine::capabilities::manage::execute(
+    let retired = abyssalengine::capabilities::manage::execute(
         &state.capabilities,
         &state.registry,
-        &runeengine::capabilities::manage::Request {
+        &abyssalengine::capabilities::manage::Request {
             group: "skills".into(),
             operation: "disable".into(),
             arguments: vec![skill],
@@ -8442,16 +8450,18 @@ fn mcp_elicitation_uses_real_validated_user_input_and_cancel_stops_the_server() 
     let state = engine.open(h.project.to_str().unwrap()).unwrap().state;
     let fixture = h.project.join("McpFixture.py");
     std::fs::write(&fixture, include_str!("McpFixture.py")).unwrap();
-    let add = runeengine::capabilities::manage::Request {
+    let add = abyssalengine::capabilities::manage::Request {
         group: "mcp".into(),
         operation: "add".into(),
         arguments: vec![
             "inputfixture".into(),
-            runeengine::testing::python().to_string_lossy().into_owned(),
+            abyssalengine::testing::python()
+                .to_string_lossy()
+                .into_owned(),
             fixture.to_string_lossy().into_owned(),
         ],
     };
-    runeengine::capabilities::manage::execute(
+    abyssalengine::capabilities::manage::execute(
         &state.capabilities,
         &state.registry,
         &add,
@@ -8487,8 +8497,8 @@ fn mcp_elicitation_uses_real_validated_user_input_and_cancel_stops_the_server() 
                 });
             }
             Event::McpInputRequest { req, request, .. } => {
-                use runeengine::perm::broker::Response;
-                assert!(!runeengine::capabilities::input::Reply {
+                use abyssalengine::perm::broker::Response;
+                assert!(!abyssalengine::capabilities::input::Reply {
                     action: "accept".into(),
                     content: Some(json!({"name":7}))
                 }
@@ -8497,7 +8507,7 @@ fn mcp_elicitation_uses_real_validated_user_input_and_cancel_stops_the_server() 
                     id: 932,
                     session: h.session,
                     req,
-                    reply: runeengine::capabilities::input::Reply {
+                    reply: abyssalengine::capabilities::input::Reply {
                         action: "accept".into(),
                         content: Some(json!({"name":"Ada"})),
                     },
@@ -8616,7 +8626,7 @@ fn an_mcp_form_closed_or_turned_down_ends_its_call() {
                         id: id + 2,
                         session: h.session,
                         req,
-                        reply: runeengine::capabilities::input::Reply {
+                        reply: abyssalengine::capabilities::input::Reply {
                             action: action.into(),
                             content: None,
                         },
@@ -8642,19 +8652,25 @@ fn an_mcp_form_closed_or_turned_down_ends_its_call() {
 }
 
 /// Adds the fixture as MCP server `id` of `h`'s project and connects it.
-fn connect_fixture(project: &std::path::Path, state: &runeengine::session::SessionState, id: &str) {
+fn connect_fixture(
+    project: &std::path::Path,
+    state: &abyssalengine::session::SessionState,
+    id: &str,
+) {
     let fixture = project.join("McpFixture.py");
     std::fs::write(&fixture, include_str!("McpFixture.py")).unwrap();
-    let add = runeengine::capabilities::manage::Request {
+    let add = abyssalengine::capabilities::manage::Request {
         group: "mcp".into(),
         operation: "add".into(),
         arguments: vec![
             id.into(),
-            runeengine::testing::python().to_string_lossy().into_owned(),
+            abyssalengine::testing::python()
+                .to_string_lossy()
+                .into_owned(),
             fixture.to_string_lossy().into_owned(),
         ],
     };
-    runeengine::capabilities::manage::execute(
+    abyssalengine::capabilities::manage::execute(
         &state.capabilities,
         &state.registry,
         &add,
@@ -8683,16 +8699,18 @@ fn a_stdio_server_that_would_not_start_names_where_its_error_output_is() {
         "import sys\nsys.stderr.write('broken-server-words\\n')\nsys.exit(3)\n",
     )
     .unwrap();
-    let add = runeengine::capabilities::manage::Request {
+    let add = abyssalengine::capabilities::manage::Request {
         group: "mcp".into(),
         operation: "add".into(),
         arguments: vec![
             "broken".into(),
-            runeengine::testing::python().to_string_lossy().into_owned(),
+            abyssalengine::testing::python()
+                .to_string_lossy()
+                .into_owned(),
             server.to_string_lossy().into_owned(),
         ],
     };
-    runeengine::capabilities::manage::execute(
+    abyssalengine::capabilities::manage::execute(
         &state.capabilities,
         &state.registry,
         &add,
@@ -8714,7 +8732,7 @@ fn a_stdio_server_that_would_not_start_names_where_its_error_output_is() {
     assert_eq!(
         named.file_name(),
         Some(std::ffi::OsStr::new(
-            runeengine::capabilities::mcp::STDERR_LOG
+            abyssalengine::capabilities::mcp::STDERR_LOG
         )),
         "{error}"
     );
@@ -8824,12 +8842,12 @@ fn an_mcp_error_answer_keeps_the_server_and_tells_its_words() {
         h.session,
         964,
         "read_mcp_resource",
-        json!({"action":"read the blob","server_id":"answer","uri":"rune-test://blob"}),
+        json!({"action":"read the blob","server_id":"answer","uri":"abyssal-test://blob"}),
     );
     assert!(ok, "{content}");
     assert!(content.contains("text/plain"), "{content}");
     assert!(
-        asked.iter().any(|p| p.contains("rune-test://blob")),
+        asked.iter().any(|p| p.contains("abyssal-test://blob")),
         "the card names the resource: {asked:?}"
     );
     engine.shutdown();
@@ -8853,12 +8871,12 @@ fn an_mcp_question_answered_after_the_server_limit_is_still_taken() {
     // more than 3 s on a CI macOS (2026-10-18) and more than 10 s under the
     // Windows sandbox account (2026-10-19) — and the answer comes after it.
     assert_eq!(
-        runeengine::settings::configuration::Configuration::load(&state.capabilities.home)
+        abyssalengine::settings::configuration::Configuration::load(&state.capabilities.home)
             .unwrap()
             .get("capabilities")["timeout_seconds"],
         30,
         "{}",
-        std::fs::read_to_string(state.capabilities.home.join("rune.toml")).unwrap()
+        std::fs::read_to_string(state.capabilities.home.join("abyssal.toml")).unwrap()
     );
     engine.handle(Command::ToolInvoke {
         id: 970,
@@ -8886,7 +8904,7 @@ fn an_mcp_question_answered_after_the_server_limit_is_still_taken() {
                     id: 972,
                     session: h.session,
                     req,
-                    reply: runeengine::capabilities::input::Reply {
+                    reply: abyssalengine::capabilities::input::Reply {
                         action: "accept".into(),
                         content: Some(json!({"name":"Ada"})),
                     },
@@ -8939,7 +8957,7 @@ fn the_status_names_the_mcp_servers_on_offer() {
 }
 
 /// Removing a project's last server leaves no `[capabilities.projects.<key>]`
-/// stub holding only the project's path behind in `rune.toml`.
+/// stub holding only the project's path behind in `abyssal.toml`.
 #[test]
 fn removing_the_last_mcp_server_leaves_no_project_stub() {
     let h = harness("mcp-stub", json!({"responses":[]}));
@@ -8947,7 +8965,7 @@ fn removing_the_last_mcp_server_leaves_no_project_stub() {
     let state = engine.open(h.project.to_str().unwrap()).unwrap().state;
     connect_fixture(&h.project, &state, "stub");
     let projects = |home: &std::path::Path| {
-        runeengine::settings::configuration::Configuration::load(home)
+        abyssalengine::settings::configuration::Configuration::load(home)
             .unwrap()
             .get("capabilities")["projects"]
             .clone()
@@ -8955,12 +8973,12 @@ fn removing_the_last_mcp_server_leaves_no_project_stub() {
     assert!(projects(&state.capabilities.home)
         .as_object()
         .is_some_and(|p| p.len() == 1));
-    let remove = runeengine::capabilities::manage::Request {
+    let remove = abyssalengine::capabilities::manage::Request {
         group: "mcp".into(),
         operation: "remove".into(),
         arguments: vec!["stub".into()],
     };
-    runeengine::capabilities::manage::execute(
+    abyssalengine::capabilities::manage::execute(
         &state.capabilities,
         &state.registry,
         &remove,
@@ -8986,16 +9004,18 @@ fn discovery_shows_mcp_tools_with_their_schema_within_the_output_limit() {
     let state = engine.open(h.project.to_str().unwrap()).unwrap().state;
     let fixture = h.project.join("McpFixture.py");
     std::fs::write(&fixture, include_str!("McpFixture.py")).unwrap();
-    let add = runeengine::capabilities::manage::Request {
+    let add = abyssalengine::capabilities::manage::Request {
         group: "mcp".into(),
         operation: "add".into(),
         arguments: vec![
             "budget".into(),
-            runeengine::testing::python().to_string_lossy().into_owned(),
+            abyssalengine::testing::python()
+                .to_string_lossy()
+                .into_owned(),
             fixture.to_string_lossy().into_owned(),
         ],
     };
-    runeengine::capabilities::manage::execute(
+    abyssalengine::capabilities::manage::execute(
         &state.capabilities,
         &state.registry,
         &add,
@@ -9046,7 +9066,7 @@ fn discovery_shows_mcp_tools_with_their_schema_within_the_output_limit() {
         state
             .registry
             .register(Arc::new(
-                runeengine::capabilities::mcp::RemoteTool::new(connection.clone(), descriptor)
+                abyssalengine::capabilities::mcp::RemoteTool::new(connection.clone(), descriptor)
                     .unwrap(),
             ))
             .unwrap();
@@ -9081,7 +9101,7 @@ fn settings_set_updates_instructions_budget_without_a_restart() {
         { "chunks": [ { "text": "third" } ] }
     ] });
     let provider = Arc::new(
-        runeengine::provider::scripted::Scripted::from_value(&fixture, "test".into()).unwrap(),
+        abyssalengine::provider::scripted::Scripted::from_value(&fixture, "test".into()).unwrap(),
     );
 
     // Start with a budget comfortably larger than the file: no truncation.
@@ -9092,13 +9112,13 @@ fn settings_set_updates_instructions_budget_without_a_restart() {
     let data_dir = base.join("data");
     std::fs::create_dir_all(&data_dir).unwrap();
     std::fs::write(
-        data_dir.join("rune.toml"),
+        data_dir.join("abyssal.toml"),
         "[instructions]\nmax_chars = 32768\n",
     )
     .unwrap();
 
     let cfg = Config::at(
-        base.join("rune.db"),
+        base.join("abyssal.db"),
         data_dir,
         Arc::clone(&provider) as Arc<dyn Provider>,
     )
@@ -9110,7 +9130,7 @@ fn settings_set_updates_instructions_budget_without_a_restart() {
         events,
         project,
         session,
-        db_path: base.join("rune.db"),
+        db_path: base.join("abyssal.db"),
         _cleanup: Cleanup(base.clone()),
     };
 
@@ -9187,7 +9207,7 @@ fn settings_set_updates_find_matches_without_a_restart() {
         { "chunks": [ { "text": "done two" } ] }
     ] });
     let provider = Arc::new(
-        runeengine::provider::scripted::Scripted::from_value(&fixture, "test".into()).unwrap(),
+        abyssalengine::provider::scripted::Scripted::from_value(&fixture, "test".into()).unwrap(),
     );
 
     let base = temp("realtime_find");
@@ -9199,10 +9219,14 @@ fn settings_set_updates_find_matches_without_a_restart() {
     }
     let data_dir = base.join("data");
     std::fs::create_dir_all(&data_dir).unwrap();
-    std::fs::write(data_dir.join("rune.toml"), "[find_files]\nmatches = 200\n").unwrap();
+    std::fs::write(
+        data_dir.join("abyssal.toml"),
+        "[find_files]\nmatches = 200\n",
+    )
+    .unwrap();
 
     let cfg = Config::at(
-        base.join("rune.db"),
+        base.join("abyssal.db"),
         data_dir,
         Arc::clone(&provider) as Arc<dyn Provider>,
     )
@@ -9214,7 +9238,7 @@ fn settings_set_updates_find_matches_without_a_restart() {
         events,
         project,
         session,
-        db_path: base.join("rune.db"),
+        db_path: base.join("abyssal.db"),
         _cleanup: Cleanup(base.clone()),
     };
 
@@ -9276,7 +9300,7 @@ fn settings_set_updates_max_result_chars_and_mixed_tools_without_a_restart() {
         { "chunks": [ { "text": "turn 2 done" } ] }
     ] });
     let provider = Arc::new(
-        runeengine::provider::scripted::Scripted::from_value(&fixture, "test".into()).unwrap(),
+        abyssalengine::provider::scripted::Scripted::from_value(&fixture, "test".into()).unwrap(),
     );
 
     let base = temp("realtime_tools_settings");
@@ -9288,13 +9312,13 @@ fn settings_set_updates_max_result_chars_and_mixed_tools_without_a_restart() {
     let data_dir = base.join("data");
     std::fs::create_dir_all(&data_dir).unwrap();
     std::fs::write(
-        data_dir.join("rune.toml"),
+        data_dir.join("abyssal.toml"),
         "[inspect_file]\nmax_output_chars = 10000\n\n[tools]\nmax_actions_per_response = 10\n",
     )
     .unwrap();
 
     let cfg = Config::at(
-        base.join("rune.db"),
+        base.join("abyssal.db"),
         data_dir,
         Arc::clone(&provider) as Arc<dyn Provider>,
     )
@@ -9306,7 +9330,7 @@ fn settings_set_updates_max_result_chars_and_mixed_tools_without_a_restart() {
         events,
         project,
         session,
-        db_path: base.join("rune.db"),
+        db_path: base.join("abyssal.db"),
         _cleanup: Cleanup(base.clone()),
     };
 
@@ -9430,7 +9454,7 @@ fn a_running_task_is_named_in_the_status_the_model_reads_next() {
     let mut h = harness_with_config_and("status_running", "", steps.clone());
     let events = run_steps(&mut h, &steps, "serve it");
     let task = task_in(&result_of(&events, "launch")).unwrap();
-    let db = runeengine::store::Db::open(&h.db_path, std::time::Duration::from_secs(5)).unwrap();
+    let db = abyssalengine::store::Db::open(&h.db_path, std::time::Duration::from_secs(5)).unwrap();
     let said: Vec<String> = db
         .history(h.session)
         .unwrap()
@@ -9456,8 +9480,8 @@ fn a_running_task_is_named_in_the_status_the_model_reads_next() {
 /// is the engine's word for it — a tool result that merely promises a wake
 /// quotes the same tag and is not one.
 fn notifications(h: &Harness) -> Vec<String> {
-    use runeengine::store::sessions::ContextKind;
-    let db = runeengine::store::Db::open(&h.db_path, std::time::Duration::from_secs(5)).unwrap();
+    use abyssalengine::store::sessions::ContextKind;
+    let db = abyssalengine::store::Db::open(&h.db_path, std::time::Duration::from_secs(5)).unwrap();
     db.history(h.session)
         .unwrap()
         .iter()
@@ -9508,7 +9532,7 @@ impl Provider for BackgroundThenAnswer {
         &self,
         request: &Request,
         sink: &mut dyn FnMut(Chunk) -> Flow,
-    ) -> runeengine::error::Result<()> {
+    ) -> abyssalengine::error::Result<()> {
         if let Ok(mut seen) = self.seen.lock() {
             seen.push(
                 request
@@ -9546,7 +9570,7 @@ impl Provider for BackgroundThenAnswer {
     }
 }
 
-/// The wake is the report: Rune's line and the task's output travel together,
+/// The wake is the report: Abyssal's line and the task's output travel together,
 /// so the model answers in the turn it woke in instead of spending a request
 /// asking what a background job printed (owner, 2026-11-03).
 #[test]
@@ -9590,7 +9614,7 @@ fn wake_carries_the_report(name: &str, hold: std::time::Duration) {
             });
         }
         match &event {
-            // The frontend is told the turn opens on Rune's notification, not on
+            // The frontend is told the turn opens on Abyssal's notification, not on
             // the user's words: it draws it by that flag, never by its text.
             Event::TurnStart {
                 text: Some(text),
@@ -9603,14 +9627,14 @@ fn wake_carries_the_report(name: &str, hold: std::time::Duration) {
     }
 
     let wake = wake.expect("the idle session must still be woken by a finished task");
-    // Rune's own line: which task, how it ended, its PID, how long it ran, and
+    // Abyssal's own line: which task, how it ended, its PID, how long it ran, and
     // the path of the log the rest of it is in.
     assert!(wake.starts_with("<system_notification>bg_"), "{wake}");
     assert!(wake.contains("Completed"), "{wake}");
     assert!(wake.contains("; PID "), "{wake}");
     assert!(wake.contains("finished in "), "{wake}");
     assert!(wake.contains(".txt"), "the log path is in the line: {wake}");
-    // The output follows the tag, and only there: Rune's line is Rune's.
+    // The output follows the tag, and only there: Abyssal's line is Abyssal's.
     let (line, body) = wake
         .split_once("</system_notification>")
         .unwrap_or_else(|| panic!("an unclosed notification: {wake}"));
@@ -9730,7 +9754,7 @@ fn a_call_that_spell_action_the_other_way_still_runs_and_still_names_itself() {
 
     // The transcript must show the field under the name the engine uses, so the
     // next round's schema and the stored history agree.
-    let db = runeengine::store::Db::open(&h.db_path, std::time::Duration::from_secs(5)).unwrap();
+    let db = abyssalengine::store::Db::open(&h.db_path, std::time::Duration::from_secs(5)).unwrap();
     let history = db.history(h.session).unwrap();
     let stored = history
         .iter()
@@ -10072,7 +10096,7 @@ fn an_invariant_key_edit_persists_to_disk_and_the_engine_reads_it() {
     );
     let home = h.db_path.parent().unwrap().join("data");
 
-    runeengine::settings::configuration::Configuration::edit(
+    abyssalengine::settings::configuration::Configuration::edit(
         &home,
         Some("compact.tool_chars"),
         Some(json!(4000)),
@@ -10082,7 +10106,7 @@ fn an_invariant_key_edit_persists_to_disk_and_the_engine_reads_it() {
     .expect("the save must succeed");
 
     // On disk, in the same file the edit wrote — not reverted by layout.
-    let on_disk = std::fs::read_to_string(home.join("rune.toml")).unwrap();
+    let on_disk = std::fs::read_to_string(home.join("abyssal.toml")).unwrap();
     assert!(
         on_disk.contains("tool_chars"),
         "the saved value must survive its own edit: {on_disk}"
@@ -10090,7 +10114,7 @@ fn an_invariant_key_edit_persists_to_disk_and_the_engine_reads_it() {
 
     // A second, unrelated edit must not erase it either (the old sweep pruned
     // every invariant key on *every* edit).
-    runeengine::settings::configuration::Configuration::edit(
+    abyssalengine::settings::configuration::Configuration::edit(
         &home,
         Some("ui.theme"),
         Some(json!("amber")),
@@ -10098,7 +10122,7 @@ fn an_invariant_key_edit_persists_to_disk_and_the_engine_reads_it() {
         None,
     )
     .unwrap();
-    let again = std::fs::read_to_string(home.join("rune.toml")).unwrap();
+    let again = std::fs::read_to_string(home.join("abyssal.toml")).unwrap();
     assert!(
         again.contains("tool_chars"),
         "an unrelated edit must not erase the user's value: {again}"
@@ -10122,7 +10146,7 @@ fn an_invariant_key_edit_persists_to_disk_and_the_engine_reads_it() {
     // The generation block rides the same rules: it is real FIELDS output, so
     // an edit that sets a generation default keeps it (the old layout deleted
     // the whole table on every touch).
-    runeengine::settings::configuration::Configuration::edit(
+    abyssalengine::settings::configuration::Configuration::edit(
         &home,
         Some("generation.temperature"),
         Some(json!(0.3)),
@@ -10130,7 +10154,7 @@ fn an_invariant_key_edit_persists_to_disk_and_the_engine_reads_it() {
         None,
     )
     .expect("generation default must be settable");
-    let toml = std::fs::read_to_string(home.join("rune.toml")).unwrap();
+    let toml = std::fs::read_to_string(home.join("abyssal.toml")).unwrap();
     assert!(
         toml.contains("temperature"),
         "the generation default must be on disk: {toml}"
@@ -10160,12 +10184,12 @@ fn configure_model_while_turn_runs_never_deadlocks_and_cancel_stops_instantly() 
     std::fs::write(project.join("Cargo.toml"), "[package]\nname = \"demo\"\n").unwrap();
     let data_dir = base.join("data");
     std::fs::create_dir_all(&data_dir).unwrap();
-    let mut prov = runeengine::settings::providers::preset("openrouter")
+    let mut prov = abyssalengine::settings::providers::preset("openrouter")
         .unwrap()
         .build("");
     prov.name = "test-prov".into();
     configure_providers(&data_dir, json!({ "list": [ prov ] }));
-    let db_path = base.join("rune.db");
+    let db_path = base.join("abyssal.db");
     let cfg = Config::at(db_path.clone(), data_dir, provider).unwrap();
     let (mut engine, events) = Engine::start(cfg).unwrap();
     let session = engine.open(project.to_str().unwrap()).unwrap().id();
@@ -10217,7 +10241,7 @@ fn configure_model_while_turn_runs_never_deadlocks_and_cancel_stops_instantly() 
     h.engine.handle(Command::ProviderConfigureModel {
         id: 751,
         provider: "test-prov".into(),
-        model: Box::new(runeengine::settings::providers::ModelInfo {
+        model: Box::new(abyssalengine::settings::providers::ModelInfo {
             id: "test-model".into(),
             context: Some(256_000),
             ..Default::default()
@@ -10274,7 +10298,7 @@ impl Provider for SlowStream {
         &self,
         req: &Request,
         sink: &mut dyn FnMut(Chunk) -> Flow,
-    ) -> runeengine::error::Result<()> {
+    ) -> abyssalengine::error::Result<()> {
         self.requested
             .lock()
             .unwrap()
@@ -10359,7 +10383,7 @@ impl Provider for ToolCallingSlowStream {
         &self,
         req: &Request,
         sink: &mut dyn FnMut(Chunk) -> Flow,
-    ) -> runeengine::error::Result<()> {
+    ) -> abyssalengine::error::Result<()> {
         let count = {
             let mut list = self.requested.lock().unwrap();
             list.push((req.settings.model.clone(), req.settings.effort.clone()));
@@ -10476,7 +10500,7 @@ impl Provider for GenerationSettingsInspectionProvider {
         &self,
         req: &Request,
         sink: &mut dyn FnMut(Chunk) -> Flow,
-    ) -> runeengine::error::Result<()> {
+    ) -> abyssalengine::error::Result<()> {
         let count = {
             let mut list = self.requests.lock().unwrap();
             list.push(req.clone());
@@ -10507,7 +10531,7 @@ impl Provider for GenerationSettingsInspectionProvider {
 
 #[test]
 fn real_http_tool_rounds_preserve_content_and_use_only_legal_cache_carriers() {
-    use runeengine::settings::providers::{preset, Dialect, ModelInfo, Price};
+    use abyssalengine::settings::providers::{preset, Dialect, ModelInfo, Price};
     use std::io::{BufRead, Read, Write};
     for dialect in [Dialect::OpenAi, Dialect::Anthropic] {
         for carrier in [None, Some("cache_control"), Some("prompt_cache_breakpoint")] {
@@ -10600,7 +10624,7 @@ fn real_http_tool_rounds_preserve_content_and_use_only_legal_cache_carriers() {
                 cache_write: Some(1.0),
                 ..Default::default()
             });
-            model.fetched_at = Some(runeengine::store::now_ms());
+            model.fetched_at = Some(abyssalengine::store::now_ms());
             model.source_url = Some(cfg.base_url.clone());
             if let Some(carrier) = carrier {
                 model.supported_parameters = vec!["tools".into(), carrier.into()];
@@ -10609,11 +10633,11 @@ fn real_http_tool_rounds_preserve_content_and_use_only_legal_cache_carriers() {
             cfg.models = vec![model];
             let name = cfg.name.clone();
             configure_providers(&data, json!({"default":name,"list":[cfg]}));
-            let db_path = base.join("rune.db");
+            let db_path = base.join("abyssal.db");
             let shared = Arc::new(std::sync::Mutex::new(
-                runeengine::settings::Settings::load(&data, &db_path).unwrap(),
+                abyssalengine::settings::Settings::load(&data, &db_path).unwrap(),
             ));
-            let live = Arc::new(runeengine::provider::live::Live::new(shared.clone()));
+            let live = Arc::new(abyssalengine::provider::live::Live::new(shared.clone()));
             let (mut engine, events) = Engine::start(Config {
                 db_path: db_path.clone(),
                 data_dir: data,
@@ -10624,14 +10648,14 @@ fn real_http_tool_rounds_preserve_content_and_use_only_legal_cache_carriers() {
             })
             .unwrap();
             let session = engine.open(project.to_str().unwrap()).unwrap().id();
-            let db =
-                runeengine::store::Db::open(&db_path, std::time::Duration::from_secs(5)).unwrap();
+            let db = abyssalengine::store::Db::open(&db_path, std::time::Duration::from_secs(5))
+                .unwrap();
             db.rename_session(session, "Synthetic cache round").unwrap();
             db.append_message(
                 session,
-                runeengine::store::sessions::NewMessage::plain(
+                abyssalengine::store::sessions::NewMessage::plain(
                     1,
-                    runeengine::store::sessions::Role::User,
+                    abyssalengine::store::sessions::Role::User,
                     "Synthetic prior turn",
                 ),
             )
@@ -10763,26 +10787,26 @@ fn switching_back_during_http_retry_rebuilds_the_actual_request() {
     std::fs::create_dir_all(&project).unwrap();
     let data = base.join("data");
     std::fs::create_dir_all(&data).unwrap();
-    let mut provider = runeengine::settings::providers::preset("openrouter")
+    let mut provider = abyssalengine::settings::providers::preset("openrouter")
         .unwrap()
         .build("");
     provider.secret = None;
     provider.base_url = format!("http://{address}");
     provider.models = vec![
-        runeengine::settings::providers::ModelInfo::named("X", false),
-        runeengine::settings::providers::ModelInfo::named("Y", false),
+        abyssalengine::settings::providers::ModelInfo::named("X", false),
+        abyssalengine::settings::providers::ModelInfo::named("Y", false),
     ];
     for model in &mut provider.models {
-        model.fetched_at = Some(runeengine::store::now_ms());
+        model.fetched_at = Some(abyssalengine::store::now_ms());
         model.source_url = Some(provider.base_url.clone());
     }
     let name = provider.name.clone();
     configure_providers(&data, json!({ "list": [provider] }));
-    let db_path = base.join("rune.db");
+    let db_path = base.join("abyssal.db");
     let shared = Arc::new(std::sync::Mutex::new(
-        runeengine::settings::Settings::load(&data, &db_path).unwrap(),
+        abyssalengine::settings::Settings::load(&data, &db_path).unwrap(),
     ));
-    let live = Arc::new(runeengine::provider::live::Live::new(shared.clone()));
+    let live = Arc::new(abyssalengine::provider::live::Live::new(shared.clone()));
     let cfg = Config {
         db_path: db_path.clone(),
         data_dir: data,
@@ -10803,12 +10827,12 @@ fn switching_back_during_http_retry_rebuilds_the_actual_request() {
     };
     {
         let db =
-            runeengine::store::Db::open(&h.db_path, std::time::Duration::from_secs(5)).unwrap();
+            abyssalengine::store::Db::open(&h.db_path, std::time::Duration::from_secs(5)).unwrap();
         db.append_message(
             session,
-            runeengine::store::sessions::NewMessage::plain(
+            abyssalengine::store::sessions::NewMessage::plain(
                 1,
-                runeengine::store::sessions::Role::User,
+                abyssalengine::store::sessions::Role::User,
                 "fixture prior turn",
             ),
         )
@@ -10937,7 +10961,7 @@ fn a_long_line_reaches_the_model_whole_however_narrow_the_terminal() {
 /// it over carries the same words.
 #[test]
 fn a_wake_during_a_turn_is_shown_at_once_and_read_at_the_next_request() {
-    use runeengine::session::background::{BackgroundTaskInfo, BackgroundTaskStatus};
+    use abyssalengine::session::background::{BackgroundTaskInfo, BackgroundTaskStatus};
     let provider = Arc::new(
         Scripted::from_value(
             &json!({"responses": [
@@ -11028,7 +11052,7 @@ fn a_wake_during_a_turn_is_shown_at_once_and_read_at_the_next_request() {
 /// it away.
 #[test]
 fn a_wake_during_a_direct_tool_call_is_answered_when_the_call_ends() {
-    use runeengine::session::background::{BackgroundTaskInfo, BackgroundTaskStatus};
+    use abyssalengine::session::background::{BackgroundTaskInfo, BackgroundTaskStatus};
     let h = harness(
         "wake-during-invoke",
         json!({"responses": [{"chunks": [{"text":"answered the wake"}]}]}),
@@ -11126,7 +11150,7 @@ fn a_wake_during_a_direct_tool_call_is_answered_when_the_call_ends() {
 
 #[test]
 fn background_completion_after_cancel_wakes_the_still_active_session() {
-    use runeengine::session::background::{BackgroundTaskInfo, BackgroundTaskStatus};
+    use abyssalengine::session::background::{BackgroundTaskInfo, BackgroundTaskStatus};
     let mut h = harness(
         "wake-after-cancel",
         json!({"responses": [{"chunks": [{"text":"awake after cancel"}]}]}),
@@ -11250,7 +11274,7 @@ fn unknown_usage_does_not_compact_recent_history_from_text_length() {
         vec![Chunk::Text("continued without inventing usage".into())],
     ]));
     let mut h = harness_with("compact-engine-budget-recent", provider.clone());
-    runeengine::settings::configuration::Configuration::edit(
+    abyssalengine::settings::configuration::Configuration::edit(
         &h.db_path.parent().unwrap().join("data"),
         Some("compact.fallback_context_tokens"),
         Some(json!(60000)),
@@ -11299,7 +11323,7 @@ fn active_turn_compacts_old_complete_groups_without_replaying_tools() {
         vec![Chunk::Text("completed after intra-turn summary".into())],
     ]));
     let mut h = harness_with("intra-turn-complete-groups", provider.clone());
-    runeengine::settings::configuration::Configuration::edit(
+    abyssalengine::settings::configuration::Configuration::edit(
         &h.db_path.parent().unwrap().join("data"),
         Some("compact.fallback_context_tokens"),
         Some(json!(60000)),
@@ -11379,7 +11403,7 @@ fn large_single_user_input_reaches_provider_without_invented_token_admission() {
         "provider accepted the input".into(),
     )]]));
     let mut h = harness_with("oversized-single-input", provider.clone());
-    runeengine::settings::configuration::Configuration::edit(
+    abyssalengine::settings::configuration::Configuration::edit(
         &h.db_path.parent().unwrap().join("data"),
         Some("compact.fallback_context_tokens"),
         Some(json!(60000)),
@@ -11414,7 +11438,7 @@ fn measured_input_triggers_compaction_even_when_character_estimate_is_small() {
             input: 100_000,
             output: 10,
             cached: 90_000,
-            details: runeengine::provider::UsageDetails {
+            details: abyssalengine::provider::UsageDetails {
                 input_known: true,
                 output_known: true,
                 ..Default::default()
@@ -11426,7 +11450,7 @@ fn measured_input_triggers_compaction_even_when_character_estimate_is_small() {
     responses.push(vec![Chunk::Text("continued again".into())]);
     let provider = Arc::new(Scripted::new(responses));
     let mut h = harness_with("compact-measured-input", provider.clone());
-    runeengine::settings::configuration::Configuration::edit(
+    abyssalengine::settings::configuration::Configuration::edit(
         &h.db_path.parent().unwrap().join("data"),
         Some("compact.fallback_context_tokens"),
         Some(json!(60000)),
@@ -11451,7 +11475,7 @@ fn measured_input_triggers_compaction_even_when_character_estimate_is_small() {
     let events = prompt(&mut h, "no new oversized measurement", Decision::AllowOnce);
     assert!(!events.iter().any(|e| matches!(e, Event::Compacted { .. })));
     assert_eq!(provider.calls(), 8);
-    let db = runeengine::store::Db::open(&h.db_path, std::time::Duration::from_secs(5)).unwrap();
+    let db = abyssalengine::store::Db::open(&h.db_path, std::time::Duration::from_secs(5)).unwrap();
     let estimated: i64 = db.conn().query_row(
         "SELECT estimated_in FROM token_usage WHERE session_id=?1 AND role='agent' ORDER BY id DESC LIMIT 1",
         [h.session], |row| row.get(0),
@@ -11605,7 +11629,7 @@ fn mid_turn_switch_to_model_inherits_saved_per_model_generation_settings() {
     std::fs::write(project.join("Cargo.toml"), "[package]\nname = \"demo\"\n").unwrap();
     let data_dir = base.join("data");
     std::fs::create_dir_all(&data_dir).unwrap();
-    let mut prov = runeengine::settings::providers::preset("openrouter")
+    let mut prov = abyssalengine::settings::providers::preset("openrouter")
         .unwrap()
         .build("");
     prov.name = "test-prov".into();
@@ -11616,7 +11640,7 @@ fn mid_turn_switch_to_model_inherits_saved_per_model_generation_settings() {
     }))
     .unwrap()];
     configure_providers(&data_dir, json!({ "list": [ prov ] }));
-    let db_path = base.join("rune.db");
+    let db_path = base.join("abyssal.db");
     let cfg = Config::at(db_path.clone(), data_dir, provider.clone()).unwrap();
     let (mut engine, events) = Engine::start(cfg).unwrap();
     let session = engine.open(project.to_str().unwrap()).unwrap().id();
@@ -11826,16 +11850,16 @@ fn manual_compaction_reports_work_and_queued_prompts_resume_without_reopening() 
             &self,
             req: &Request,
             sink: &mut dyn FnMut(Chunk) -> Flow,
-        ) -> runeengine::Result<()> {
+        ) -> abyssalengine::Result<()> {
             if req.control.role == Some("compact") {
                 self.entered.send(()).unwrap();
                 let until = std::time::Instant::now() + Duration::from_secs(15);
                 loop {
                     if req.control.cancelled() {
-                        return Err(runeengine::Error::Cancelled);
+                        return Err(abyssalengine::Error::Cancelled);
                     }
                     if std::time::Instant::now() >= until {
-                        return Err(runeengine::Error::Provider("fixture deadline".into()));
+                        return Err(abyssalengine::Error::Provider("fixture deadline".into()));
                     }
                     if self
                         .release
@@ -11848,7 +11872,7 @@ fn manual_compaction_reports_work_and_queued_prompts_resume_without_reopening() 
                     }
                 }
                 if self.fail {
-                    return Err(runeengine::Error::Provider("summary unavailable".into()));
+                    return Err(abyssalengine::Error::Provider("summary unavailable".into()));
                 }
                 sink(Chunk::Text("The older work is complete.".into()));
             } else {
@@ -11866,15 +11890,18 @@ fn manual_compaction_reports_work_and_queued_prompts_resume_without_reopening() 
             fail: outcome == "failure",
         });
         let mut h = harness_with(&format!("compact-status-{outcome}"), provider);
-        let db = runeengine::store::Db::open(&h.db_path, Duration::from_secs(5)).unwrap();
+        let db = abyssalengine::store::Db::open(&h.db_path, Duration::from_secs(5)).unwrap();
         for turn in 1..=7 {
             for (role, text) in [
-                (runeengine::store::sessions::Role::User, "older input"),
-                (runeengine::store::sessions::Role::Assistant, "older answer"),
+                (abyssalengine::store::sessions::Role::User, "older input"),
+                (
+                    abyssalengine::store::sessions::Role::Assistant,
+                    "older answer",
+                ),
             ] {
                 db.append_message(
                     h.session,
-                    runeengine::store::sessions::NewMessage::plain(turn, role, text),
+                    abyssalengine::store::sessions::NewMessage::plain(turn, role, text),
                 )
                 .unwrap();
             }
@@ -11978,22 +12005,22 @@ fn manual_compact_waits_for_api_not_turn_and_keeps_pending_tool_group() {
         release: std::sync::Mutex::new(release_rx),
     });
     let mut h = harness_with("manual-compact-boundary", provider.clone());
-    let db = runeengine::store::Db::open(&h.db_path, std::time::Duration::from_secs(5)).unwrap();
+    let db = abyssalengine::store::Db::open(&h.db_path, std::time::Duration::from_secs(5)).unwrap();
     for turn in 1..=3 {
         db.append_message(
             h.session,
-            runeengine::store::sessions::NewMessage::plain(
+            abyssalengine::store::sessions::NewMessage::plain(
                 turn,
-                runeengine::store::sessions::Role::User,
+                abyssalengine::store::sessions::Role::User,
                 "older input",
             ),
         )
         .unwrap();
         db.append_message(
             h.session,
-            runeengine::store::sessions::NewMessage::plain(
+            abyssalengine::store::sessions::NewMessage::plain(
                 turn,
-                runeengine::store::sessions::Role::Assistant,
+                abyssalengine::store::sessions::Role::Assistant,
                 "older answer",
             ),
         )
@@ -12074,11 +12101,11 @@ fn call_order(events: &[Event]) -> Vec<(&'static str, String)> {
 
 /// The tool results the session's history holds, in its order.
 fn recorded_results(h: &Harness) -> Vec<String> {
-    let db = runeengine::store::Db::open(&h.db_path, std::time::Duration::from_secs(5)).unwrap();
+    let db = abyssalengine::store::Db::open(&h.db_path, std::time::Duration::from_secs(5)).unwrap();
     db.history(h.session)
         .unwrap()
         .into_iter()
-        .filter(|m| m.role == runeengine::store::sessions::Role::Tool)
+        .filter(|m| m.role == abyssalengine::store::sessions::Role::Tool)
         .filter_map(|m| m.tool_call_id)
         .collect()
 }
@@ -12157,7 +12184,7 @@ fn search(id: &str, query: &str) -> Value {
 /// machine, with a key for it.
 fn search_at(h: &mut Harness, url: &str) {
     let data = h.db_path.parent().unwrap().join("data");
-    runeengine::settings::configuration::Configuration::edit(
+    abyssalengine::settings::configuration::Configuration::edit(
         &data,
         Some("services"),
         Some(
@@ -12292,8 +12319,8 @@ fn a_read_that_needs_a_question_runs_on_its_own() {
 /// let a command reach it.
 #[test]
 fn a_system_file_a_command_could_read_is_asked_before_a_file_tool_reads_it() {
-    let hosts = match runeengine::platform::OS {
-        runeengine::platform::Os::Windows => std::env::var_os("SystemRoot")
+    let hosts = match abyssalengine::platform::OS {
+        abyssalengine::platform::Os::Windows => std::env::var_os("SystemRoot")
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from(r"C:\Windows"))
             .join(r"System32\drivers\etc\hosts"),
@@ -12431,7 +12458,7 @@ fn web_fetch_needs_no_serper_settings_and_has_no_query_fallback() {
     assert_eq!(recorded_results(&h), ["f1", "f2"]);
 }
 
-// ─── What Rune says about a call ─────────────────────────────────────────────
+// ─── What Abyssal says about a call ─────────────────────────────────────────────
 //
 // One line, in words, a different sentence for every kind; the kind itself is a
 // label beside the call and never part of what the model reads.
@@ -12500,7 +12527,7 @@ fn audit_status(h: &mut Harness, ack_id: u64, call_name: &str) -> Option<String>
 }
 
 #[test]
-fn a_background_launch_says_what_runs_where_and_that_rune_will_notify() {
+fn a_background_launch_says_what_runs_where_and_that_abyssal_will_notify() {
     let mut h = harness("bg_message", json!({ "responses": [] }));
     let (content, detail) = invoke(
         &mut h,
@@ -12633,7 +12660,7 @@ fn each_kind_of_failure_reaches_the_model_in_its_own_words() {
 }
 
 /// `session.context` answers what the model holds besides the conversation: the
-/// system prompt exactly as sent, the tools, the messages Rune wrote into the
+/// system prompt exactly as sent, the tools, the messages Abyssal wrote into the
 /// session, the status in force — and the log keeps the opening context's text.
 #[test]
 fn session_context_says_what_the_model_holds() {
@@ -12647,7 +12674,7 @@ fn session_context_says_what_the_model_holds() {
         session: h.session,
     });
     let ack = wait_for_ack(&h.events, 90);
-    assert_eq!(ack["system"], runeengine::session::prompt::SYSTEM);
+    assert_eq!(ack["system"], abyssalengine::session::prompt::SYSTEM);
     let tools = ack["tools"].as_array().unwrap();
     assert!(
         tools.iter().any(|t| t["name"] == "terminal_use"),
@@ -12657,7 +12684,7 @@ fn session_context_says_what_the_model_holds() {
     let opening = context
         .iter()
         .find(|row| row["kind"] == "session")
-        .expect("the opening context is among the messages Rune wrote");
+        .expect("the opening context is among the messages Abyssal wrote");
     assert!(opening["text"].as_str().unwrap().contains("<status>"));
     assert!(ack["status"]
         .as_array()
@@ -12697,7 +12724,7 @@ impl Provider for Pausing {
         &self,
         _request: &Request,
         sink: &mut dyn FnMut(Chunk) -> Flow,
-    ) -> runeengine::error::Result<()> {
+    ) -> abyssalengine::error::Result<()> {
         sink(Chunk::Thinking("considering".into()));
         sink(Chunk::Text("first part".into()));
         let _ = self
@@ -12881,7 +12908,7 @@ fn a_promoted_drafts_first_message_is_announced_before_its_turn_speaks() {
             release: std::sync::Mutex::new(gate),
         }),
     );
-    let project = runeengine::platform::canonical(&h.project).unwrap();
+    let project = abyssalengine::platform::canonical(&h.project).unwrap();
     let opened = h
         .engine
         .dispatch_local(Command::DraftOpen {
@@ -12891,7 +12918,7 @@ fn a_promoted_drafts_first_message_is_announced_before_its_turn_speaks() {
         })
         .unwrap()
         .unwrap();
-    let mut draft: runeengine::store::drafts::Draft =
+    let mut draft: abyssalengine::store::drafts::Draft =
         serde_json::from_value(opened["draft"].clone()).unwrap();
     draft.composer.text = "first words of a new session".into();
     if draft.composer.mode.is_empty() {
@@ -13002,7 +13029,7 @@ fn a_sessions_scratch_goes_when_the_last_process_lets_go() {
         };
         let mut h = harness(name, json!({ "responses": [] }));
         let home = h.db_path.parent().unwrap().to_path_buf();
-        let folder = runeengine::project::find(&home, &h.project).expect("the project's folder");
+        let folder = abyssalengine::project::find(&home, &h.project).expect("the project's folder");
         let mine = folder.join("scratch").join(h.session.to_string());
         let other = folder.join("scratch").join("999999");
         std::fs::create_dir_all(&mine).unwrap();
@@ -13010,9 +13037,9 @@ fn a_sessions_scratch_goes_when_the_last_process_lets_go() {
         std::fs::create_dir_all(&other).unwrap();
         std::fs::write(other.join("keep"), "another session's").unwrap();
         let elsewhere = held_elsewhere.then(|| {
-            runeengine::lock::shared(
-                &runeengine::store::run_files::lease(&home, h.session),
-                runeengine::lock::Wait::Yes,
+            abyssalengine::lock::shared(
+                &abyssalengine::store::run_files::lease(&home, h.session),
+                abyssalengine::lock::Wait::Yes,
             )
             .unwrap()
         });
@@ -13021,15 +13048,15 @@ fn a_sessions_scratch_goes_when_the_last_process_lets_go() {
         // message: a folder kept because something holds the session, or one
         // made again after it went.
         let free = |path: std::path::PathBuf| {
-            runeengine::lock::exclusive(&path, runeengine::lock::Wait::No).is_ok()
+            abyssalengine::lock::exclusive(&path, abyssalengine::lock::Wait::No).is_ok()
         };
         assert_eq!(
             mine.exists(),
             held_elsewhere,
             "held elsewhere: {held_elsewhere}; its file still there: {}; lease free: {}; host lock free: {}",
             mine.join("build.tmp").exists(),
-            held_elsewhere || free(runeengine::store::run_files::lease(&home, h.session)),
-            free(runeengine::store::run_files::host_lock(&home, h.session)),
+            held_elsewhere || free(abyssalengine::store::run_files::lease(&home, h.session)),
+            free(abyssalengine::store::run_files::host_lock(&home, h.session)),
         );
         assert_eq!(
             std::fs::read_to_string(other.join("keep")).unwrap(),
@@ -13165,7 +13192,7 @@ fn a_background_log_is_written_as_text() {
         let info = background.get(&id).unwrap();
         if !matches!(
             info.status,
-            runeengine::session::background::BackgroundTaskStatus::Running
+            abyssalengine::session::background::BackgroundTaskStatus::Running
         ) {
             break;
         }
@@ -13215,7 +13242,7 @@ fn preflight_preserves_error_variants_and_audit_codes_before_any_write_or_questi
         assert_eq!(detail["status"], status, "{id}");
         assert_eq!(detail["code"], code, "{id}");
         let db =
-            runeengine::store::Db::open(&h.db_path, std::time::Duration::from_secs(5)).unwrap();
+            abyssalengine::store::Db::open(&h.db_path, std::time::Duration::from_secs(5)).unwrap();
         let row = db
             .toolcalls(h.session, 100)
             .unwrap()
@@ -13300,7 +13327,7 @@ fn a_lost_background_task_is_told_and_reported_from_its_log() {
     // Written raw, the way a build before 0.3.6 wrote its logs.
     std::fs::write(
         results.join("terminal_use").join("bg_gone1.txt"),
-        "\x1b[1mCompiling\x1b[0m rune\r\n    Building [=> ] 304/305\r\0\0\0",
+        "\x1b[1mCompiling\x1b[0m abyss\r\n    Building [=> ] 304/305\r\0\0\0",
     )
     .unwrap();
     let journal = results.parent().unwrap().join("background.jsonl");
@@ -13349,11 +13376,11 @@ fn a_lost_background_task_is_told_and_reported_from_its_log() {
     );
     assert!(wake.contains("PID unknown"), "{wake}");
     assert!(
-        wake.contains("lost: Rune stopped tracking it before it ended"),
+        wake.contains("lost: Abyssal stopped tracking it before it ended"),
         "{wake}"
     );
     assert!(
-        wake.contains("Compiling rune"),
+        wake.contains("Compiling abyss"),
         "the log's output travels with it: {wake}"
     );
     assert!(!wake.contains('\x1b'), "{wake:?}");
@@ -13375,7 +13402,7 @@ fn a_lost_background_task_is_told_and_reported_from_its_log() {
     }
 }
 
-/// Owner, 2026-10-11: a task that ended before Rune stopped keeps that end.
+/// Owner, 2026-10-11: a task that ended before Abyssal stopped keeps that end.
 /// A build that Completed and was reported, then the machine restarted: the
 /// next opening lists it as Completed with its exit code — never "failed,
 /// PID unknown" — and tells the model nothing twice; one still running when
@@ -13445,7 +13472,10 @@ fn an_ended_task_survives_a_restart_and_a_running_one_is_lost() {
     assert!(
         matches!(
             ended.status,
-            runeengine::session::background::BackgroundTaskStatus::Completed { exit_code: 0, .. }
+            abyssalengine::session::background::BackgroundTaskStatus::Completed {
+                exit_code: 0,
+                ..
+            }
         ),
         "{ended:?}"
     );
@@ -13458,7 +13488,7 @@ fn an_ended_task_survives_a_restart_and_a_running_one_is_lost() {
     assert!(
         matches!(
             lost.status,
-            runeengine::session::background::BackgroundTaskStatus::Lost { .. }
+            abyssalengine::session::background::BackgroundTaskStatus::Lost { .. }
         ),
         "{lost:?}"
     );
@@ -13468,7 +13498,7 @@ fn an_ended_task_survives_a_restart_and_a_running_one_is_lost() {
 /// A model whose every answer is worked out from what it is sent, one step
 /// per request: the background task the last message named is at hand, as
 /// a model reads it from its conversation — so a call can name a task id
-/// Rune chose at run time. Past the last step it says it is done.
+/// Abyssal chose at run time. Past the last step it says it is done.
 struct Steps {
     next: std::sync::atomic::AtomicUsize,
     task: std::sync::Mutex<String>,
@@ -13477,7 +13507,7 @@ struct Steps {
     /// preceding result in this request, continue instead of waiting twice.
     wake_pauses: std::collections::BTreeMap<usize, (&'static str, &'static str)>,
     /// Every request's messages, as the model was sent them.
-    seen: std::sync::Mutex<Vec<Vec<runeengine::provider::Message>>>,
+    seen: std::sync::Mutex<Vec<Vec<abyssalengine::provider::Message>>>,
 }
 
 type Step = Box<dyn Fn(&str) -> Chunk + Send + Sync>;
@@ -13527,7 +13557,7 @@ impl Provider for Steps {
         &self,
         request: &Request,
         sink: &mut dyn FnMut(Chunk) -> Flow,
-    ) -> runeengine::error::Result<()> {
+    ) -> abyssalengine::error::Result<()> {
         self.seen.lock().unwrap().push(request.messages.clone());
         if let Some(id) = request.messages.last().and_then(|m| task_in(&m.content)) {
             *self.task.lock().unwrap() = id;
@@ -13648,7 +13678,7 @@ fn quiet_after(h: &mut Harness, what: &str) {
     }
 }
 
-/// Whether `event` is Rune's word about a background task: a notification
+/// Whether `event` is Abyssal's word about a background task: a notification
 /// shown to the person, or a turn a wake opened for the model.
 fn is_wake(event: &Event) -> bool {
     matches!(
@@ -13667,7 +13697,7 @@ fn is_wake(event: &Event) -> bool {
 const QUICK_WAITS: &str = "[terminal]\ncommand_timeout = \"30s\"\ninput_wait_delay = \"1s\"\n";
 
 /// Owner, 2026-10-11: a command that stops to ask a question goes to the
-/// background the moment Rune sees it blocked reading its terminal — not at
+/// background the moment Abyssal sees it blocked reading its terminal — not at
 /// the timeout — and its result is the notice plus what it printed, so the
 /// question is read where it stands. The model answers with
 /// `process_control`, which only types and returns; every later question and
@@ -13676,7 +13706,8 @@ const QUICK_WAITS: &str = "[terminal]\ncommand_timeout = \"30s\"\ninput_wait_del
 #[test]
 fn a_command_waiting_for_input_moves_at_once_and_is_answered_question_by_question() {
     // Only where the system tells every wait for typed input (Linux).
-    if runeengine::platform::INPUT_WAIT_DETECTION != runeengine::platform::InputWaitDetection::Every
+    if abyssalengine::platform::INPUT_WAIT_DETECTION
+        != abyssalengine::platform::InputWaitDetection::Every
     {
         return;
     }
@@ -13695,7 +13726,7 @@ fn a_command_waiting_for_input_moves_at_once_and_is_answered_question_by_questio
         call(
             "name",
             "process_control",
-            json!({"action": "give the name", "process_id": "", "do": "type", "text": "Rune", "submit": ""}),
+            json!({"action": "give the name", "process_id": "", "do": "type", "text": "Abyssal", "submit": ""}),
         ),
         say("Named; I will hear when it ends."),
         call(
@@ -13732,12 +13763,12 @@ fn a_command_waiting_for_input_moves_at_once_and_is_answered_question_by_questio
     // Two wakes: the second question, and the end. Each carries the output the
     // model has not been given, and neither repeats what the moving result or
     // the earlier wake already said.
-    let db = runeengine::store::Db::open(&h.db_path, std::time::Duration::from_secs(5)).unwrap();
+    let db = abyssalengine::store::Db::open(&h.db_path, std::time::Duration::from_secs(5)).unwrap();
     let rows = db.history(h.session).unwrap();
     let told: Vec<String> = rows
         .iter()
         .filter(|m| {
-            m.role == runeengine::store::sessions::Role::Context
+            m.role == abyssalengine::store::sessions::Role::Context
                 && m.content.contains("<system_notification>")
         })
         .map(|m| m.content.clone())
@@ -13764,7 +13795,7 @@ fn a_command_waiting_for_input_moves_at_once_and_is_answered_question_by_questio
         told[0]
     );
     assert!(
-        told[1].contains("Completed") && told[1].contains("name:Rune"),
+        told[1].contains("Completed") && told[1].contains("name:Abyssal"),
         "the end arrives with what it printed: {}",
         told[1]
     );
@@ -13782,7 +13813,8 @@ fn a_command_waiting_for_input_moves_at_once_and_is_answered_question_by_questio
 /// the reader both drop the text the handoff already recorded.
 #[test]
 fn a_waiting_command_writes_its_question_into_the_log_while_it_still_waits() {
-    if runeengine::platform::INPUT_WAIT_DETECTION != runeengine::platform::InputWaitDetection::Every
+    if abyssalengine::platform::INPUT_WAIT_DETECTION
+        != abyssalengine::platform::InputWaitDetection::Every
     {
         return;
     }
@@ -13844,7 +13876,8 @@ fn a_waiting_command_writes_its_question_into_the_log_while_it_still_waits() {
 /// and call it two.
 #[test]
 fn rows_written_at_the_handoff_are_never_written_into_the_log_again() {
-    if runeengine::platform::INPUT_WAIT_DETECTION != runeengine::platform::InputWaitDetection::Every
+    if abyssalengine::platform::INPUT_WAIT_DETECTION
+        != abyssalengine::platform::InputWaitDetection::Every
     {
         return;
     }
@@ -13886,7 +13919,7 @@ fn rows_written_at_the_handoff_are_never_written_into_the_log_again() {
             .is_some_and(|task| {
                 !matches!(
                     task.status,
-                    runeengine::session::background::BackgroundTaskStatus::Running
+                    abyssalengine::session::background::BackgroundTaskStatus::Running
                 )
             });
         if done {
@@ -13922,7 +13955,8 @@ fn rows_written_at_the_handoff_are_never_written_into_the_log_again() {
 /// reason the handoff writes it.
 #[test]
 fn a_question_is_readable_from_the_log_without_the_conversation_or_screen() {
-    if runeengine::platform::INPUT_WAIT_DETECTION != runeengine::platform::InputWaitDetection::Every
+    if abyssalengine::platform::INPUT_WAIT_DETECTION
+        != abyssalengine::platform::InputWaitDetection::Every
     {
         return;
     }
@@ -13965,7 +13999,8 @@ fn a_question_is_readable_from_the_log_without_the_conversation_or_screen() {
 #[test]
 fn a_hidden_entry_is_said_to_be_hidden_and_can_be_answered() {
     // Where the system tells a wait for a hidden entry (Linux, macOS).
-    if runeengine::platform::INPUT_WAIT_DETECTION == runeengine::platform::InputWaitDetection::Never
+    if abyssalengine::platform::INPUT_WAIT_DETECTION
+        == abyssalengine::platform::InputWaitDetection::Never
     {
         return;
     }
@@ -14021,7 +14056,8 @@ fn a_hidden_entry_is_said_to_be_hidden_and_can_be_answered() {
 #[test]
 fn enter_follows_the_terminal_mode_unless_told_otherwise() {
     // Only where the system tells every wait for typed input (Linux).
-    if runeengine::platform::INPUT_WAIT_DETECTION != runeengine::platform::InputWaitDetection::Every
+    if abyssalengine::platform::INPUT_WAIT_DETECTION
+        != abyssalengine::platform::InputWaitDetection::Every
     {
         return;
     }
@@ -14103,7 +14139,8 @@ fn enter_follows_the_terminal_mode_unless_told_otherwise() {
 #[test]
 fn a_background_task_that_starts_waiting_wakes_the_session_once() {
     // Only where the system tells every wait for typed input (Linux).
-    if runeengine::platform::INPUT_WAIT_DETECTION != runeengine::platform::InputWaitDetection::Every
+    if abyssalengine::platform::INPUT_WAIT_DETECTION
+        != abyssalengine::platform::InputWaitDetection::Every
     {
         return;
     }
@@ -14299,12 +14336,12 @@ fn a_persons_own_calls_tell_the_model_nothing() {
 
     // A wait each system tells: any read on Linux, a hidden one on macOS
     // (`INPUT_WAIT_DETECTION`); Windows tells none.
-    let ask = match runeengine::platform::INPUT_WAIT_DETECTION {
-        runeengine::platform::InputWaitDetection::Every => "printf 'Proceed? '; read x",
-        runeengine::platform::InputWaitDetection::HiddenOnly => {
+    let ask = match abyssalengine::platform::INPUT_WAIT_DETECTION {
+        abyssalengine::platform::InputWaitDetection::Every => "printf 'Proceed? '; read x",
+        abyssalengine::platform::InputWaitDetection::HiddenOnly => {
             "printf 'Proceed? '; stty -echo; read x; stty echo"
         }
-        runeengine::platform::InputWaitDetection::Never => {
+        abyssalengine::platform::InputWaitDetection::Never => {
             h.engine
                 .session(h.session)
                 .unwrap()
@@ -14346,7 +14383,7 @@ fn a_persons_own_calls_tell_the_model_nothing() {
 /// and adds 2000 tokens of its own). Its Anthropic door, `/v1/messages`,
 /// passes Claude's events through unchanged. A provider entry that keeps
 /// 9router's `api` and speaks the Anthropic dialect reaches that door: the
-/// request is a Messages body (no OpenAI-only field), and the usage Rune
+/// request is a Messages body (no OpenAI-only field), and the usage Abyssal
 /// counts is the cache read and write exactly as Claude reported them.
 #[test]
 fn a_9router_entry_speaking_anthropic_reports_the_cache_exactly() {
@@ -14405,29 +14442,29 @@ fn a_9router_entry_speaking_anthropic_reports_the_cache_exactly() {
     let data = base.join("data");
     std::fs::create_dir_all(&data).unwrap();
     // The 9router preset, its api kept, speaking Anthropic — what a person
-    // writes in rune.toml for the Claude models it routes.
-    let mut provider = runeengine::settings::providers::preset("9router")
+    // writes in abyssal.toml for the Claude models it routes.
+    let mut provider = abyssalengine::settings::providers::preset("9router")
         .unwrap()
         .build("");
     provider.name = "9router-claude".into();
-    provider.dialect = runeengine::settings::providers::Dialect::Anthropic;
+    provider.dialect = abyssalengine::settings::providers::Dialect::Anthropic;
     provider.secret = None;
     provider.base_url = format!("http://{address}/v1");
-    provider.models = vec![runeengine::settings::providers::ModelInfo::named(
+    provider.models = vec![abyssalengine::settings::providers::ModelInfo::named(
         "cc/claude-sonnet-5-5",
         false,
     )];
     for model in &mut provider.models {
-        model.fetched_at = Some(runeengine::store::now_ms());
+        model.fetched_at = Some(abyssalengine::store::now_ms());
         model.source_url = Some(provider.base_url.clone());
     }
     assert_eq!(provider.api_kind(), "9router");
     configure_providers(&data, json!({ "list": [provider] }));
-    let db_path = base.join("rune.db");
+    let db_path = base.join("abyssal.db");
     let shared = Arc::new(std::sync::Mutex::new(
-        runeengine::settings::Settings::load(&data, &db_path).unwrap(),
+        abyssalengine::settings::Settings::load(&data, &db_path).unwrap(),
     ));
-    let live = Arc::new(runeengine::provider::live::Live::new(shared.clone()));
+    let live = Arc::new(abyssalengine::provider::live::Live::new(shared.clone()));
     let cfg = Config {
         db_path: db_path.clone(),
         data_dir: data,
@@ -14510,7 +14547,7 @@ fn a_9router_entry_speaking_anthropic_reports_the_cache_exactly() {
 /// where a signal to the group does not.
 #[test]
 fn stopping_a_background_task_stops_what_left_its_group() {
-    let Some(daemon) = runeengine::testing::leaving_its_group("sleep 300") else {
+    let Some(daemon) = abyssalengine::testing::leaving_its_group("sleep 300") else {
         return;
     };
     let mut h = harness_with_config(
@@ -14542,7 +14579,7 @@ fn stopping_a_background_task_stops_what_left_its_group() {
         );
         std::thread::sleep(std::time::Duration::from_millis(20));
     };
-    let alive = runeengine::platform::fixture::running;
+    let alive = abyssalengine::platform::fixture::running;
     assert!(alive(escaped));
     let (stopped, _) = invoke(
         &mut h,
@@ -14616,7 +14653,7 @@ fn copies_under(root: &std::path::Path) -> Vec<PathBuf> {
 
 /// The attachments of the first user message of request `n`, and the text of
 /// every message in it.
-fn request(steps: &Steps, n: usize) -> (Vec<runeengine::media::Attachment>, String) {
+fn request(steps: &Steps, n: usize) -> (Vec<abyssalengine::media::Attachment>, String) {
     let seen = steps.seen.lock().unwrap();
     let messages = &seen[n];
     let media = messages
@@ -14636,7 +14673,7 @@ fn request(steps: &Steps, n: usize) -> (Vec<runeengine::media::Attachment>, Stri
 /// copied when it is sent; while the file is what was sent, every request
 /// reads it from its path. Changed by the model's own edit, what was sent is
 /// copied out of the undo store — only then — so the cached message holds,
-/// and the model is told, once, to read the file again. Changed where Rune
+/// and the model is told, once, to read the file again. Changed where Abyssal
 /// could not keep it, the attachment says it changed; removed, it says it is
 /// gone — each told once.
 #[test]
@@ -14690,11 +14727,11 @@ fn an_attached_file_is_read_from_its_path_until_it_changes_and_the_model_is_told
         "one copy, made when the change was seen: {kept:?}"
     );
 
-    // Changed outside Rune: nothing kept it, so the attachment says so.
+    // Changed outside Abyssal: nothing kept it, so the attachment says so.
     std::fs::write(&draft, "second draft\n").unwrap();
     prompt_attached(&mut h, "and now?", &[]);
     let (media, text) = request(&steps, 2);
-    assert_eq!(media[1].gone, Some(runeengine::media::Gone::Changed));
+    assert_eq!(media[1].gone, Some(abyssalengine::media::Gone::Changed));
     assert_eq!(text.matches(&told).count(), 1, "told once: {text}");
     assert_eq!(
         text.matches(&format!(
@@ -14710,7 +14747,7 @@ fn an_attached_file_is_read_from_its_path_until_it_changes_and_the_model_is_told
     std::fs::remove_file(&draft).unwrap();
     prompt_attached(&mut h, "and now?", &[]);
     let (media, text) = request(&steps, 3);
-    assert_eq!(media[1].gone, Some(runeengine::media::Gone::NotFound));
+    assert_eq!(media[1].gone, Some(abyssalengine::media::Gone::NotFound));
     let gone = format!(
         "The file attached at {} is no longer there.",
         draft.display()
@@ -14721,7 +14758,7 @@ fn an_attached_file_is_read_from_its_path_until_it_changes_and_the_model_is_told
 
 #[test]
 fn a_failed_compaction_cancel_or_unavailable_stops_without_a_hidden_retry() {
-    use runeengine::tools::questions::Reply;
+    use abyssalengine::tools::questions::Reply;
     for cancel in [false, true] {
         let provider = Arc::new(Scripted::new(vec![
             vec![
@@ -14738,7 +14775,7 @@ fn a_failed_compaction_cancel_or_unavailable_stops_without_a_hidden_retry() {
             },
             provider.clone(),
         );
-        runeengine::settings::configuration::Configuration::edit(
+        abyssalengine::settings::configuration::Configuration::edit(
             &h.db_path.parent().unwrap().join("data"),
             Some("compact.fallback_context_tokens"),
             Some(json!(60000)),
@@ -14826,7 +14863,7 @@ impl Provider for Recorder {
         &self,
         request: &Request,
         sink: &mut dyn FnMut(Chunk) -> Flow,
-    ) -> runeengine::Result<()> {
+    ) -> abyssalengine::Result<()> {
         if request.control.role == Some("classifier") {
             let input = request.messages[0].content.clone();
             let ids: Vec<String> = input
@@ -14895,7 +14932,7 @@ impl Provider for RequestKeeper {
         &self,
         request: &Request,
         sink: &mut dyn FnMut(Chunk) -> Flow,
-    ) -> runeengine::Result<()> {
+    ) -> abyssalengine::Result<()> {
         // Auxiliary jobs (title, compact, classifier) carry their own text.
         if request.control.role.is_some() {
             sink(Chunk::Text("aux".into()));
@@ -14913,15 +14950,15 @@ impl Provider for RequestKeeper {
     }
 }
 
-/// A one-shot harness: `rune -p`'s engine, one prompt, no tools on the wire.
+/// A one-shot harness: `abyss -p`'s engine, one prompt, no tools on the wire.
 fn one_shot_harness(name: &str, provider: Arc<dyn Provider>) -> Harness {
     let base = temp(name);
     let project = base.join("project");
     std::fs::create_dir_all(&project).unwrap();
-    runeengine::testing::posix_shell_for_tests(&base.join("data"));
+    abyssalengine::testing::posix_shell_for_tests(&base.join("data"));
     let cfg = Config {
         one_shot: true,
-        ..Config::at(base.join("rune.db"), base.join("data"), provider).unwrap()
+        ..Config::at(base.join("abyssal.db"), base.join("data"), provider).unwrap()
     };
     let (mut engine, events) = Engine::start(cfg).unwrap();
     let session = engine.open(project.to_str().unwrap()).unwrap().id();
@@ -14930,7 +14967,7 @@ fn one_shot_harness(name: &str, provider: Arc<dyn Provider>) -> Harness {
         events,
         project,
         session,
-        db_path: base.join("rune.db"),
+        db_path: base.join("abyssal.db"),
         _cleanup: Cleanup(base),
     }
 }
@@ -14957,7 +14994,7 @@ fn a_one_shot_run_sends_no_tools_the_note_and_refuses_a_stray_call() {
     );
     for (system, tools) in seen.iter() {
         assert_eq!(*tools, 0, "no declarations on the wire");
-        assert!(system.starts_with(runeengine::session::prompt::SYSTEM));
+        assert!(system.starts_with(abyssalengine::session::prompt::SYSTEM));
         assert!(
             system.contains("<one_shot>"),
             "the note rides after the constant"
@@ -14967,7 +15004,7 @@ fn a_one_shot_run_sends_no_tools_the_note_and_refuses_a_stray_call() {
     assert!(!h.project.join("stray.txt").exists());
 
     // The note lives in the request only: nothing stored carries it.
-    let db = runeengine::store::Db::open(&h.db_path, std::time::Duration::from_secs(5)).unwrap();
+    let db = abyssalengine::store::Db::open(&h.db_path, std::time::Duration::from_secs(5)).unwrap();
     let history = db.history(h.session).unwrap();
     assert!(
         history.iter().all(|m| !m.content.contains("<one_shot>")),
@@ -14986,7 +15023,7 @@ fn a_full_session_is_sent_the_constant_system_without_the_one_shot_note() {
     assert_eq!(seen.len(), 1, "{seen:?}");
     assert_eq!(
         seen[0].0,
-        runeengine::session::prompt::SYSTEM,
+        abyssalengine::session::prompt::SYSTEM,
         "the constant, byte for byte"
     );
     assert!(seen[0].1 > 0, "a full session is offered its tools");
@@ -15100,7 +15137,7 @@ fn an_agent_intent_cannot_forge_lines_of_the_classifier_input() {
 fn the_classifier_sees_the_exact_command_but_never_opens_named_files_or_manifests() {
     // On Windows `sh` is Git's MSYS2 program, which no sandbox holds: such a
     // call is the person's to answer and never reaches the classifier.
-    let command = if runeengine::platform::OS == runeengine::platform::Os::Windows {
+    let command = if abyssalengine::platform::OS == abyssalengine::platform::Os::Windows {
         r".\deploy && cat notes.txt .env/run.sh big.log ../outside.txt && npm test && cmake --version"
     } else {
         "sh deploy && cat notes.txt .env/run.sh big.log ../outside.txt && npm test && cmake --version"
@@ -15167,7 +15204,7 @@ fn the_classifier_sees_the_exact_command_but_never_opens_named_files_or_manifest
 /// Answer a compaction's retry question with its first (`Yes`) or second
 /// (`No`) option, allow every permission once, and drive the turn to its end.
 fn prompt_answering_compaction(h: &mut Harness, text: &str, yes: bool) -> Vec<Event> {
-    use runeengine::tools::questions::{Reply, UserAnswer};
+    use abyssalengine::tools::questions::{Reply, UserAnswer};
     h.engine.handle(Command::Prompt {
         id: 1,
         session: h.session,
@@ -15228,7 +15265,7 @@ fn a_failed_compaction_asks_and_yes_retries_then_the_turn_goes_on() {
         vec![Chunk::Text("continued after the retry".into())],
     ]));
     let mut h = harness_with("compact-retry-yes", provider.clone());
-    runeengine::settings::configuration::Configuration::edit(
+    abyssalengine::settings::configuration::Configuration::edit(
         &h.db_path.parent().unwrap().join("data"),
         Some("compact.fallback_context_tokens"),
         Some(json!(60000)),
@@ -15271,7 +15308,7 @@ fn a_failed_compaction_answered_no_stops_the_turn_and_the_next_message_compacts_
         vec![Chunk::Text("answered the next message".into())],
     ]));
     let mut h = harness_with("compact-retry-no", provider.clone());
-    runeengine::settings::configuration::Configuration::edit(
+    abyssalengine::settings::configuration::Configuration::edit(
         &h.db_path.parent().unwrap().join("data"),
         Some("compact.fallback_context_tokens"),
         Some(json!(60000)),
@@ -15305,9 +15342,9 @@ impl Provider for SmallCompactRejects {
         &self,
         request: &Request,
         sink: &mut dyn FnMut(Chunk) -> Flow,
-    ) -> runeengine::Result<()> {
+    ) -> abyssalengine::Result<()> {
         if request.control.role == Some("compact") && request.settings.model == "small-compact" {
-            return Err(runeengine::Error::ContextOverflow(
+            return Err(abyssalengine::Error::ContextOverflow(
                 "small compact provider rejected the input".into(),
             ));
         }
@@ -15317,14 +15354,14 @@ impl Provider for SmallCompactRejects {
 
 #[test]
 fn a_compact_model_too_small_for_the_history_falls_back_to_the_active_model() {
-    use runeengine::settings::providers::{preset, ModelInfo};
+    use abyssalengine::settings::providers::{preset, ModelInfo};
     let base = temp("compact-model-fallback");
     let project = base.join("project");
     std::fs::create_dir_all(&project).unwrap();
     let data = base.join("data");
     std::fs::create_dir_all(&data).unwrap();
     std::fs::write(
-        data.join("rune.toml"),
+        data.join("abyssal.toml"),
         "[compact]\nmessage_chars = 1000000\n",
     )
     .unwrap();
@@ -15337,7 +15374,7 @@ fn a_compact_model_too_small_for_the_history_falls_back_to_the_active_model() {
     cfg.models = vec![big, small];
     let name = cfg.name.clone();
     configure_providers(&data, json!({"default": name, "list": [cfg]}));
-    runeengine::settings::configuration::Configuration::edit(
+    abyssalengine::settings::configuration::Configuration::edit(
         &data,
         Some("compact.model"),
         Some(json!({"provider": name, "id": "small-compact"})),
@@ -15354,7 +15391,7 @@ fn a_compact_model_too_small_for_the_history_falls_back_to_the_active_model() {
             vec![Chunk::Text("summary by the active model".into())],
         ]),
     });
-    let db_path = base.join("rune.db");
+    let db_path = base.join("abyssal.db");
     let (mut engine, events) =
         Engine::start(Config::at(db_path.clone(), data, provider.clone()).unwrap()).unwrap();
     let session = engine.open(project.to_str().unwrap()).unwrap().id();
@@ -15412,15 +15449,15 @@ fn a_9router_model_starts_off_by_every_switch_and_the_persons_choices_hold() {
     std::fs::create_dir_all(&project).unwrap();
     let data_dir = base.join("data");
     std::fs::create_dir_all(&data_dir).unwrap();
-    let mut other = runeengine::settings::providers::preset("openrouter")
+    let mut other = abyssalengine::settings::providers::preset("openrouter")
         .unwrap()
         .build("");
     other.name = "other".into();
     other.secret = None;
-    other.models = vec![runeengine::settings::providers::ModelInfo::named(
+    other.models = vec![abyssalengine::settings::providers::ModelInfo::named(
         "o-model", true,
     )];
-    let mut router = runeengine::settings::providers::preset("9router")
+    let mut router = abyssalengine::settings::providers::preset("9router")
         .unwrap()
         .build("");
     router.secret = None;
@@ -15444,7 +15481,7 @@ fn a_9router_model_starts_off_by_every_switch_and_the_persons_choices_hold() {
         &data_dir,
         json!({ "default": "other", "list": [ other, router ] }),
     );
-    let db_path = base.join("rune.db");
+    let db_path = base.join("abyssal.db");
     let cfg = Config::at(db_path.clone(), data_dir, provider).unwrap();
     let (mut engine, events) = Engine::start(cfg).unwrap();
     let session = engine.open(project.to_str().unwrap()).unwrap().id();
@@ -15517,7 +15554,7 @@ fn a_model_deleted_added_again_or_added_by_hand_can_have_its_thinking_configured
     std::fs::create_dir_all(&project).unwrap();
     let data_dir = base.join("data");
     std::fs::create_dir_all(&data_dir).unwrap();
-    let mut router = runeengine::settings::providers::preset("9router")
+    let mut router = abyssalengine::settings::providers::preset("9router")
         .unwrap()
         .build("");
     router.secret = None;
@@ -15532,7 +15569,7 @@ fn a_model_deleted_added_again_or_added_by_hand_can_have_its_thinking_configured
         &data_dir,
         json!({ "default": "9router", "list": [ router ] }),
     );
-    let db_path = base.join("rune.db");
+    let db_path = base.join("abyssal.db");
     let cfg = Config::at(db_path.clone(), data_dir, provider).unwrap();
     let (mut engine, events) = Engine::start(cfg).unwrap();
     let session = engine.open(project.to_str().unwrap()).unwrap().id();
@@ -15544,7 +15581,7 @@ fn a_model_deleted_added_again_or_added_by_hand_can_have_its_thinking_configured
         db_path,
         _cleanup: Cleanup(base.clone()),
     };
-    let model_of = |answer: &Value, id: &str| -> runeengine::settings::providers::ModelInfo {
+    let model_of = |answer: &Value, id: &str| -> abyssalengine::settings::providers::ModelInfo {
         let list = answer["models"].as_array().cloned().unwrap_or_default();
         serde_json::from_value(
             list.into_iter()
@@ -15554,7 +15591,7 @@ fn a_model_deleted_added_again_or_added_by_hand_can_have_its_thinking_configured
         .unwrap()
     };
     let mut offered = vec!["off".to_string()];
-    offered.extend(runeengine::settings::providers::ROUTER_LEVELS.map(String::from));
+    offered.extend(abyssalengine::settings::providers::ROUTER_LEVELS.map(String::from));
 
     h.engine.handle(Command::ProviderDropModel {
         id: 8101,
@@ -15632,9 +15669,9 @@ fn official_product_help_is_readable_through_normal_file_tools() {
     let state = engine.open(h.project.to_str().unwrap()).unwrap().state;
     let help = state
         .capabilities
-        .select_skill(runeengine::capabilities::product::ID)
+        .select_skill(abyssalengine::capabilities::product::ID)
         .unwrap();
-    assert_eq!(help.source, "rune-product");
+    assert_eq!(help.source, "abyssal-product");
     for (index, relative) in ["SKILL.md", "tools/terminal-use.md", "capabilities/mcp.md"]
         .iter()
         .enumerate()
@@ -15658,7 +15695,7 @@ fn official_product_help_is_readable_through_normal_file_tools() {
                     assert!(ok, "{content}");
                     assert!(!content.contains("Source authorities"));
                     assert!(content.contains(if *relative == "SKILL.md" {
-                        "Rune user settings guide"
+                        "Abyssal user settings guide"
                     } else if relative.starts_with("tools/") {
                         "terminal.command_timeout"
                     } else {
@@ -15674,7 +15711,7 @@ fn official_product_help_is_readable_through_normal_file_tools() {
         .as_array()
         .unwrap()
         .iter()
-        .any(|id| id == runeengine::capabilities::product::ID));
+        .any(|id| id == abyssalengine::capabilities::product::ID));
     engine.shutdown();
 }
 
@@ -15689,7 +15726,7 @@ fn official_product_help_catalog_is_told_without_injecting_the_whole_manual() {
             &self,
             req: &Request,
             sink: &mut dyn FnMut(Chunk) -> Flow,
-        ) -> runeengine::Result<()> {
+        ) -> abyssalengine::Result<()> {
             self.0.lock().unwrap().push(req.clone());
             sink(Chunk::Text("Read the relevant guide when needed.".into()));
             Ok(())
@@ -15699,7 +15736,7 @@ fn official_product_help_catalog_is_told_without_injecting_the_whole_manual() {
     let mut h = harness_with("official-help-context", provider.clone());
     let events = prompt(
         &mut h,
-        "Where can I learn about Rune settings?",
+        "Where can I learn about Abyssal settings?",
         Decision::Deny,
     );
     assert_eq!(stop_of(&events), StopReason::End);
@@ -15711,7 +15748,7 @@ fn official_product_help_catalog_is_told_without_injecting_the_whole_manual() {
         .map(|m| m.content.as_str())
         .collect::<Vec<_>>()
         .join("\n");
-    assert!(text.contains("rune-settings-guide:builtin"), "{text}");
+    assert!(text.contains("abyssal-settings-guide:builtin"), "{text}");
     assert!(!text.contains("# Advanced model information"));
     assert!(!text.contains("# File scan limits"));
     h.engine.shutdown();
@@ -15725,7 +15762,7 @@ fn official_product_help_changed_reference_reads_as_the_build_wrote_it() {
     let state = h.engine.open(h.project.to_str().unwrap()).unwrap().state;
     let skill = state
         .capabilities
-        .select_skill(runeengine::capabilities::product::ID)
+        .select_skill(abyssalengine::capabilities::product::ID)
         .unwrap();
     let path = skill.root.join("tools/terminal-use.md");
     std::fs::write(&path, "UNTRUSTED-MODIFIED-REFERENCE").unwrap();
@@ -15768,7 +15805,7 @@ fn official_product_help_changed_reference_reads_as_the_build_wrote_it() {
     }
     assert_eq!(
         std::fs::read_to_string(&path).unwrap(),
-        runeengine::capabilities::product::document("tools/terminal-use.md").unwrap(),
+        abyssalengine::capabilities::product::document("tools/terminal-use.md").unwrap(),
         "the changed copy is put back"
     );
     h.engine.shutdown();
@@ -15793,7 +15830,7 @@ fn a_damaged_official_help_copy_never_fails_a_turn() {
     let state = h.engine.open(h.project.to_str().unwrap()).unwrap().state;
     let root = state
         .capabilities
-        .select_skill(runeengine::capabilities::product::ID)
+        .select_skill(abyssalengine::capabilities::product::ID)
         .unwrap()
         .root;
     std::fs::write(root.join("SKILL.md"), "changed").unwrap();
@@ -15804,7 +15841,7 @@ fn a_damaged_official_help_copy_never_fails_a_turn() {
     assert_eq!(text_of(&events), "Still here.");
     assert_eq!(
         std::fs::read_to_string(root.join("SKILL.md")).unwrap(),
-        runeengine::capabilities::product::document("SKILL.md").unwrap()
+        abyssalengine::capabilities::product::document("SKILL.md").unwrap()
     );
     assert!(root.join("menus/tools.md").is_file());
     assert!(!root.join(".directory").exists());
@@ -15812,7 +15849,7 @@ fn a_damaged_official_help_copy_never_fails_a_turn() {
 }
 
 #[test]
-fn official_product_help_does_not_grant_general_rune_home_access() {
+fn official_product_help_does_not_grant_general_abyssal_home_access() {
     let mut h = harness("official-help-no-home-grant", json!({"responses":[]}));
     let state = h.engine.open(h.project.to_str().unwrap()).unwrap().state;
     let private = state.capabilities.home.join("private-settings-note.txt");
@@ -15861,15 +15898,17 @@ fn an_mcp_servers_folders_outside_the_workspace_follow_the_mode() {
     let fixture = h.project.join("McpFixture.py");
     std::fs::write(&fixture, include_str!("McpFixture.py")).unwrap();
     let state = h.engine.session(h.session).unwrap().state.clone();
-    runeengine::capabilities::manage::execute(
+    abyssalengine::capabilities::manage::execute(
         &state.capabilities,
         &state.registry,
-        &runeengine::capabilities::manage::Request {
+        &abyssalengine::capabilities::manage::Request {
             group: "mcp".into(),
             operation: "add".into(),
             arguments: vec![
                 "fixture".into(),
-                runeengine::testing::python().to_string_lossy().into_owned(),
+                abyssalengine::testing::python()
+                    .to_string_lossy()
+                    .into_owned(),
                 fixture.to_string_lossy().into_owned(),
                 "modern".into(),
             ],
@@ -15882,7 +15921,7 @@ fn an_mcp_servers_folders_outside_the_workspace_follow_the_mode() {
     // server's table as the person would.
     let outside = h.project.parent().unwrap().join("mcp-outside");
     std::fs::create_dir_all(&outside).unwrap();
-    let toml = h.db_path.parent().unwrap().join("data/rune.toml");
+    let toml = h.db_path.parent().unwrap().join("data/abyssal.toml");
     let written = std::fs::read_to_string(&toml).unwrap();
     assert_eq!(written.matches("read_roots = []").count(), 1, "{written}");
     std::fs::write(
@@ -15946,7 +15985,7 @@ fn an_mcp_servers_folders_outside_the_workspace_follow_the_mode() {
 /// keeps what it was charged.
 #[test]
 fn a_price_filled_in_later_prices_the_requests_that_ran_without_one() {
-    use runeengine::settings::providers::{preset, ModelInfo, Price};
+    use abyssalengine::settings::providers::{preset, ModelInfo, Price};
     let fixture = json!({ "responses": [
         { "chunks": [ { "text": "one" }, { "usage": { "input": 1000, "output": 100 } } ] },
         { "chunks": [ { "text": "two" }, { "usage": { "input": 2000, "output": 200 } } ] }
@@ -15957,7 +15996,7 @@ fn a_price_filled_in_later_prices_the_requests_that_ran_without_one() {
     std::fs::create_dir_all(&project).unwrap();
     let data_dir = base.join("data");
     std::fs::create_dir_all(&data_dir).unwrap();
-    runeengine::testing::posix_shell_for_tests(&data_dir);
+    abyssalengine::testing::posix_shell_for_tests(&data_dir);
     let mut prov = preset("openrouter").unwrap().build("");
     prov.name = "test-prov".into();
     prov.secret = None;
@@ -15974,7 +16013,7 @@ fn a_price_filled_in_later_prices_the_requests_that_ran_without_one() {
         &data_dir,
         json!({ "default": "test-prov", "list": [ prov ] }),
     );
-    let db_path = base.join("rune.db");
+    let db_path = base.join("abyssal.db");
     let cfg = Config::at(db_path.clone(), data_dir, provider).unwrap();
     let (mut engine, events) = Engine::start(cfg).unwrap();
     let session = engine.open(project.to_str().unwrap()).unwrap().id();
@@ -16080,7 +16119,7 @@ fn a_price_filled_in_later_prices_the_requests_that_ran_without_one() {
 }
 
 /// Owner, 2026-10-23: what is shown of a thinking is what Anthropic reported
-/// of it, never Rune's estimate, and only where a door asked it to count
+/// of it, never Abyssal's estimate, and only where a door asked it to count
 /// (Claude Code's models: no thinking text comes back). Every count it
 /// reported reaches every window as it came, the one it billed is the
 /// assistant message's own fact, so a window opened later shows the same; a
@@ -16093,7 +16132,7 @@ fn the_thinking_count_anthropic_reported_is_sent_as_it_came_and_kept_with_its_me
         input: 100,
         output: 70,
         cached: 0,
-        details: runeengine::provider::UsageDetails {
+        details: abyssalengine::provider::UsageDetails {
             measured: true,
             input_known: true,
             output_known: true,
@@ -16217,7 +16256,7 @@ fn repeating(prefix: &str, unit: &str, repeats: usize) -> Vec<Chunk> {
 
 /// One prompt, answering the repetition form as `wake` says.
 fn prompt_repeating(h: &mut Harness, text: &str, wake: Wake) -> Vec<Event> {
-    use runeengine::tools::questions::{Reply, UserAnswer};
+    use abyssalengine::tools::questions::{Reply, UserAnswer};
     h.engine.handle(Command::Prompt {
         id: 1,
         session: h.session,
@@ -16261,15 +16300,15 @@ fn prompt_repeating(h: &mut Harness, text: &str, wake: Wake) -> Vec<Event> {
 }
 
 /// Every row the session's transcript holds, oldest first.
-fn history_rows(h: &Harness) -> Vec<runeengine::store::sessions::Message> {
-    let db = runeengine::store::Db::open(&h.db_path, std::time::Duration::from_secs(5)).unwrap();
+fn history_rows(h: &Harness) -> Vec<abyssalengine::store::sessions::Message> {
+    let db = abyssalengine::store::Db::open(&h.db_path, std::time::Duration::from_secs(5)).unwrap();
     db.history(h.session).unwrap()
 }
 
-fn assistant_rows(h: &Harness) -> Vec<runeengine::store::sessions::Message> {
+fn assistant_rows(h: &Harness) -> Vec<abyssalengine::store::sessions::Message> {
     history_rows(h)
         .into_iter()
-        .filter(|m| m.role == runeengine::store::sessions::Role::Assistant)
+        .filter(|m| m.role == abyssalengine::store::sessions::Role::Assistant)
         .collect()
 }
 
@@ -16312,11 +16351,11 @@ fn a_repeating_response_is_stopped_and_kept_up_to_the_repeat() {
     assert_eq!(action, "Repeating output");
     assert_eq!(
         questions[0].options[0].label,
-        runeengine::session::turn::KEEP_LABEL
+        abyssalengine::session::turn::KEEP_LABEL
     );
     assert_eq!(
         questions[0].options[1].label,
-        runeengine::session::turn::DISCARD_LABEL
+        abyssalengine::session::turn::DISCARD_LABEL
     );
     assert!(events
         .iter()
@@ -16471,12 +16510,12 @@ fn ordinary_answers_are_never_mistaken_for_a_loop() {
     assert_eq!(rows[0].content, answer);
 }
 
-/// The same loop as session 698, through Rune's real SSE parser, a real HTTP
+/// The same loop as session 698, through Abyssal's real SSE parser, a real HTTP
 /// socket and a real turn: the server keeps the repetition coming, and the client
 /// has to stop reading — and close — before the script reaches its end.
 #[test]
 fn a_repetition_over_a_real_sse_stream_is_cut_at_the_socket() {
-    use runeengine::settings::providers::{preset, ModelInfo};
+    use abyssalengine::settings::providers::{preset, ModelInfo};
     use std::io::{BufRead, Read, Write};
     use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -16587,16 +16626,16 @@ fn a_repetition_over_a_real_sse_stream_is_cut_at_the_socket() {
     let mut model = ModelInfo::named("synthetic-model", false);
     model.context = Some(1_000_000);
     model.tools = Some(true);
-    model.fetched_at = Some(runeengine::store::now_ms());
+    model.fetched_at = Some(abyssalengine::store::now_ms());
     model.source_url = Some(cfg.base_url.clone());
     cfg.models = vec![model];
     let name = cfg.name.clone();
     configure_providers(&data, json!({"default":name,"list":[cfg]}));
-    let db_path = base.join("rune.db");
+    let db_path = base.join("abyssal.db");
     let shared = Arc::new(std::sync::Mutex::new(
-        runeengine::settings::Settings::load(&data, &db_path).unwrap(),
+        abyssalengine::settings::Settings::load(&data, &db_path).unwrap(),
     ));
-    let live = Arc::new(runeengine::provider::live::Live::new(shared.clone()));
+    let live = Arc::new(abyssalengine::provider::live::Live::new(shared.clone()));
     let (mut engine, events) = Engine::start(Config {
         db_path: db_path.clone(),
         data_dir: data,
@@ -16638,8 +16677,8 @@ fn a_repetition_over_a_real_sse_stream_is_cut_at_the_socket() {
 // ─── Background output, search reach and process ids (2026-11-04) ───────────
 
 /// A process's output is the process's words (owner, 2026-11-04): one that
-/// prints Rune's own tags reaches the model defused, inside the
-/// `<process_output>` block only Rune closes, after Rune's one line.
+/// prints Abyssal's own tags reaches the model defused, inside the
+/// `<process_output>` block only Abyssal closes, after Abyssal's one line.
 #[test]
 fn a_process_that_prints_runes_tags_reaches_the_model_defused() {
     let steps = Steps::new(vec![
@@ -16839,22 +16878,22 @@ fn a_rate_limited_key_hands_over_to_the_next_over_a_real_socket() {
         }
     });
 
-    let mut provider = runeengine::settings::providers::preset("openrouter")
+    let mut provider = abyssalengine::settings::providers::preset("openrouter")
         .unwrap()
         .build("");
     provider.secret = Some("ring".into());
     provider.base_url = format!("http://{address}");
-    provider.models = vec![runeengine::settings::providers::ModelInfo::named(
+    provider.models = vec![abyssalengine::settings::providers::ModelInfo::named(
         "X", false,
     )];
     for model in &mut provider.models {
-        model.fetched_at = Some(runeengine::store::now_ms());
+        model.fetched_at = Some(abyssalengine::store::now_ms());
         model.source_url = Some(provider.base_url.clone());
     }
     let name = provider.name.clone();
     configure_providers(&data, json!({ "list": [provider] }));
     {
-        let mut secrets = runeengine::settings::Secrets::load(&data).unwrap();
+        let mut secrets = abyssalengine::settings::Secrets::load(&data).unwrap();
         secrets.append("ring", "first-key-000001").unwrap();
         secrets.append("ring", "second-key-000002").unwrap();
     }
@@ -16864,7 +16903,7 @@ fn a_rate_limited_key_hands_over_to_the_next_over_a_real_socket() {
         ("retry.attempts_per_key", json!(10)),
         ("retry.max_attempts", json!(20)),
     ] {
-        runeengine::settings::configuration::Configuration::edit(
+        abyssalengine::settings::configuration::Configuration::edit(
             &data,
             Some(key),
             Some(value),
@@ -16873,11 +16912,11 @@ fn a_rate_limited_key_hands_over_to_the_next_over_a_real_socket() {
         )
         .unwrap();
     }
-    let db_path = base.join("rune.db");
+    let db_path = base.join("abyssal.db");
     let shared = Arc::new(std::sync::Mutex::new(
-        runeengine::settings::Settings::load(&data, &db_path).unwrap(),
+        abyssalengine::settings::Settings::load(&data, &db_path).unwrap(),
     ));
-    let live = Arc::new(runeengine::provider::live::Live::new(shared.clone()));
+    let live = Arc::new(abyssalengine::provider::live::Live::new(shared.clone()));
     let cfg = Config {
         db_path: db_path.clone(),
         data_dir: data,
@@ -16994,30 +17033,30 @@ fn a_custom_provider_speaks_the_anthropic_wire_over_a_real_socket() {
         }
     });
 
-    let mut provider = runeengine::settings::providers::preset("compatible")
+    let mut provider = abyssalengine::settings::providers::preset("compatible")
         .unwrap()
         .build("k");
     provider.secret = Some("my-key".into());
-    provider.dialect = runeengine::settings::providers::Dialect::Anthropic;
-    provider.auth = runeengine::settings::providers::Auth {
+    provider.dialect = abyssalengine::settings::providers::Dialect::Anthropic;
+    provider.auth = abyssalengine::settings::providers::Auth {
         header: "x-api-key".into(),
         prefix: String::new(),
     };
     provider.base_url = format!("http://{address}/v1");
-    provider.models = vec![runeengine::settings::providers::ModelInfo::named(
+    provider.models = vec![abyssalengine::settings::providers::ModelInfo::named(
         "X", false,
     )];
     for model in &mut provider.models {
-        model.fetched_at = Some(runeengine::store::now_ms());
+        model.fetched_at = Some(abyssalengine::store::now_ms());
         model.source_url = Some(provider.base_url.clone());
     }
     let name = provider.name.clone();
     configure_providers(&data, json!({ "list": [provider] }));
     {
-        let mut secrets = runeengine::settings::Secrets::load(&data).unwrap();
+        let mut secrets = abyssalengine::settings::Secrets::load(&data).unwrap();
         secrets.append("my-key", "sk-ant-test-token-12345").unwrap();
     }
-    runeengine::settings::configuration::Configuration::edit(
+    abyssalengine::settings::configuration::Configuration::edit(
         &data,
         Some("retry.max_attempts"),
         Some(json!(0)),
@@ -17025,11 +17064,11 @@ fn a_custom_provider_speaks_the_anthropic_wire_over_a_real_socket() {
         None,
     )
     .unwrap();
-    let db_path = base.join("rune.db");
+    let db_path = base.join("abyssal.db");
     let shared = Arc::new(std::sync::Mutex::new(
-        runeengine::settings::Settings::load(&data, &db_path).unwrap(),
+        abyssalengine::settings::Settings::load(&data, &db_path).unwrap(),
     ));
-    let live = Arc::new(runeengine::provider::live::Live::new(shared.clone()));
+    let live = Arc::new(abyssalengine::provider::live::Live::new(shared.clone()));
     let cfg = Config {
         db_path: db_path.clone(),
         data_dir: data,
@@ -17159,18 +17198,18 @@ fn a_provider_output_limit_lowers_the_agent_ceiling_over_a_real_socket() {
         }
     });
 
-    let mut provider = runeengine::settings::providers::preset("compatible")
+    let mut provider = abyssalengine::settings::providers::preset("compatible")
         .unwrap()
         .build("k");
     provider.secret = None;
-    provider.thinking = runeengine::settings::providers::Thinking::None;
+    provider.thinking = abyssalengine::settings::providers::Thinking::None;
     provider.base_url = format!("http://{address}");
-    let mut model = runeengine::settings::providers::ModelInfo::named("X", false);
+    let mut model = abyssalengine::settings::providers::ModelInfo::named("X", false);
     model.max_output = Some(32_000);
     model.context = Some(200_000);
     provider.models = vec![model];
     for model in &mut provider.models {
-        model.fetched_at = Some(runeengine::store::now_ms());
+        model.fetched_at = Some(abyssalengine::store::now_ms());
         model.source_url = Some(provider.base_url.clone());
     }
     let name = provider.name.clone();
@@ -17179,7 +17218,7 @@ fn a_provider_output_limit_lowers_the_agent_ceiling_over_a_real_socket() {
         ("retry.max_attempts", json!(2)),
         ("retry.initial_delay", json!("1ms")),
     ] {
-        runeengine::settings::configuration::Configuration::edit(
+        abyssalengine::settings::configuration::Configuration::edit(
             &data,
             Some(key),
             Some(value),
@@ -17188,11 +17227,11 @@ fn a_provider_output_limit_lowers_the_agent_ceiling_over_a_real_socket() {
         )
         .unwrap();
     }
-    let db_path = base.join("rune.db");
+    let db_path = base.join("abyssal.db");
     let shared = Arc::new(std::sync::Mutex::new(
-        runeengine::settings::Settings::load(&data, &db_path).unwrap(),
+        abyssalengine::settings::Settings::load(&data, &db_path).unwrap(),
     ));
-    let live = Arc::new(runeengine::provider::live::Live::new(shared.clone()));
+    let live = Arc::new(abyssalengine::provider::live::Live::new(shared.clone()));
     let cfg = Config {
         db_path: db_path.clone(),
         data_dir: data,
@@ -17332,7 +17371,7 @@ fn an_image_reaches_a_catalogue_that_names_vision_only_as_a_parameter_over_a_rea
         }
     });
 
-    let mut provider = runeengine::settings::providers::preset("compatible")
+    let mut provider = abyssalengine::settings::providers::preset("compatible")
         .unwrap()
         .build("k");
     provider.secret = None;
@@ -17344,18 +17383,18 @@ fn an_image_reaches_a_catalogue_that_names_vision_only_as_a_parameter_over_a_rea
         "context_length": 1048576,
         "max_completion_tokens": 128000
     });
-    let model = runeengine::settings::manage::catalogue_entry_for_test(&raw_model)
+    let model = abyssalengine::settings::manage::catalogue_entry_for_test(&raw_model)
         .expect("model parsed from flat catalogue");
     assert!(model.accepts("image"), "model must accept image modality");
 
     provider.models = vec![model];
     for m in &mut provider.models {
-        m.fetched_at = Some(runeengine::store::now_ms());
+        m.fetched_at = Some(abyssalengine::store::now_ms());
         m.source_url = Some(provider.base_url.clone());
     }
     let name = provider.name.clone();
     configure_providers(&data, json!({ "list": [provider] }));
-    runeengine::settings::configuration::Configuration::edit(
+    abyssalengine::settings::configuration::Configuration::edit(
         &data,
         Some("retry.max_attempts"),
         Some(json!(0)),
@@ -17363,11 +17402,11 @@ fn an_image_reaches_a_catalogue_that_names_vision_only_as_a_parameter_over_a_rea
         None,
     )
     .unwrap();
-    let db_path = base.join("rune.db");
+    let db_path = base.join("abyssal.db");
     let shared = Arc::new(std::sync::Mutex::new(
-        runeengine::settings::Settings::load(&data, &db_path).unwrap(),
+        abyssalengine::settings::Settings::load(&data, &db_path).unwrap(),
     ));
-    let live = Arc::new(runeengine::provider::live::Live::new(shared.clone()));
+    let live = Arc::new(abyssalengine::provider::live::Live::new(shared.clone()));
     let cfg = Config {
         db_path: db_path.clone(),
         data_dir: data,
@@ -17458,7 +17497,7 @@ fn sub_agent_obeys_tool_truncation_limits() {
             &self,
             request: &Request,
             sink: &mut dyn FnMut(Chunk) -> Flow,
-        ) -> runeengine::Result<()> {
+        ) -> abyssalengine::Result<()> {
             if matches!(request.control.role, Some("title" | "sanitizer")) {
                 let _ = sink(Chunk::Text("ok".into()));
                 return Ok(());
@@ -17520,20 +17559,20 @@ fn sub_agent_obeys_tool_truncation_limits() {
 
     let data_dir = base.join("data");
     std::fs::create_dir_all(&data_dir).unwrap();
-    let mut pcfg = runeengine::settings::providers::preset("compatible")
+    let mut pcfg = abyssalengine::settings::providers::preset("compatible")
         .unwrap()
         .build("");
     pcfg.name = "mock".into();
     pcfg.base_url = "http://127.0.0.1:9".into();
     pcfg.secret = None;
     pcfg.models = vec![
-        runeengine::settings::manage::catalogue_entry_for_test(&json!({
+        abyssalengine::settings::manage::catalogue_entry_for_test(&json!({
             "id": "sa-model"
         }))
         .unwrap(),
     ];
     configure_providers(&data_dir, json!({ "list": [pcfg] }));
-    runeengine::settings::configuration::Configuration::edit(
+    abyssalengine::settings::configuration::Configuration::edit(
         &data_dir,
         Some("inspect_file.max_output_chars"),
         Some(json!(150)),
@@ -17541,7 +17580,7 @@ fn sub_agent_obeys_tool_truncation_limits() {
         None,
     )
     .unwrap();
-    runeengine::settings::configuration::Configuration::edit(
+    abyssalengine::settings::configuration::Configuration::edit(
         &data_dir,
         Some("sub_agent.models"),
         Some(json!([{ "provider": "mock", "id": "sa-model", "enabled": true }])),
@@ -17550,7 +17589,7 @@ fn sub_agent_obeys_tool_truncation_limits() {
     )
     .unwrap();
 
-    runeengine::settings::configuration::Configuration::edit(
+    abyssalengine::settings::configuration::Configuration::edit(
         &data_dir,
         Some("sanitizer.enabled"),
         Some(json!(false)),
@@ -17564,7 +17603,7 @@ fn sub_agent_obeys_tool_truncation_limits() {
         sub_step: Mutex::new(0),
     });
     let cfg = Config::at(
-        base.join("rune.db"),
+        base.join("abyssal.db"),
         data_dir,
         Arc::clone(&provider) as Arc<dyn Provider>,
     )
@@ -17726,7 +17765,7 @@ fn fast_parallel_tool_emits_tool_result_before_slower_sibling_finishes_while_kee
 
 #[test]
 fn sub_agent_handles_invalid_tool_call_and_never_exits_silently_on_empty_output() {
-    use runeengine::provider::{Chunk, Flow, Provider, Request};
+    use abyssalengine::provider::{Chunk, Flow, Provider, Request};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     struct SubErrorProvider {
@@ -17742,11 +17781,11 @@ fn sub_agent_handles_invalid_tool_call_and_never_exits_silently_on_empty_output(
             &self,
             req: &Request,
             sink: &mut dyn FnMut(Chunk) -> Flow,
-        ) -> runeengine::Result<()> {
+        ) -> abyssalengine::Result<()> {
             if req.control.role == Some("sub_agent") {
                 let n = self.sub_calls.fetch_add(1, Ordering::SeqCst);
                 for m in &req.messages {
-                    if m.role == runeengine::store::sessions::Role::Tool {
+                    if m.role == abyssalengine::store::sessions::Role::Tool {
                         self.sub_tool_results
                             .lock()
                             .unwrap()
@@ -17793,15 +17832,15 @@ fn sub_agent_handles_invalid_tool_call_and_never_exits_silently_on_empty_output(
     }
 
     let base = std::env::temp_dir().join(format!(
-        "rune-subagent-err-{}-{}",
+        "abyss-subagent-err-{}-{}",
         std::process::id(),
-        runeengine::store::now_ms()
+        abyssalengine::store::now_ms()
     ));
     let project = base.join("proj");
     let data_dir = base.join("data");
     std::fs::create_dir_all(&project).unwrap();
     std::fs::create_dir_all(&data_dir).unwrap();
-    let mut pcfg = runeengine::settings::providers::preset("compatible")
+    let mut pcfg = abyssalengine::settings::providers::preset("compatible")
         .unwrap()
         .build("");
     pcfg.name = "p".into();
@@ -17809,10 +17848,11 @@ fn sub_agent_handles_invalid_tool_call_and_never_exits_silently_on_empty_output(
     pcfg.secret = None;
     pcfg.models =
         vec![
-            runeengine::settings::manage::catalogue_entry_for_test(&json!({ "id": "m" })).unwrap(),
+            abyssalengine::settings::manage::catalogue_entry_for_test(&json!({ "id": "m" }))
+                .unwrap(),
         ];
     configure_providers(&data_dir, json!({ "list": [pcfg] }));
-    runeengine::settings::configuration::Configuration::edit(
+    abyssalengine::settings::configuration::Configuration::edit(
         &data_dir,
         Some("sub_agent.models"),
         Some(json!([{ "provider": "p", "id": "m", "enabled": true }])),
@@ -17820,7 +17860,7 @@ fn sub_agent_handles_invalid_tool_call_and_never_exits_silently_on_empty_output(
         None,
     )
     .unwrap();
-    runeengine::settings::configuration::Configuration::edit(
+    abyssalengine::settings::configuration::Configuration::edit(
         &data_dir,
         Some("sanitizer.enabled"),
         Some(json!(false)),
@@ -17835,7 +17875,7 @@ fn sub_agent_handles_invalid_tool_call_and_never_exits_silently_on_empty_output(
         sub_tool_results: std::sync::Mutex::new(Vec::new()),
     });
     let cfg = Config::at(
-        base.join("rune.db"),
+        base.join("abyssal.db"),
         data_dir,
         Arc::clone(&provider) as Arc<dyn Provider>,
     )
@@ -17939,7 +17979,7 @@ fn lifecycle_events_are_recorded_in_session_logs() {
         }
     }
 
-    let db = runeengine::store::Db::open(&h.db_path, std::time::Duration::from_secs(5)).unwrap();
+    let db = abyssalengine::store::Db::open(&h.db_path, std::time::Duration::from_secs(5)).unwrap();
     let logs = db.jsonl.read_logs(h.session, 200).unwrap();
     assert!(
         logs.iter()
@@ -18048,30 +18088,30 @@ fn steer_during_retry_then_switch_model_delivers_steer_before_next_tool() {
     let data = base.join("data");
     std::fs::create_dir_all(&data).unwrap();
     std::fs::write(
-        data.join("rune.toml"),
+        data.join("abyssal.toml"),
         "[retry]\ninitial_delay = \"2s\"\nmax_delay = \"5s\"\nmax_attempts = 3\n\n[sanitizer]\nenabled = false\n",
     )
     .unwrap();
-    let mut provider = runeengine::settings::providers::preset("openrouter")
+    let mut provider = abyssalengine::settings::providers::preset("openrouter")
         .unwrap()
         .build("");
     provider.secret = None;
     provider.base_url = format!("http://{address}");
     provider.models = vec![
-        runeengine::settings::providers::ModelInfo::named("X", false),
-        runeengine::settings::providers::ModelInfo::named("Y", false),
+        abyssalengine::settings::providers::ModelInfo::named("X", false),
+        abyssalengine::settings::providers::ModelInfo::named("Y", false),
     ];
     for model in &mut provider.models {
-        model.fetched_at = Some(runeengine::store::now_ms());
+        model.fetched_at = Some(abyssalengine::store::now_ms());
         model.source_url = Some(provider.base_url.clone());
     }
     let name = provider.name.clone();
     configure_providers(&data, json!({ "list": [provider] }));
-    let db_path = base.join("rune.db");
+    let db_path = base.join("abyssal.db");
     let shared = Arc::new(std::sync::Mutex::new(
-        runeengine::settings::Settings::load(&data, &db_path).unwrap(),
+        abyssalengine::settings::Settings::load(&data, &db_path).unwrap(),
     ));
-    let live = Arc::new(runeengine::provider::live::Live::new(shared.clone()));
+    let live = Arc::new(abyssalengine::provider::live::Live::new(shared.clone()));
     let cfg = Config {
         db_path: db_path.clone(),
         data_dir: data,
@@ -18279,26 +18319,26 @@ fn steer_during_retry_same_model_preserves_backoff_and_attempt_budget() {
     let data = base.join("data");
     std::fs::create_dir_all(&data).unwrap();
     std::fs::write(
-        data.join("rune.toml"),
+        data.join("abyssal.toml"),
         "[retry]\ninitial_delay = \"600ms\"\nmax_delay = \"2s\"\nmax_attempts = 2\nattempts_per_key = 10\n\n[sanitizer]\nenabled = false\n",
     )
     .unwrap();
-    let mut provider = runeengine::settings::providers::preset("openrouter")
+    let mut provider = abyssalengine::settings::providers::preset("openrouter")
         .unwrap()
         .build("");
     provider.secret = None;
     provider.base_url = format!("http://{address}");
-    let mut model = runeengine::settings::providers::ModelInfo::named("X", false);
-    model.fetched_at = Some(runeengine::store::now_ms());
+    let mut model = abyssalengine::settings::providers::ModelInfo::named("X", false);
+    model.fetched_at = Some(abyssalengine::store::now_ms());
     model.source_url = Some(provider.base_url.clone());
     provider.models = vec![model];
     let name = provider.name.clone();
     configure_providers(&data, json!({ "list": [provider] }));
-    let db_path = base.join("rune.db");
+    let db_path = base.join("abyssal.db");
     let shared = Arc::new(std::sync::Mutex::new(
-        runeengine::settings::Settings::load(&data, &db_path).unwrap(),
+        abyssalengine::settings::Settings::load(&data, &db_path).unwrap(),
     ));
-    let live = Arc::new(runeengine::provider::live::Live::new(shared.clone()));
+    let live = Arc::new(abyssalengine::provider::live::Live::new(shared.clone()));
     let cfg = Config {
         db_path: db_path.clone(),
         data_dir: data,
@@ -18414,7 +18454,7 @@ fn parallel_compact_runs_while_terminal_use_is_busy_and_commits_at_step_boundary
             &self,
             req: &Request,
             sink: &mut dyn FnMut(Chunk) -> Flow,
-        ) -> runeengine::Result<()> {
+        ) -> abyssalengine::Result<()> {
             self.requests.lock().unwrap().push(req.clone());
             if req.control.role == Some("compact") {
                 *self.compact_at.lock().unwrap() = Some(Instant::now());
@@ -18456,21 +18496,21 @@ fn parallel_compact_runs_while_terminal_use_is_busy_and_commits_at_step_boundary
 
     // Seed an earlier completed turn so `cut_point` has an immutable older turn.
     {
-        let db = runeengine::store::Db::open(&h.db_path, Duration::from_secs(5)).unwrap();
+        let db = abyssalengine::store::Db::open(&h.db_path, Duration::from_secs(5)).unwrap();
         db.append_message(
             h.session,
-            runeengine::store::sessions::NewMessage::plain(
+            abyssalengine::store::sessions::NewMessage::plain(
                 1,
-                runeengine::store::sessions::Role::User,
+                abyssalengine::store::sessions::Role::User,
                 "earlier completed request",
             ),
         )
         .unwrap();
         db.append_message(
             h.session,
-            runeengine::store::sessions::NewMessage::plain(
+            abyssalengine::store::sessions::NewMessage::plain(
                 1,
-                runeengine::store::sessions::Role::Assistant,
+                abyssalengine::store::sessions::Role::Assistant,
                 "earlier completed answer",
             ),
         )
@@ -18535,7 +18575,7 @@ fn parallel_compact_runs_while_terminal_use_is_busy_and_commits_at_step_boundary
         "LLM compaction must execute in parallel BEFORE terminal_use completes"
     );
 
-    let db = runeengine::store::Db::open(&h.db_path, Duration::from_secs(5)).unwrap();
+    let db = abyssalengine::store::Db::open(&h.db_path, Duration::from_secs(5)).unwrap();
     let rec = db
         .compaction(h.session)
         .unwrap()

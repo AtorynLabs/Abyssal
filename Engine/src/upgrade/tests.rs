@@ -6,14 +6,14 @@ use crate::platform::fixture::Restricted;
 
 pub(super) fn temp(name: &str) -> PathBuf {
     let dir = std::env::temp_dir()
-        .join("rune-test")
+        .join("abyssal-test")
         .join(format!("upgrade-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }
 
-/// A configuration as Rune 0.1.4 wrote and accepted it.
+/// A configuration as Abyssal 0.1.4 wrote and accepted it.
 const OLD_CONFIG: &str = r#"version = 1
 keep_turns = 7 # kept from the very first config
 
@@ -47,7 +47,7 @@ struct OldHome {
     other: PathBuf,
 }
 
-/// A home exactly as Rune 0.1.4 left it: sessions, memory, undo blobs and
+/// A home exactly as Abyssal 0.1.4 left it: sessions, memory, undo blobs and
 /// scratch at the top, keyed by project, its project registry, its archive,
 /// a database at schema 19 and an old configuration.
 fn old_home(name: &str) -> OldHome {
@@ -61,8 +61,9 @@ fn old_home(name: &str) -> OldHome {
     let other = crate::platform::canonical(&other).unwrap();
     std::fs::create_dir_all(&store).unwrap();
     {
-        let db = crate::store::Db::open(&store.join("rune.db"), std::time::Duration::from_secs(5))
-            .unwrap();
+        let db =
+            crate::store::Db::open(&store.join("abyssal.db"), std::time::Duration::from_secs(5))
+                .unwrap();
         db.conn()
             .execute(
                 "INSERT INTO sessions (id, project, title, created_at, updated_at) VALUES (1, ?1, 'one', 1, 1)",
@@ -104,7 +105,7 @@ fn old_home(name: &str) -> OldHome {
     );
     write(store.join("sessions_index.json"), "{}");
     write(store.join("legacy/BeforeSchema19.db"), "old");
-    write(store.join("rune.toml"), OLD_CONFIG);
+    write(store.join("abyssal.toml"), OLD_CONFIG);
     OldHome {
         store,
         project,
@@ -123,7 +124,7 @@ fn tree(dir: &Path) -> BTreeMap<String, Vec<u8>> {
                 .unwrap()
                 .to_string_lossy()
                 .into_owned();
-            if rel == "backups" || rel == "run" || rel.starts_with("rune.db") {
+            if rel == "backups" || rel == "run" || rel.starts_with("abyssal.db") {
                 continue;
             }
             if path.is_dir() {
@@ -140,7 +141,7 @@ fn tree(dir: &Path) -> BTreeMap<String, Vec<u8>> {
 }
 
 fn schema(store: &Path) -> i64 {
-    rusqlite::Connection::open(store.join("rune.db"))
+    rusqlite::Connection::open(store.join("abyssal.db"))
         .unwrap()
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap()
@@ -217,13 +218,13 @@ fn a_home_rune_0_1_4_wrote_is_upgraded_whole() {
         "obsolete/Capabilities",
         "obsolete/sessions_index.json",
         "obsolete/legacy/BeforeSchema19.db",
-        "rune.toml",
+        "abyssal.toml",
         "plan.json",
     ] {
         assert!(backup.join(kept).exists(), "{kept} was not kept");
     }
 
-    let config = std::fs::read_to_string(store.join("rune.toml")).unwrap();
+    let config = std::fs::read_to_string(store.join("abyssal.toml")).unwrap();
     assert!(config.contains("[inspect_file]"), "{config}");
     assert!(!config.contains("inspect_files"), "{config}");
     assert!(
@@ -492,7 +493,7 @@ fn hosts_that_took_this_build_over_together_do_not_wait_for_one_another() {
 fn a_newer_home_is_refused_and_left_alone() {
     let store = temp("newer");
     write_marker(&store, VERSION + 1).unwrap();
-    std::fs::write(store.join("rune.toml"), "version = 1\n").unwrap();
+    std::fs::write(store.join("abyssal.toml"), "version = 1\n").unwrap();
     let before = tree(&store);
     assert!(prepare(&store, &store, &[], &mut |_| {}).is_err());
     assert!(check(&store, &store).is_err());
@@ -508,8 +509,19 @@ fn non_breaking_marker_stays_readable_by_older_readers_and_heals_legacy_marker()
     let raw: serde_json::Value =
         serde_json::from_slice(&std::fs::read(store.join(MARKER)).unwrap()).unwrap();
     assert_eq!(raw["version"], MIN_READER_VERSION);
-    assert_eq!(raw["format"], VERSION);
-    assert_eq!(raw["min_reader"], MIN_READER_VERSION);
+    if VERSION == MIN_READER_VERSION {
+        assert!(
+            raw.get("format").is_none(),
+            "breaking step omits format: {raw}"
+        );
+        assert!(
+            raw.get("min_reader").is_none(),
+            "breaking step omits min_reader: {raw}"
+        );
+    } else {
+        assert_eq!(raw["format"], VERSION);
+        assert_eq!(raw["min_reader"], MIN_READER_VERSION);
+    }
     assert_eq!(state(&store, &store).unwrap(), State::Current);
     assert!(!pending(&store).unwrap());
 
@@ -540,8 +552,13 @@ fn non_breaking_marker_stays_readable_by_older_readers_and_heals_legacy_marker()
     let healed: serde_json::Value =
         serde_json::from_slice(&std::fs::read(store.join(MARKER)).unwrap()).unwrap();
     assert_eq!(healed["version"], MIN_READER_VERSION);
-    assert_eq!(healed["format"], VERSION);
-    assert_eq!(healed["min_reader"], MIN_READER_VERSION);
+    if VERSION == MIN_READER_VERSION {
+        assert!(healed.get("format").is_none());
+        assert!(healed.get("min_reader").is_none());
+    } else {
+        assert_eq!(healed["format"], VERSION);
+        assert_eq!(healed["min_reader"], MIN_READER_VERSION);
+    }
 }
 
 /// The readiness check a running build asks of an installed one changes
@@ -555,7 +572,7 @@ fn the_check_changes_nothing_and_refuses_what_would_fail() {
     assert_eq!(tree(store), before);
 
     std::fs::write(
-        store.join("rune.toml"),
+        store.join("abyssal.toml"),
         format!("{OLD_CONFIG}\n[classifier.typo]\nenable = true\n"),
     )
     .unwrap();
@@ -570,9 +587,9 @@ fn a_current_configuration_is_not_rewritten() {
     assert_eq!(v2::config(&reference).unwrap(), reference);
     assert_eq!(v3::config(&reference).unwrap(), reference);
     let dir = temp("current-config");
-    std::fs::write(dir.join("rune.toml"), &reference).unwrap();
+    std::fs::write(dir.join("abyssal.toml"), &reference).unwrap();
     assert!(!v2::configured_by_version_1(&dir));
-    std::fs::write(dir.join("rune.toml"), OLD_CONFIG).unwrap();
+    std::fs::write(dir.join("abyssal.toml"), OLD_CONFIG).unwrap();
     assert!(v2::configured_by_version_1(&dir));
 }
 
@@ -582,7 +599,7 @@ fn a_current_configuration_is_not_rewritten() {
 fn the_engine_does_not_open_an_old_home() {
     let home = old_home("engine");
     let config = crate::engine::Config::at(
-        home.store.join("rune.db"),
+        home.store.join("abyssal.db"),
         temp("engine-settings"),
         std::sync::Arc::new(crate::provider::scripted::Scripted::new(Vec::new())),
     )
@@ -591,7 +608,7 @@ fn the_engine_does_not_open_an_old_home() {
     assert!(error.to_string().contains("older format"), "{error}");
 }
 
-/// `rune.toml` as Rune 0.1.5 laid it out: the retry step and cap were
+/// `abyssal.toml` as Abyssal 0.1.5 laid it out: the retry step and cap were
 /// engine-internal then, so `[retry]` held only the retry count.
 fn config_0_1_5() -> String {
     let reference = crate::settings::configuration::Configuration::reference();
@@ -623,7 +640,7 @@ fn config_0_1_5() -> String {
 fn home_0_1_5(name: &str) -> PathBuf {
     let store = temp(name);
     write_marker(&store, 2).unwrap();
-    std::fs::write(store.join("rune.toml"), config_0_1_5()).unwrap();
+    std::fs::write(store.join("abyssal.toml"), config_0_1_5()).unwrap();
     std::fs::create_dir_all(store.join("scratch/probe")).unwrap();
     let session = store.join("projects/-w-app/sessions/7");
     std::fs::create_dir_all(&session).unwrap();
@@ -645,7 +662,7 @@ fn home_0_1_5(name: &str) -> PathBuf {
     store
 }
 
-/// Format 2 → 3: the retry curve shows in `rune.toml` with everything the
+/// Format 2 → 3: the retry curve shows in `abyssal.toml` with everything the
 /// person wrote kept, and the stray top-level `scratch/` is set aside, never
 /// deleted.
 #[test]
@@ -711,7 +728,7 @@ fn a_home_rune_0_1_5_wrote_is_upgraded_to_format_3() {
     // The first step that rewrote the configuration kept it as it was.
     let mut saved: Vec<_> = backups
         .iter()
-        .filter(|p| p.join("rune.toml").is_file())
+        .filter(|p| p.join("abyssal.toml").is_file())
         .collect();
     saved.sort_by_key(|p| {
         p.file_name().unwrap().to_string_lossy()[7..]
@@ -722,14 +739,14 @@ fn a_home_rune_0_1_5_wrote_is_upgraded_to_format_3() {
             .unwrap()
     });
     assert_eq!(
-        std::fs::read_to_string(saved[0].join("rune.toml")).unwrap(),
+        std::fs::read_to_string(saved[0].join("abyssal.toml")).unwrap(),
         config_0_1_5(),
         "the configuration as it was is kept"
     );
 
     // The file holds the person's choices and words; the retry step and cap
     // nobody chose follow this build's defaults (owner, 2026-10-14).
-    let config = std::fs::read_to_string(store.join("rune.toml")).unwrap();
+    let config = std::fs::read_to_string(store.join("abyssal.toml")).unwrap();
     assert!(
         config.contains("# The owner's note about retries."),
         "{config}"
@@ -755,7 +772,7 @@ fn a_home_rune_0_1_5_wrote_is_upgraded_to_format_3() {
 fn a_step_3_that_cannot_finish_leaves_the_0_1_5_home_as_it_was() {
     let store = home_0_1_5("v3-undo");
     std::fs::write(
-        store.join("rune.toml"),
+        store.join("abyssal.toml"),
         format!("{}\n[retry.typo]\nenable = true\n", config_0_1_5()),
     )
     .unwrap();
@@ -809,7 +826,7 @@ fn home_0_2_7(name: &str) -> PathBuf {
     let store = temp(name);
     write_marker(&store, 3).unwrap();
     std::fs::write(
-        store.join("rune.toml"),
+        store.join("abyssal.toml"),
         "version = 1\n\n[retry]\nmax_attempts = 5\n",
     )
     .unwrap();
@@ -826,9 +843,9 @@ fn home_0_2_7(name: &str) -> PathBuf {
     store
 }
 
-/// Format 3 → 4: one spelling for what Rune keeps — the composer and the host
+/// Format 3 → 4: one spelling for what Abyssal keeps — the composer and the host
 /// log renamed with their contents as they were, the locks untouched — and the
-/// stall limit shown in `rune.toml` with everything the person wrote kept.
+/// stall limit shown in `abyssal.toml` with everything the person wrote kept.
 #[test]
 fn a_home_rune_0_2_7_wrote_is_upgraded_to_format_4() {
     let store = home_0_2_7("v4");
@@ -897,7 +914,7 @@ fn a_step_4_that_cannot_finish_leaves_the_0_2_7_home_as_it_was() {
     let before = tree(&store);
     // A configuration this build cannot read stops the step after it began.
     std::fs::write(
-        store.join("rune.toml"),
+        store.join("abyssal.toml"),
         "version = 1\n[network\nstream_idle_timeout = \"5m\"\n",
     )
     .unwrap();
@@ -915,7 +932,7 @@ fn a_step_4_that_cannot_finish_leaves_the_0_2_7_home_as_it_was() {
     let _ = before;
 }
 
-/// `drafts.json` as Rune 0.2.9 left it: a window's words, a chosen model, and
+/// `drafts.json` as Abyssal 0.2.9 left it: a window's words, a chosen model, and
 /// the empty tombstones every window closed without a word left behind — the
 /// newest of them after the words.
 const DRAFTS_0_2_9: &str = r#"{
@@ -1029,15 +1046,15 @@ fn a_step_5_undone_puts_the_drafts_back() {
     assert_eq!(state(&store, &store).unwrap(), State::Older(4));
 }
 
-/// A home Rune 0.3.6 left: format 5, its database at schema 20 — a session
+/// A home Abyssal 0.3.6 left: format 5, its database at schema 20 — a session
 /// that changed one file in turn 2 and another in turn 3, the second's
 /// checkpoint already pruned.
 fn home_0_3_6(name: &str) -> PathBuf {
     let store = temp(name);
     write_marker(&store, 5).unwrap();
     std::fs::create_dir_all(store.join("run")).unwrap();
-    let db =
-        crate::store::Db::open(&store.join("rune.db"), std::time::Duration::from_secs(5)).unwrap();
+    let db = crate::store::Db::open(&store.join("abyssal.db"), std::time::Duration::from_secs(5))
+        .unwrap();
     db.conn()
         .execute_batch(
             "ALTER TABLE session_files DROP COLUMN last_at;
@@ -1074,8 +1091,8 @@ fn a_home_rune_0_3_6_wrote_is_upgraded_to_format_6() {
             crate::store::SCHEMA_VERSION
         ))
         .is_file());
-    let db =
-        crate::store::Db::open(&store.join("rune.db"), std::time::Duration::from_secs(5)).unwrap();
+    let db = crate::store::Db::open(&store.join("abyssal.db"), std::time::Duration::from_secs(5))
+        .unwrap();
     let files = db.session_files(1).unwrap();
     assert_eq!(files[0].path, "run.sh");
     assert_eq!(files[0].last_at, Some(1_700_000_000_000));
@@ -1088,14 +1105,14 @@ fn a_home_rune_0_3_6_wrote_is_upgraded_to_format_6() {
     assert_eq!(tree(&store), before);
 }
 
-/// A home Rune 0.3.7 left: format 6, its database at schema 21 — the file
+/// A home Abyssal 0.3.7 left: format 6, its database at schema 21 — the file
 /// ledger without a redo.
 fn home_0_3_7(name: &str) -> PathBuf {
     let store = temp(name);
     write_marker(&store, 6).unwrap();
     std::fs::create_dir_all(store.join("run")).unwrap();
-    let db =
-        crate::store::Db::open(&store.join("rune.db"), std::time::Duration::from_secs(5)).unwrap();
+    let db = crate::store::Db::open(&store.join("abyssal.db"), std::time::Duration::from_secs(5))
+        .unwrap();
     db.conn()
         .execute_batch(
             "ALTER TABLE session_files DROP COLUMN redo_blob;
@@ -1121,8 +1138,8 @@ fn a_home_rune_0_3_7_wrote_is_upgraded_to_format_7() {
     assert_eq!(state(&store, &store).unwrap(), State::Current);
     assert_eq!(schema(&store), crate::store::SCHEMA_VERSION);
     assert!(store.join("backups/BeforeSchema22.db").is_file());
-    let db =
-        crate::store::Db::open(&store.join("rune.db"), std::time::Duration::from_secs(5)).unwrap();
+    let db = crate::store::Db::open(&store.join("abyssal.db"), std::time::Duration::from_secs(5))
+        .unwrap();
     let file = db.session_file(1, "a.rs").unwrap().unwrap();
     assert_eq!(
         (file.last_at, file.redo_at, file.redo_blob),
@@ -1136,7 +1153,7 @@ fn a_home_rune_0_3_7_wrote_is_upgraded_to_format_7() {
 #[test]
 fn a_step_7_that_cannot_finish_leaves_the_0_3_7_home_as_it_was() {
     let store = home_0_3_7("v7-fail");
-    let db = store.join("rune.db");
+    let db = store.join("abyssal.db");
     crate::platform::set_file_mode(&db, 0o444).unwrap();
     let error = prepare(&store, &store, &[], &mut |_| {})
         .unwrap_err()
@@ -1267,7 +1284,7 @@ fn format_8_checks_without_writing_then_backs_up_and_can_restore_the_configurati
     let store = temp("web-tools-v8");
     write_marker(&store, 7).unwrap();
     let old = "[web_search]\ntimeout = \"13s\"\nmax_output_chars = 4321\n";
-    std::fs::write(store.join("rune.toml"), old).unwrap();
+    std::fs::write(store.join("abyssal.toml"), old).unwrap();
     let before = tree(&store);
     check(&store, &store).unwrap();
     assert_eq!(tree(&store), before, "the check changes nothing");
@@ -1291,19 +1308,19 @@ fn format_8_checks_without_writing_then_backs_up_and_can_restore_the_configurati
         })
         .unwrap();
     assert_eq!(
-        std::fs::read_to_string(backup.join("rune.toml")).unwrap(),
+        std::fs::read_to_string(backup.join("abyssal.toml")).unwrap(),
         old
     );
     undo(&store, &store, &backup).unwrap();
     assert_eq!(
-        std::fs::read_to_string(store.join("rune.toml")).unwrap(),
+        std::fs::read_to_string(store.join("abyssal.toml")).unwrap(),
         old
     );
     assert_eq!(state(&store, &store).unwrap(), State::Older(7));
     std::fs::remove_dir_all(store).unwrap();
 }
 
-/// Format 11 (owner, 2026-10-11): the five retired limits leave `rune.toml`
+/// Format 11 (owner, 2026-10-11): the five retired limits leave `abyssal.toml`
 /// however they were written, every other value and comment stays, and the
 /// four limits Settings now shows are written with their defaults. Checked
 /// without a write first; undone to the byte.
@@ -1316,13 +1333,13 @@ fn format_11_retires_five_limits_and_shows_four() {
                [tools]\nmax_actions_per_response = 12 # mine\nmax_parallel = 3\n\
                [scan]\nrespect_ignore = false\nhidden = false\nmax_depth = 9\n\
                [checkpoint]\nkeep_turns = 7\n";
-    std::fs::write(store.join("rune.toml"), old).unwrap();
+    std::fs::write(store.join("abyssal.toml"), old).unwrap();
     let before = tree(&store);
     check(&store, &store).unwrap();
     assert_eq!(tree(&store), before, "the check changes nothing");
     prepare(&store, &store, &[], &mut |_| {}).unwrap();
     assert_eq!(marked(&store).unwrap(), Some(VERSION));
-    let text = std::fs::read_to_string(store.join("rune.toml")).unwrap();
+    let text = std::fs::read_to_string(store.join("abyssal.toml")).unwrap();
     for (_, key) in v11::RETIRED {
         assert!(!text.contains(key), "{key} survived:\n{text}");
     }
@@ -1360,12 +1377,12 @@ fn format_11_retires_five_limits_and_shows_four() {
         })
         .unwrap();
     assert_eq!(
-        std::fs::read_to_string(backup.join("rune.toml")).unwrap(),
+        std::fs::read_to_string(backup.join("abyssal.toml")).unwrap(),
         old
     );
     undo(&store, &store, &backup).unwrap();
     assert_eq!(
-        std::fs::read_to_string(store.join("rune.toml")).unwrap(),
+        std::fs::read_to_string(store.join("abyssal.toml")).unwrap(),
         old
     );
     assert_eq!(state(&store, &store).unwrap(), State::Older(10));
@@ -1399,14 +1416,14 @@ fn format_30_retires_the_refresh_choice_and_keeps_every_other_choice() {
     write_marker(&store, 11).unwrap();
     let old =
         "# owner choice\n[checkpoint]\nrefresh_interval = \"250ms\"\n[retry]\nmax_attempts = 9\n";
-    std::fs::write(store.join("rune.toml"), old).unwrap();
+    std::fs::write(store.join("abyssal.toml"), old).unwrap();
     let before = tree(&store);
     check(&store, &store).unwrap();
     assert_eq!(tree(&store), before);
     prepare(&store, &store, &[], &mut |_| {}).unwrap();
     assert_eq!(marked(&store).unwrap(), Some(VERSION));
     let config = crate::settings::configuration::Configuration::load(&store).unwrap();
-    // The cadence is Rune's own now (owner, 2026-11-08): the retired choice
+    // The cadence is Abyssal's own now (owner, 2026-11-08): the retired choice
     // neither applies nor stays in the file, and the person's other choices are
     // untouched.
     assert_eq!(
@@ -1414,7 +1431,7 @@ fn format_30_retires_the_refresh_choice_and_keeps_every_other_choice() {
         std::time::Duration::from_secs(1)
     );
     assert_eq!(config.number("retry.max_attempts"), 9);
-    let text = std::fs::read_to_string(store.join("rune.toml")).unwrap();
+    let text = std::fs::read_to_string(store.join("abyssal.toml")).unwrap();
     assert!(!text.contains("refresh_interval"), "{text}");
     assert!(text.contains("# owner choice"), "{text}");
     let after = tree(&store);
@@ -1435,7 +1452,7 @@ fn a_format_16_home_with_a_serper_key_keeps_searching_through_serper() {
     let store = temp("v17-serper");
     write_marker(&store, 16).unwrap();
     let old = "# my search\n[web_search]\nendpoint = \"https://proxy.example/serper/search\"\nresults = 5\n";
-    std::fs::write(store.join("rune.toml"), old).unwrap();
+    std::fs::write(store.join("abyssal.toml"), old).unwrap();
     crate::settings::Secrets::load(&store)
         .unwrap()
         .set("serper", "k")
@@ -1453,7 +1470,7 @@ fn a_format_16_home_with_a_serper_key_keeps_searching_through_serper() {
         serper.base_url.as_deref(),
         Some("https://proxy.example/serper")
     );
-    let text = std::fs::read_to_string(store.join("rune.toml")).unwrap();
+    let text = std::fs::read_to_string(store.join("abyssal.toml")).unwrap();
     assert!(
         text.contains("# my search") && !text.contains("endpoint"),
         "{text}"
@@ -1465,13 +1482,13 @@ fn a_format_16_home_with_a_serper_key_keeps_searching_through_serper() {
         .unwrap()
         .path();
     assert_eq!(
-        std::fs::read_to_string(backup.join("rune.toml")).unwrap(),
+        std::fs::read_to_string(backup.join("abyssal.toml")).unwrap(),
         old,
         "the file as it was stays in the backup"
     );
 }
 
-/// A Serper key with no `rune.toml` at all: the step writes an empty file
+/// A Serper key with no `abyssal.toml` at all: the step writes an empty file
 /// first, so an undo — by any build — leaves one every build reads.
 #[test]
 fn a_serper_key_without_a_configuration_is_carried_and_undone_to_an_empty_file() {
@@ -1494,7 +1511,7 @@ fn a_serper_key_without_a_configuration_is_carried_and_undone_to_an_empty_file()
     assert_eq!(services.list.len(), 1);
     undo(&store, &store, &backup).unwrap();
     assert_eq!(
-        std::fs::read_to_string(store.join("rune.toml")).unwrap(),
+        std::fs::read_to_string(store.join("abyssal.toml")).unwrap(),
         ""
     );
     assert_eq!(marked(&store).unwrap(), Some(16));
@@ -1506,7 +1523,11 @@ fn a_serper_key_without_a_configuration_is_carried_and_undone_to_an_empty_file()
 fn a_home_without_a_serper_key_gets_no_connection_and_no_vault() {
     let store = temp("v17-nokey");
     write_marker(&store, 16).unwrap();
-    std::fs::write(store.join("rune.toml"), "[web_search]\ntimeout = \"9s\"\n").unwrap();
+    std::fs::write(
+        store.join("abyssal.toml"),
+        "[web_search]\ntimeout = \"9s\"\n",
+    )
+    .unwrap();
     prepare(&store, &store, &[], &mut |_| {}).unwrap();
     assert!(crate::settings::Services::load(&store)
         .unwrap()
@@ -1525,7 +1546,7 @@ fn a_format_17_home_with_a_route_in_use_passes_the_upgrade_check() {
     let store = temp("v18-check");
     write_marker(&store, 17).unwrap();
     std::fs::write(
-        store.join("rune.toml"),
+        store.join("abyssal.toml"),
         "[[services.list]]\nname = \"9router\"\napi = \"9router\"\n\n\
          [services.list.search]\nadded = 7\nroute = \"ag\"\n",
     )
@@ -1533,7 +1554,7 @@ fn a_format_17_home_with_a_route_in_use_passes_the_upgrade_check() {
     check(&store, &store).expect("ready");
     assert_eq!(marked(&store).unwrap(), Some(17), "a check changes nothing");
     std::fs::write(
-        store.join("rune.toml"),
+        store.join("abyssal.toml"),
         "[[services.list]]\nname = \"9router\"\napi = \"9router\"\n\n\
          [services.list.search]\nadded = 7\n",
     )
@@ -1554,14 +1575,14 @@ fn a_format_17_home_keeps_each_route_in_use_as_its_first_kept_route() {
     let old = "[web_fetch]\ntimeout = \"120s\" # Search request timeout.\n\n\
                [[services.list]]\nname = \"9router\"\napi = \"9router\"\n\n\
                [services.list.search]\nadded = 7\nroute = \"ag\"\n";
-    std::fs::write(store.join("rune.toml"), old).unwrap();
+    std::fs::write(store.join("abyssal.toml"), old).unwrap();
     prepare(&store, &store, &[], &mut |_| {}).unwrap();
     assert_eq!(marked(&store).unwrap(), Some(VERSION));
     let services = crate::settings::Services::load(&store).unwrap();
     let nine = services.get("9router").unwrap();
     assert_eq!(nine.routes.search, ["ag"]);
     assert!(nine.routes.fetch.is_empty());
-    let text = std::fs::read_to_string(store.join("rune.toml")).unwrap();
+    let text = std::fs::read_to_string(store.join("abyssal.toml")).unwrap();
     assert!(text.contains("# Public page request timeout."), "{text}");
     let backup = std::fs::read_dir(store.join("backups"))
         .unwrap()
@@ -1570,7 +1591,7 @@ fn a_format_17_home_keeps_each_route_in_use_as_its_first_kept_route() {
         .unwrap()
         .path();
     assert_eq!(
-        std::fs::read_to_string(backup.join("rune.toml")).unwrap(),
+        std::fs::read_to_string(backup.join("abyssal.toml")).unwrap(),
         old,
         "the file as it was stays in the backup"
     );
@@ -1624,7 +1645,7 @@ fn every_older_format_reaches_this_build() {
         assert!(left.is_empty(), "format {from} left {left:?}");
         crate::settings::configuration::Configuration::load(store)
             .unwrap_or_else(|e| panic!("format {from} configuration: {e}"));
-        crate::store::Db::open(&store.join("rune.db"), std::time::Duration::from_secs(5))
+        crate::store::Db::open(&store.join("abyssal.db"), std::time::Duration::from_secs(5))
             .unwrap_or_else(|e| panic!("format {from} database: {e}"));
         let app = crate::project::find(store, &home.project).expect("its folder");
         assert!(
@@ -1662,7 +1683,7 @@ fn one_damaged_session_never_stops_the_upgrade_of_the_rest() {
         .join("sessions");
     let other_away = Restricted::new(&other, 0o000).unwrap();
     {
-        let db = rusqlite::Connection::open(store.join("rune.db")).unwrap();
+        let db = rusqlite::Connection::open(store.join("abyssal.db")).unwrap();
         db.execute(
             "INSERT INTO promotions (token, session_id, journal) VALUES ('good', 1, '{\"message\":{\"id\":5,\"role\":\"user\"}}'), ('torn', 1, '{\"message\":')",
             [],
@@ -1707,8 +1728,8 @@ fn one_damaged_session_never_stops_the_upgrade_of_the_rest() {
             || crate::platform::OS == crate::platform::Os::Windows,
         "{left:?}"
     );
-    assert!(named(&store.join("rune.db")), "{left:?}");
-    let db = rusqlite::Connection::open(store.join("rune.db")).unwrap();
+    assert!(named(&store.join("abyssal.db")), "{left:?}");
+    let db = rusqlite::Connection::open(store.join("abyssal.db")).unwrap();
     let good_journal: String = db
         .query_row(
             "SELECT journal FROM promotions WHERE token='good'",
@@ -1798,7 +1819,7 @@ fn walk_files(dir: &Path) -> Vec<PathBuf> {
 /// `/bin/bash` was chosen and stays.
 #[test]
 fn the_old_shell_default_follows_the_new_one_but_a_chosen_shell_stays() {
-    // Homes of these formats were written only by Linux builds (Rune ran on
+    // Homes of these formats were written only by Linux builds (Abyssal ran on
     // Linux alone before 0.7.0): `/bin/bash` names no drive on Windows, where
     // no such home exists.
     if crate::platform::OS == crate::platform::Os::Windows {
@@ -1807,7 +1828,7 @@ fn the_old_shell_default_follows_the_new_one_but_a_chosen_shell_stays() {
     let written = temp("shell-written-default");
     write_marker(&written, 15).unwrap();
     std::fs::write(
-        written.join("rune.toml"),
+        written.join("abyssal.toml"),
         "[terminal]\nshell = \"/bin/bash\"\ncommand_timeout = \"90s\"\n",
     )
     .unwrap();
@@ -1819,7 +1840,7 @@ fn the_old_shell_default_follows_the_new_one_but_a_chosen_shell_stays() {
     let chosen = temp("shell-chosen");
     write_marker(&chosen, 19).unwrap();
     std::fs::write(
-        chosen.join("rune.toml"),
+        chosen.join("abyssal.toml"),
         "[terminal]\nshell = \"/bin/bash\"\n",
     )
     .unwrap();
@@ -1855,7 +1876,7 @@ fn a_format_16_home_whose_store_cannot_be_opened_upgrades_and_is_told_about_serp
     assert!(why.contains("Serper"), "{why}");
     assert_eq!(std::fs::read(home.join("secrets.vault")).unwrap(), vault);
     assert!(!home.join("master.key").exists());
-    let config = std::fs::read_to_string(home.join("rune.toml")).unwrap_or_default();
+    let config = std::fs::read_to_string(home.join("abyssal.toml")).unwrap_or_default();
     assert!(!config.contains("serper"), "{config}");
 }
 
@@ -1872,7 +1893,7 @@ fn format_21_folds_a_9router_anthropic_connection_into_the_one_router() {
     let store = &home.store;
     advance(store, 20);
     std::fs::write(
-        store.join("rune.toml"),
+        store.join("abyssal.toml"),
         r#"[title]
 model = { provider = "9router-anthropic", id = "cc/claude-haiku-5-5" }
 
@@ -1904,8 +1925,9 @@ auth = { header = "Authorization", prefix = "Bearer " }
     )
     .unwrap();
     {
-        let db = crate::store::Db::open(&store.join("rune.db"), std::time::Duration::from_secs(5))
-            .unwrap();
+        let db =
+            crate::store::Db::open(&store.join("abyssal.db"), std::time::Duration::from_secs(5))
+                .unwrap();
         let c = db.conn();
         c.execute(
             "UPDATE sessions SET settings=?1 WHERE id=1",
@@ -1954,7 +1976,7 @@ auth = { header = "Authorization", prefix = "Bearer " }
     prepare(store, store, &[], &mut |_| {}).unwrap();
     assert_eq!(state(store, store).unwrap(), State::Current);
 
-    let text = std::fs::read_to_string(store.join("rune.toml")).unwrap();
+    let text = std::fs::read_to_string(store.join("abyssal.toml")).unwrap();
     let config: serde_json::Value = toml_edit::de::from_str(&text).unwrap();
     let list = config["providers"]["list"].as_array().unwrap();
     assert_eq!(list.len(), 1, "{text}");
@@ -1970,8 +1992,8 @@ auth = { header = "Authorization", prefix = "Bearer " }
         .is_none());
     assert!(!text.contains("9router-anthropic"), "{text}");
 
-    let db =
-        crate::store::Db::open(&store.join("rune.db"), std::time::Duration::from_secs(5)).unwrap();
+    let db = crate::store::Db::open(&store.join("abyssal.db"), std::time::Duration::from_secs(5))
+        .unwrap();
     let c = db.conn();
     let settings: String = c
         .query_row("SELECT settings FROM sessions WHERE id=1", [], |r| r.get(0))
@@ -2028,7 +2050,7 @@ fn format_21_turns_a_lone_9router_anthropic_connection_back_to_openai() {
     let store = &home.store;
     advance(store, 20);
     std::fs::write(
-        store.join("rune.toml"),
+        store.join("abyssal.toml"),
         r#"[providers]
 default = "9router-anthropic"
 
@@ -2043,7 +2065,7 @@ auth = { header = "Authorization", prefix = "Bearer " }
     )
     .unwrap();
     prepare(store, store, &[], &mut |_| {}).unwrap();
-    let text = std::fs::read_to_string(store.join("rune.toml")).unwrap();
+    let text = std::fs::read_to_string(store.join("abyssal.toml")).unwrap();
     let config: serde_json::Value = toml_edit::de::from_str(&text).unwrap();
     let list = config["providers"]["list"].as_array().unwrap();
     assert_eq!(list.len(), 1);
@@ -2068,7 +2090,7 @@ fn format_22_keeps_a_thinking_count_only_where_anthropic_counted_it() {
     let store = &home.store;
     advance(store, 21);
     std::fs::write(
-        store.join("rune.toml"),
+        store.join("abyssal.toml"),
         r#"[[providers.list]]
 api = "9router"
 name = "9router"
@@ -2087,8 +2109,9 @@ auth = { header = "x-api-key", prefix = "" }
     )
     .unwrap();
     {
-        let db = crate::store::Db::open(&store.join("rune.db"), std::time::Duration::from_secs(5))
-            .unwrap();
+        let db =
+            crate::store::Db::open(&store.join("abyssal.db"), std::time::Duration::from_secs(5))
+                .unwrap();
         for (provider, id, info) in [
             (
                 "9router",

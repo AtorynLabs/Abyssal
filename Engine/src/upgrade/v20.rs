@@ -1,4 +1,4 @@
-//! Format 20 introduced Rune's official help. It is installed — and replaced
+//! Format 20 introduced Abyssal's official help. It is installed — and replaced
 //! whenever its copy differs from the build — by every process that discovers
 //! skills (`capabilities::product::ensure`), so the capability switch is
 //! honoured and a damaged copy never stops an upgrade or a start (owner,

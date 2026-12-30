@@ -50,17 +50,17 @@ mod tests {
         std::fs::create_dir_all(&backup).unwrap();
         // Nothing to lay out: the file is not rewritten.
         let settled = "# keep my comment\n[ui]\ntheme=\"amber\"\n";
-        std::fs::write(home.join("rune.toml"), settled).unwrap();
+        std::fs::write(home.join("abyssal.toml"), settled).unwrap();
         let mut plan = Plan::default();
         apply(&home, &backup, &mut plan).unwrap();
         assert!(plan.config.is_none());
         assert_eq!(
-            std::fs::read_to_string(home.join("rune.toml")).unwrap(),
+            std::fs::read_to_string(home.join("abyssal.toml")).unwrap(),
             settled
         );
         // Laid out anew: every original byte is in the backup first.
         let original = "# keep my comment\n[ui]\ntheme=\"amber\"\n[classifier]\nenabled=true\n";
-        std::fs::write(home.join("rune.toml"), original).unwrap();
+        std::fs::write(home.join("abyssal.toml"), original).unwrap();
         apply(&home, &backup, &mut plan).unwrap();
         assert_eq!(
             std::fs::read_to_string(plan.config.unwrap()).unwrap(),

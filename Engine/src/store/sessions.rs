@@ -32,7 +32,7 @@ pub enum Role {
     Assistant,
     Tool,
     Error,
-    /// Written by Rune, never by the user: the context a session opens with,
+    /// Written by Abyssal, never by the user: the context a session opens with,
     /// a status update, a background notification. Sent to the model in the
     /// user's turn — no provider has another place for it mid-conversation —
     /// but never read as the user's words: the permission classifier and the
@@ -77,7 +77,7 @@ pub enum ContextKind {
     Memory,
     /// A background task ended.
     Notification,
-    /// The user activated a skill through Rune.
+    /// The user activated a skill through Abyssal.
     Skill,
     /// The user ran a prompt an MCP server offers.
     McpPrompt,
@@ -264,7 +264,7 @@ impl<'a> NewMessage<'a> {
         }
     }
 
-    /// A row Rune writes for the model, of `kind`.
+    /// A row Abyssal writes for the model, of `kind`.
     pub fn context(turn: i64, content: &'a str, meta: ContextMeta) -> NewMessage<'a> {
         NewMessage {
             context: Some(meta),
@@ -1815,9 +1815,9 @@ mod tests {
     }
     #[test]
     fn foreign_engine_lease_survives_list_pruning_and_resume() {
-        let root = std::env::temp_dir().join(format!("RuneLease{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("AbyssalLease{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
-        let path = root.join("rune.db");
+        let path = root.join("abyssal.db");
         let owner = Db::open(&path, std::time::Duration::from_secs(5)).unwrap();
         let first = owner.create_session("/fixture").unwrap();
         owner.lease_session(first.id).unwrap();

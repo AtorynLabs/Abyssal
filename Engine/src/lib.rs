@@ -1,6 +1,6 @@
-//! **Rune** — a local agentic coding engine.
+//! **Abyssal** — a local agentic coding engine.
 //!
-//! One engine, driven by any frontend: `RuneCli` today, `RuneStudio` later. It
+//! One engine, driven by any frontend: `AbyssalCli` today, `AbyssalStudio` later. It
 //! runs entirely on this machine: sessions, undo history, permission grants and
 //! the workspace jail never leave it. The only traffic that exists at all goes
 //! through [`net`] — the model provider the user configured, and the web-search

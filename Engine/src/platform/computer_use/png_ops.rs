@@ -880,7 +880,7 @@ mod tests {
         assert_eq!(decoded, rgba, "pixel-exact lossless roundtrip");
 
         let path = std::env::temp_dir().join(format!(
-            "rune-pure-png-test-{}-{}.png",
+            "abyssal-pure-png-test-{}-{}.png",
             std::process::id(),
             rand::random::<u32>()
         ));

@@ -22,7 +22,7 @@
 
 use std::time::{Duration, Instant};
 
-use runeengine::Command;
+use abyssalengine::Command;
 use serde_json::Value;
 
 use super::ansi::{self, ACCENT, ADDED, FAINT, MUTED, REMOVED, RESET, RULE, TEXT, WARN};
@@ -718,12 +718,12 @@ mod tests {
     /// counts qualify it, so neither may fall off the panel's edge together.
     #[test]
     fn the_diff_title_keeps_the_filename_and_the_counts_within_the_width() {
-        let file = "docs/Current/Studio/Complete/2026-09/12-RuneTerminalBoxBorderGlitchAndViewportTruncationFix.md";
+        let file = "docs/Current/Studio/Complete/2026-09/12-AbyssalTerminalBoxBorderGlitchAndViewportTruncationFix.md";
         let counts = "+180 −12";
         // Wide enough: the filename survives whole beside the counts.
         let wide = ansi::plain(&diff_title(file, counts, 100));
         assert!(
-            wide.contains("12-RuneTerminalBoxBorderGlitchAndViewportTruncationFix.md"),
+            wide.contains("12-AbyssalTerminalBoxBorderGlitchAndViewportTruncationFix.md"),
             "filename kept whole: {wide}"
         );
         assert!(wide.contains("+180 −12"), "counts kept: {wide}");
@@ -883,7 +883,7 @@ mod tests {
                 _ => format!("line {n}\n"),
             })
             .collect();
-        let hunks = serde_json::to_value(runeengine::checkpoint::diff::hunks(
+        let hunks = serde_json::to_value(abyssalengine::checkpoint::diff::hunks(
             &before, &after, 1_000_000, 3,
         ))
         .unwrap();

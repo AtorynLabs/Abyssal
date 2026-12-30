@@ -344,7 +344,7 @@ fn conversation(
                     user_blocks(m, model, prov, is_current, i, &history_allowlist),
                 );
             }
-            // A context row is Rune's, not the user's, but the user's turn is the
+            // A context row is Abyssal's, not the user's, but the user's turn is the
             // only place for text mid-conversation; it joins that turn as a
             // block of its own.
             Role::User | Role::Context => {
@@ -911,7 +911,7 @@ mod tests {
     }
 
     /// Owner, 2026-10-23: what is shown of a thinking is what Anthropic
-    /// reports, never Rune's estimate. The frames below are the ones
+    /// reports, never Abyssal's estimate. The frames below are the ones
     /// `cc/claude-haiku-5-5` streamed through 9router with the door's beta
     /// (signature shortened): each `estimated_tokens` is the tokens thought
     /// since the frame before, the last is `null`, and the usage bills the
@@ -1284,7 +1284,7 @@ mod tests {
     #[test]
     fn mcp_image_is_a_typed_block_inside_the_anthropic_tool_result() {
         let root = std::env::temp_dir()
-            .join("rune-test")
+            .join("abyssal-test")
             .join(format!("anthropic-mcp-media-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         let path = root.join("Image.png");

@@ -12,7 +12,7 @@ pub(super) fn apply(settings: &Path, backup: &Path, plan: &mut Plan) -> Result<(
 pub(super) fn config(text: &str) -> Result<String> {
     let mut document: toml_edit::DocumentMut = text
         .parse()
-        .map_err(|e| Error::invalid(format!("rune.toml: {e}")))?;
+        .map_err(|e| Error::invalid(format!("abyssal.toml: {e}")))?;
     let Some(capabilities) = document
         .get_mut("capabilities")
         .and_then(toml_edit::Item::as_table_like_mut)
@@ -66,7 +66,7 @@ mod tests {
         let home = super::super::tests::temp("context-truth-early-v25");
         super::super::write_marker(&home, 18).unwrap();
         std::fs::write(
-            home.join("rune.toml"),
+            home.join("abyssal.toml"),
             "[capabilities]\ncatalog_tokens = 4096\n[web_search]\nprovider = \"gone\"\n",
         )
         .unwrap();
@@ -81,7 +81,7 @@ mod tests {
         let home = super::super::tests::temp("context-truth-v25");
         super::super::write_marker(&home, 24).unwrap();
         std::fs::write(
-            home.join("rune.toml"),
+            home.join("abyssal.toml"),
             "[capabilities]\ncatalog_tokens = 4096\n",
         )
         .unwrap();
@@ -98,7 +98,7 @@ mod tests {
             super::super::marked(&home).unwrap(),
             Some(super::super::VERSION)
         );
-        assert!(std::fs::read_to_string(home.join("rune.toml"))
+        assert!(std::fs::read_to_string(home.join("abyssal.toml"))
             .unwrap()
             .contains("catalog_bytes = 16384"));
         let _ = std::fs::remove_dir_all(home);

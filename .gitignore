@@ -1,4 +1,4 @@
-# Studio / rune repository (github.com/AtorynLabs/rune). Keep source, tests, assets,
+# Studio / abyss repository (github.com/AtorynLabs/Abyssal). Keep source, tests, assets,
 # Cargo.lock, .cargo/config.toml, and project instructions in Git.
 
 # Rust build output (includes target/test-tmp and audit artifacts).
@@ -21,13 +21,13 @@ venv/
 # Owner-designated local notes and scratch space; never a build input.
 /tmp/
 
-# Rune runtime data does not belong in the source tree.
-# Project skills ARE source: retain .rune/skills/ if added later.
-**/.rune/*
-!**/.rune/skills/
-/rune.toml
-rune.db
-rune.db-*
+# Abyssal runtime data does not belong in the source tree.
+# Project skills ARE source: retain .abyssal/skills/ if added later.
+**/.abyssal/*
+!**/.abyssal/skills/
+/abyssal.toml
+abyssal.db
+abyssal.db-*
 master.key
 secrets.vault
 secrets.lock

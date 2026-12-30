@@ -1,9 +1,9 @@
-//! The command surface: `rune`, and `rune -<command> …`.
+//! The command surface: `abyss`, and `abyss -<command> …`.
 //!
-//! Hand-rolled, keeping the single-dash command style (`rune -provider add`).
+//! Hand-rolled, keeping the single-dash command style (`abyss -provider add`).
 //! Modifiers (`-project`, `-db`, `-read-only`, `--no-color`, `--json`,
-//! `-script`) may appear anywhere. Help is layered: `rune -h` fits one screen,
-//! `rune -<command> -h` explains one command with examples, and `rune -h all`
+//! `-script`) may appear anywhere. Help is layered: `abyss -h` fits one screen,
+//! `abyss -<command> -h` explains one command with examples, and `abyss -h all`
 //! renders the full reference (`USAGE`).
 
 use std::path::PathBuf;
@@ -42,7 +42,7 @@ pub enum Cmd {
         branch: Option<String>,
     },
     Session(Session),
-    /// What Rune keeps for each project, and pruning what belonged to a
+    /// What Abyssal keeps for each project, and pruning what belonged to a
     /// project that no longer exists.
     Storage(Storage),
     /// What the sandbox left on disk, and taking it back.
@@ -69,6 +69,15 @@ pub enum Cmd {
     /// Everything that could be wrong, checked and reported.
     Doctor {
         verbose: bool,
+    },
+    /// Migrate a verified legacy Rune home (`~/.rune`) non-destructively into Abyssal's home.
+    Migrate {
+        from: Option<PathBuf>,
+        check: bool,
+        dry_run: bool,
+        yes: bool,
+        reset: bool,
+        discard: bool,
     },
     /// Internal handover probe: whether this build could take the home over
     /// without changing it.
@@ -101,7 +110,7 @@ pub enum SandboxCmd {
     List,
     /// Take every access entry back (and remove the local sandbox account on Windows).
     Reset,
-    /// Set up Rune's own sandbox account (Windows; nothing elsewhere).
+    /// Set up Abyssal's own sandbox account (Windows; nothing elsewhere).
     Setup,
     /// Internal elevated helper: provision the local sandbox account and write
     /// its private credential file at `path`.
@@ -240,6 +249,7 @@ pub const TOP_COMMANDS: &[&str] = &[
     "-storage",
     "-sandbox",
     "-doctor",
+    "-migrate",
     "-version",
     "-host",
     "-help",
@@ -270,62 +280,64 @@ pub const CONFIG_SUBS: &[&str] = &[
     "show", "check", "defaults", "format", "explain", "set", "reset",
 ];
 
-/// Full plain-text CLI reference (`rune -h all` when piped / `--no-color`, and
+/// Full plain-text CLI reference (`abyss -h all` when piped / `--no-color`, and
 /// the single source parsed by `Website/Server/DocsFacts_test.go`).
 pub const USAGE: &str = "\
-rune — a local coding agent that runs on this machine
+abyss — a local coding CLI that runs on this machine
 
 USAGE
-    rune [dir]                         open the workspace here (or in dir)
-    rune -p \"fix the login bug\"        run one prompt and exit
+    abyss [dir]                         open the workspace here (or in dir)
+    abyss -p \"fix the login bug\"        run one prompt and exit
 
 SESSIONS
-    rune -session [list]               interactive session picker (or list in pipe)
-    rune -resume <id> [-branch <id>]   resume a session by id
-    rune -session rename <id> <title>  rename a session
-    rune -session delete <id>          permanently delete a session (alias: remove, rm)
+    abyss -session [list]               interactive session picker (or list in pipe)
+    abyss -resume <id> [-branch <id>]   resume a session by id
+    abyss -session rename <id> <title>  rename a session
+    abyss -session delete <id>          permanently delete a session (alias: remove, rm)
 
 PROVIDER & MODEL
-    rune -provider list                list connections (models, search, fetch) and presets
-    rune -provider add <name> -key <key> [-preset <p>] [-base <url>] [-model <m>]
-    rune -provider key add <name> <key>   add an API key (alias: key <name> <key>)
-    rune -provider key list <name>     list that provider's keys, masked (alias: keys)
-    rune -provider key rm <name> <n>   remove key number <n> (alias: dropkey)
-    rune -provider new-store --yes     set an unreadable key store aside, start anew
-    rune -provider default <name>      set active default provider
-    rune -provider remove <name>       remove provider configuration (alias: rm, delete)
-    rune -provider test <name>         send a test request to verify it works
-    rune -provider models <name>       query provider for available models
-    rune -provider dryrun <name> [m]   show request payload without sending
-    rune -provider timeout <n> <secs>  call timeout in seconds (`default` to clear)
-    rune -model [list [filter]]        interactive model picker (or list in pipe)
-    rune -model set <id>               set active model for workspace
-    rune -settings                     what is in force for this workspace
-    rune -set <key>=<value>            temperature, top_p, max_output, thinking, …
+    abyss -provider list                list connections (models, search, fetch) and presets
+    abyss -provider add <name> -key <key> [-preset <p>] [-base <url>] [-model <m>]
+    abyss -provider key add <name> <key>   add an API key (alias: key <name> <key>)
+    abyss -provider key list <name>     list that provider's keys, masked (alias: keys)
+    abyss -provider key rm <name> <n>   remove key number <n> (alias: dropkey)
+    abyss -provider new-store --yes     set an unreadable key store aside, start anew
+    abyss -provider default <name>      set active default provider
+    abyss -provider remove <name>       remove provider configuration (alias: rm, delete)
+    abyss -provider test <name>         send a test request to verify it works
+    abyss -provider models <name>       query provider for available models
+    abyss -provider dryrun <name> [m]   show request payload without sending
+    abyss -provider timeout <n> <secs>  call timeout in seconds (`default` to clear)
+    abyss -model [list [filter]]        interactive model picker (or list in pipe)
+    abyss -model set <id>               set active model for workspace
+    abyss -settings                     what is in force for this workspace
+    abyss -set <key>=<value>            temperature, top_p, max_output, thinking, …
 
 CAPABILITIES
-    rune -skills [list|show|install|update|reload] [args]
-    rune -mcp [list|status|add|import|approve|remove|enable|disable|validate|connect|test|disconnect|login|login-status|prompts|prompt|token|secret|reload] [args]
+    abyss -skills [list|show|install|update|reload] [args]
+    abyss -mcp [list|status|add|import|approve|remove|enable|disable|validate|connect|test|disconnect|login|login-status|prompts|prompt|token|secret|reload] [args]
     Add --scope user|project|private-project to configuration changes
 
 STORAGE & SANDBOX
-    rune -storage [list]               every project folder: path, size, sessions
-    rune -storage prune [--dry-run] [--yes]   delete what belonged to projects that are gone
-    rune -sandbox [list]               sandbox status (or Windows access entries)
-    rune -sandbox reset                take every Windows sandbox entry back
-    rune -sandbox setup                set up Rune's own sandbox account (Windows only)
+    abyss -storage [list]               every project folder: path, size, sessions
+    abyss -storage prune [--dry-run] [--yes]   delete what belonged to projects that are gone
+    abyss -sandbox [list]               sandbox status (or Windows access entries)
+    abyss -sandbox reset                take every Windows sandbox entry back
+    abyss -sandbox setup                set up Abyssal's own sandbox account (Windows only)
 
 TOOLS, CONFIG & DIAGNOSTICS
-    rune -tools [<name>]               tools the agent is offered (or full text of one)
-    rune -config [show|check|defaults]   inspect or validate rune.toml
-    rune -config set <key> <value>     edit one global setting
-    rune -config reset <key>           restore default/inheritance
-    rune -config explain <key>         explain an effective setting
-    rune -config format                expand grouped settings without losing values
-    rune -doctor [-v]                  check keys, sandbox and connectivity (-v for all)
-    rune -host                         line-delimited JSON, for a GUI frontend
-    rune -version [--check-update]     show version, platform, commit (and update status)
-    rune -help [all]                   compact help, -<command> -h, or full reference
+    abyss -tools [<name>]               tools available (or full text of one)
+    abyss -config [show|check|defaults]   inspect or validate abyssal.toml
+    abyss -config set <key> <value>     edit one global setting
+    abyss -config reset <key>           restore default/inheritance
+    abyss -config explain <key>         explain an effective setting
+    abyss -config format                expand grouped settings without losing values
+    abyss -doctor [-v]                  check keys, sandbox and connectivity (-v for all)
+    abyss -migrate [--from <path>] [--check] [--dry-run] [--yes] [--reset] [--discard] [--json]
+                                        copy legacy Rune data into Abyssal without modifying it
+    abyss -host                         line-delimited JSON, for a GUI frontend
+    abyss -version [--check-update]     show version, platform, commit (and update status)
+    abyss -help [all]                   compact help, -<command> -h, or full reference
 
 GLOBAL FLAGS (ANYWHERE)
     -project <dir>                     act on this workspace
@@ -356,6 +368,7 @@ fn canonical_topic(raw: &str) -> String {
         "storage" => "storage",
         "sandbox" => "sandbox",
         "doctor" => "doctor",
+        "migrate" => "migrate",
         "version" | "v" => "version",
         "host" => "host",
         "all" => "all",
@@ -396,7 +409,7 @@ pub fn parse(argv: &[String]) -> Result<Args, Box<ParseError>> {
                     "missing value",
                     name,
                     Some(&format!("{name} <value>")),
-                    Some("rune -h"),
+                    Some("abyss -h"),
                     no_color_hint,
                 ))
             })
@@ -415,7 +428,7 @@ pub fn parse(argv: &[String]) -> Result<Args, Box<ParseError>> {
             "-json" | "--json" => out.json = true,
             "-script" | "--script" => out.script = Some(PathBuf::from(value("-script", &mut i)?)),
             "-yes" | "--yes" | "-y" => {
-                if matches!(cmd, Some("provider" | "providers" | "storage")) {
+                if matches!(cmd, Some("provider" | "providers" | "storage" | "migrate")) {
                     yes = true;
                     if matches!(cmd, Some("provider" | "providers")) {
                         words.push("--yes");
@@ -425,7 +438,7 @@ pub fn parse(argv: &[String]) -> Result<Args, Box<ParseError>> {
                 }
             }
             "-dry-run" | "--dry-run" => {
-                if cmd == Some("storage") {
+                if matches!(cmd, Some("storage" | "migrate")) {
                     dry_run = true;
                 } else {
                     words.push(a);
@@ -444,7 +457,7 @@ pub fn parse(argv: &[String]) -> Result<Args, Box<ParseError>> {
             "-h" | "-help" | "--help"
                 if !matches!(cmd, Some("p" | "prompt")) || words.is_empty() =>
             {
-                // Keep reading only when `-h` precedes `all` (e.g. `rune -h all`).
+                // Keep reading only when `-h` precedes `all` (e.g. `abyss -h all`).
                 if cmd.is_none() {
                     let topic = argv
                         .get(i + 1)
@@ -455,7 +468,7 @@ pub fn parse(argv: &[String]) -> Result<Args, Box<ParseError>> {
                         ..out
                     });
                 }
-                // `rune -<cmd> -h` shows help for that command.
+                // `abyss -<cmd> -h` shows help for that command.
                 return Ok(Args {
                     cmd: Cmd::Help {
                         topic: cmd.map(canonical_topic),
@@ -491,8 +504,8 @@ pub fn parse(argv: &[String]) -> Result<Args, Box<ParseError>> {
                 return Err(Box::new(ParseError::simple(
                     "missing",
                     "prompt",
-                    Some("rune -p \"what to do\""),
-                    Some("rune -p -h"),
+                    Some("abyss -p \"what to do\""),
+                    Some("abyss -p -h"),
                     nc,
                 )));
             }
@@ -505,11 +518,11 @@ pub fn parse(argv: &[String]) -> Result<Args, Box<ParseError>> {
                     &words,
                     0,
                     "session ID",
-                    "rune -detached-host <session>",
+                    "abyss -detached-host <session>",
                     None,
                     nc,
                 )?,
-                "rune -detached-host <session>",
+                "abyss -detached-host <session>",
                 None,
                 nc,
             )?,
@@ -519,8 +532,8 @@ pub fn parse(argv: &[String]) -> Result<Args, Box<ParseError>> {
                 &words,
                 0,
                 "<id>",
-                "rune -resume <id> [-branch <id>]",
-                ("Find an id", "rune -session"),
+                "abyss -resume <id> [-branch <id>]",
+                ("Find an id", "abyss -session"),
                 nc,
             )?;
             let mut branch = None;
@@ -531,8 +544,8 @@ pub fn parse(argv: &[String]) -> Result<Args, Box<ParseError>> {
                         ParseError::simple(
                             "missing",
                             "<branch_id>",
-                            Some("rune -resume <id> -branch <branch_id>"),
-                            Some("rune -resume -h"),
+                            Some("abyss -resume <id> -branch <branch_id>"),
+                            Some("abyss -resume -h"),
                             nc,
                         )
                     })?;
@@ -540,8 +553,8 @@ pub fn parse(argv: &[String]) -> Result<Args, Box<ParseError>> {
                         return Err(Box::new(ParseError::simple(
                             "missing",
                             "<branch_id>",
-                            Some("rune -resume <id> -branch <branch_id>"),
-                            Some("rune -resume -h"),
+                            Some("abyss -resume <id> -branch <branch_id>"),
+                            Some("abyss -resume -h"),
                             nc,
                         )));
                     }
@@ -551,8 +564,8 @@ pub fn parse(argv: &[String]) -> Result<Args, Box<ParseError>> {
                     return Err(Box::new(ParseError::simple(
                         "unexpected argument",
                         words[wi],
-                        Some("rune -resume <id> [-branch <id>]"),
-                        Some("rune -resume -h"),
+                        Some("abyss -resume <id> [-branch <id>]"),
+                        Some("abyss -resume -h"),
                         nc,
                     )));
                 }
@@ -560,8 +573,8 @@ pub fn parse(argv: &[String]) -> Result<Args, Box<ParseError>> {
             Cmd::Resume {
                 session: id(
                     raw,
-                    "rune -resume <id> [-branch <id>]",
-                    Some(("Find an id", "rune -session")),
+                    "abyss -resume <id> [-branch <id>]",
+                    Some(("Find an id", "abyss -session")),
                     nc,
                 )?,
                 branch,
@@ -571,7 +584,15 @@ pub fn parse(argv: &[String]) -> Result<Args, Box<ParseError>> {
         Some("storage") => Cmd::Storage(storage(&words, dry_run, yes, nc)?),
         Some("sandbox") => Cmd::Sandbox(sandbox(&words, nc)?),
         Some("sandbox-runner") => Cmd::SandboxRunner {
-            pipe: need(&words, 0, "<pipe>", "rune -sandbox-runner <pipe>", None, nc)?.to_string(),
+            pipe: need(
+                &words,
+                0,
+                "<pipe>",
+                "abyss -sandbox-runner <pipe>",
+                None,
+                nc,
+            )?
+            .to_string(),
         },
         Some("provider" | "providers") => Cmd::Provider(provider(&words, argv, yes, nc)?),
         Some("model" | "models") => Cmd::Model(model(&words, nc)?),
@@ -581,8 +602,8 @@ pub fn parse(argv: &[String]) -> Result<Args, Box<ParseError>> {
                 ParseError::simple(
                     "expected key=value",
                     if pair.is_empty() { "(empty)" } else { &pair },
-                    Some("rune -set temperature=0.2"),
-                    Some("rune -settings"),
+                    Some("abyss -set temperature=0.2"),
+                    Some("abyss -settings"),
                     nc,
                 )
             })?;
@@ -603,6 +624,52 @@ pub fn parse(argv: &[String]) -> Result<Args, Box<ParseError>> {
             words: words.iter().map(|w| w.to_string()).collect(),
         },
         Some("doctor") => Cmd::Doctor { verbose },
+        Some("migrate") => {
+            let mut from: Option<PathBuf> = None;
+            let mut check = false;
+            let mut reset = false;
+            let mut discard = false;
+            let mut wi = 0;
+            while wi < words.len() {
+                match words[wi] {
+                    "-check" | "--check" => check = true,
+                    "-reset" | "--reset" => reset = true,
+                    "-discard" | "--discard" => discard = true,
+                    "-from" | "--from" => {
+                        if let Some(next) = words.get(wi + 1) {
+                            from = Some(PathBuf::from(next));
+                            wi += 1;
+                        } else {
+                            return Err(Box::new(ParseError::simple(
+                                "missing value for --from",
+                                "--from",
+                                Some("abyss -migrate --from <path> [--check|--dry-run|--yes|--reset|--discard]"),
+                                None,
+                                nc,
+                            )));
+                        }
+                    }
+                    other => {
+                        return Err(Box::new(ParseError::simple(
+                            "unexpected argument",
+                            other,
+                            Some("abyss -migrate [--from <path>] [--check] [--dry-run] [--yes] [--reset] [--discard]"),
+                            None,
+                            nc,
+                        )));
+                    }
+                }
+                wi += 1;
+            }
+            Cmd::Migrate {
+                from,
+                check,
+                dry_run,
+                yes,
+                reset,
+                discard,
+            }
+        }
         Some("upgrade-check") => Cmd::UpgradeCheck,
         Some(other) => {
             let subject = format!("-{other}");
@@ -614,7 +681,7 @@ pub fn parse(argv: &[String]) -> Result<Args, Box<ParseError>> {
                 valid: None,
                 usage: None,
                 extra: None,
-                more: Some("rune -h".into()),
+                more: Some("abyss -h".into()),
                 no_color: nc,
             }));
         }
@@ -649,15 +716,15 @@ fn session(words: &[&str], nc: bool) -> Result<Session, Box<ParseError>> {
                 words,
                 1,
                 "<id>",
-                "rune -session remove <id>",
-                ("Find an id", "rune -session"),
+                "abyss -session remove <id>",
+                ("Find an id", "abyss -session"),
                 nc,
             )?;
             Ok(Session::Delete {
                 id: id(
                     raw,
-                    "rune -session remove <id>",
-                    Some(("Find an id", "rune -session")),
+                    "abyss -session remove <id>",
+                    Some(("Find an id", "abyss -session")),
                     nc,
                 )?,
             })
@@ -667,14 +734,14 @@ fn session(words: &[&str], nc: bool) -> Result<Session, Box<ParseError>> {
                 words,
                 1,
                 "<id>",
-                "rune -session rename <id> <title>",
-                ("Find an id", "rune -session"),
+                "abyss -session rename <id> <title>",
+                ("Find an id", "abyss -session"),
                 nc,
             )?;
             let sid = id(
                 raw,
-                "rune -session rename <id> <title>",
-                Some(("Find an id", "rune -session")),
+                "abyss -session rename <id> <title>",
+                Some(("Find an id", "abyss -session")),
                 nc,
             )?;
             let title = words[2..].join(" ");
@@ -682,8 +749,8 @@ fn session(words: &[&str], nc: bool) -> Result<Session, Box<ParseError>> {
                 return Err(Box::new(ParseError::simple(
                     "missing",
                     "<title>",
-                    Some("rune -session rename <id> <title>"),
-                    Some("rune -session -h"),
+                    Some("abyss -session rename <id> <title>"),
+                    Some("abyss -session -h"),
                     nc,
                 )));
             }
@@ -693,7 +760,7 @@ fn session(words: &[&str], nc: bool) -> Result<Session, Box<ParseError>> {
             "-session",
             other,
             SESSION_SUBS,
-            "rune -session -h",
+            "abyss -session -h",
             nc,
         )),
     }
@@ -712,8 +779,8 @@ fn provider(
                 words,
                 1,
                 "<name>",
-                "rune -provider add <name> -key <key> [-preset <p>] [-base <url>] [-model <m>]",
-                Some("rune -provider -h"),
+                "abyss -provider add <name> -key <key> [-preset <p>] [-base <url>] [-model <m>]",
+                Some("abyss -provider -h"),
                 nc,
             )?
             .to_string();
@@ -731,8 +798,8 @@ fn provider(
                 words,
                 1,
                 "<name>",
-                "rune -provider remove <name>",
-                Some("rune -provider -h"),
+                "abyss -provider remove <name>",
+                Some("abyss -provider -h"),
                 nc,
             )?
             .to_string(),
@@ -742,8 +809,8 @@ fn provider(
                 words,
                 1,
                 "<name>",
-                "rune -provider timeout <name> <seconds|default>",
-                Some("rune -provider -h"),
+                "abyss -provider timeout <name> <seconds|default>",
+                Some("abyss -provider -h"),
                 nc,
             )?
             .to_string();
@@ -751,8 +818,8 @@ fn provider(
                 words,
                 2,
                 "<seconds|default>",
-                "rune -provider timeout <name> <seconds|default>",
-                Some("rune -provider -h"),
+                "abyss -provider timeout <name> <seconds|default>",
+                Some("abyss -provider -h"),
                 nc,
             )?;
             let seconds = match raw {
@@ -761,8 +828,8 @@ fn provider(
                     Box::new(ParseError::simple(
                         "not a whole number of seconds",
                         raw,
-                        Some("rune -provider timeout <name> <seconds|default>"),
-                        Some("rune -provider -h"),
+                        Some("abyss -provider timeout <name> <seconds|default>"),
+                        Some("abyss -provider -h"),
                         nc,
                     ))
                 })?),
@@ -774,8 +841,8 @@ fn provider(
                 words,
                 1,
                 "<name>",
-                "rune -provider dryrun <name> [model]",
-                Some("rune -provider -h"),
+                "abyss -provider dryrun <name> [model]",
+                Some("abyss -provider -h"),
                 nc,
             )?
             .to_string(),
@@ -786,8 +853,8 @@ fn provider(
                 words,
                 1,
                 "<name>",
-                "rune -provider key list <name>",
-                Some("rune -provider -h"),
+                "abyss -provider key list <name>",
+                Some("abyss -provider -h"),
                 nc,
             )?
             .to_string(),
@@ -800,8 +867,8 @@ fn provider(
                 words,
                 1,
                 "<name>",
-                "rune -provider key rm <name> <n>",
-                Some("rune -provider -h"),
+                "abyss -provider key rm <name> <n>",
+                Some("abyss -provider -h"),
                 nc,
             )?
             .to_string();
@@ -809,8 +876,8 @@ fn provider(
                 words,
                 2,
                 "<n>",
-                "rune -provider key rm <name> <n>",
-                Some("rune -provider -h"),
+                "abyss -provider key rm <name> <n>",
+                Some("abyss -provider -h"),
                 nc,
             )?;
             Ok(Provider::DropKey {
@@ -819,8 +886,8 @@ fn provider(
                     Box::new(ParseError::simple(
                         "not a key position",
                         pos,
-                        Some("rune -provider key rm <name> <n>"),
-                        Some("rune -provider key list <name>"),
+                        Some("abyss -provider key rm <name> <n>"),
+                        Some("abyss -provider key list <name>"),
                         nc,
                     ))
                 })?,
@@ -832,8 +899,8 @@ fn provider(
                     words,
                     2,
                     "<name>",
-                    "rune -provider key add <name> <key>",
-                    Some("rune -provider -h"),
+                    "abyss -provider key add <name> <key>",
+                    Some("abyss -provider -h"),
                     nc,
                 )?
                 .to_string(),
@@ -841,8 +908,8 @@ fn provider(
                     words,
                     3,
                     "<key>",
-                    "rune -provider key add <name> <key>",
-                    Some("rune -provider -h"),
+                    "abyss -provider key add <name> <key>",
+                    Some("abyss -provider -h"),
                     nc,
                 )?
                 .to_string(),
@@ -852,8 +919,8 @@ fn provider(
                     words,
                     2,
                     "<name>",
-                    "rune -provider key list <name>",
-                    Some("rune -provider -h"),
+                    "abyss -provider key list <name>",
+                    Some("abyss -provider -h"),
                     nc,
                 )?
                 .to_string(),
@@ -863,8 +930,8 @@ fn provider(
                     words,
                     2,
                     "<name>",
-                    "rune -provider key rm <name> <n>",
-                    Some("rune -provider -h"),
+                    "abyss -provider key rm <name> <n>",
+                    Some("abyss -provider -h"),
                     nc,
                 )?
                 .to_string();
@@ -872,8 +939,8 @@ fn provider(
                     words,
                     3,
                     "<n>",
-                    "rune -provider key rm <name> <n>",
-                    Some("rune -provider -h"),
+                    "abyss -provider key rm <name> <n>",
+                    Some("abyss -provider -h"),
                     nc,
                 )?;
                 Ok(Provider::DropKey {
@@ -882,8 +949,8 @@ fn provider(
                         Box::new(ParseError::simple(
                             "not a key position",
                             pos,
-                            Some("rune -provider key rm <name> <n>"),
-                            Some("rune -provider key list <name>"),
+                            Some("abyss -provider key rm <name> <n>"),
+                            Some("abyss -provider key list <name>"),
                             nc,
                         ))
                     })?,
@@ -894,8 +961,8 @@ fn provider(
                     words,
                     1,
                     "<name>",
-                    "rune -provider key add <name> <key>",
-                    Some("rune -provider -h"),
+                    "abyss -provider key add <name> <key>",
+                    Some("abyss -provider -h"),
                     nc,
                 )?
                 .to_string(),
@@ -903,8 +970,8 @@ fn provider(
                     words,
                     2,
                     "<key>",
-                    "rune -provider key add <name> <key>",
-                    Some("rune -provider -h"),
+                    "abyss -provider key add <name> <key>",
+                    Some("abyss -provider -h"),
                     nc,
                 )?
                 .to_string(),
@@ -915,8 +982,8 @@ fn provider(
                 words,
                 1,
                 "<name>",
-                "rune -provider default <name>",
-                Some("rune -provider -h"),
+                "abyss -provider default <name>",
+                Some("abyss -provider -h"),
                 nc,
             )?
             .to_string(),
@@ -926,8 +993,8 @@ fn provider(
                 words,
                 1,
                 "<name>",
-                "rune -provider test <name> [-model <m>]",
-                Some("rune -provider -h"),
+                "abyss -provider test <name> [-model <m>]",
+                Some("abyss -provider -h"),
                 nc,
             )?
             .to_string(),
@@ -938,8 +1005,8 @@ fn provider(
                 words,
                 1,
                 "<name>",
-                "rune -provider models <name>",
-                Some("rune -provider -h"),
+                "abyss -provider models <name>",
+                Some("abyss -provider -h"),
                 nc,
             )?
             .to_string(),
@@ -948,7 +1015,7 @@ fn provider(
             "-provider",
             other,
             PROVIDER_SUBS,
-            "rune -provider -h",
+            "abyss -provider -h",
             nc,
         )),
     }
@@ -962,7 +1029,7 @@ fn storage(words: &[&str], dry_run: bool, yes: bool, nc: bool) -> Result<Storage
             "-storage",
             other,
             STORAGE_SUBS,
-            "rune -storage -h",
+            "abyss -storage -h",
             nc,
         )),
     }
@@ -979,15 +1046,15 @@ fn sandbox(words: &[&str], nc: bool) -> Result<SandboxCmd, Box<ParseError>> {
         ["account-setup"] => Err(Box::new(ParseError::simple(
             "missing",
             "<path>",
-            Some("rune -sandbox account-setup <path>"),
-            Some("rune -sandbox -h"),
+            Some("abyss -sandbox account-setup <path>"),
+            Some("abyss -sandbox -h"),
             nc,
         ))),
         _ => Err(unknown_sub(
             "-sandbox",
             &words.join(" "),
             SANDBOX_SUBS,
-            "rune -sandbox -h",
+            "abyss -sandbox -h",
             nc,
         )),
     }
@@ -1004,8 +1071,8 @@ fn model(words: &[&str], nc: bool) -> Result<Model, Box<ParseError>> {
                 words,
                 1,
                 "<id>",
-                "rune -model set <id>",
-                Some("rune -model -h"),
+                "abyss -model set <id>",
+                Some("abyss -model -h"),
                 nc,
             )?
             .to_string(),
@@ -1014,7 +1081,7 @@ fn model(words: &[&str], nc: bool) -> Result<Model, Box<ParseError>> {
             "-model",
             other,
             MODEL_SUBS,
-            "rune -model -h",
+            "abyss -model -h",
             nc,
         )),
     }
@@ -1098,7 +1165,7 @@ mod tests {
     }
 
     #[test]
-    fn bare_rune_opens_the_ui_here() {
+    fn bare_abyssal_opens_the_ui_here() {
         let a = parse_of("");
         assert_eq!(a.cmd, Cmd::Ui);
         assert!(a.project.is_none());
@@ -1325,7 +1392,7 @@ mod tests {
     fn a_missing_argument_answers_with_the_usage_for_that_command() {
         let argv: Vec<String> = vec!["-session".into(), "delete".into()];
         let err = parse(&argv).unwrap_err().plain();
-        assert!(err.contains("missing") && err.contains("rune -session remove <id>"));
+        assert!(err.contains("missing") && err.contains("abyss -session remove <id>"));
     }
 
     #[test]
@@ -1335,7 +1402,7 @@ mod tests {
         let plain = e.plain();
         assert!(plain.contains("unknown command"));
         assert!(plain.contains("-tools"));
-        assert!(plain.contains("rune -h"));
+        assert!(plain.contains("abyss -h"));
         assert!(!plain.contains("USAGE\n"));
     }
 
@@ -1370,14 +1437,14 @@ mod tests {
             }
         }
         assert!(USAGE.contains("/undo"));
-        assert!(!USAGE.contains("ctrl+u") && !USAGE.contains("rune -undo"));
+        assert!(!USAGE.contains("ctrl+u") && !USAGE.contains("abyss -undo"));
     }
 
     #[test]
     fn resume_requires_session_id() {
         let argv: Vec<String> = vec!["-resume".into()];
         let err = parse(&argv).unwrap_err().plain();
-        assert!(err.contains("rune -resume <id>"));
+        assert!(err.contains("abyss -resume <id>"));
 
         let ok = parse_of("-resume 67");
         assert_eq!(

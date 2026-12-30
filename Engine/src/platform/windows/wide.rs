@@ -34,7 +34,7 @@ const LONGEST_PLAIN: usize = 248;
 /// (`GetFullPathNameW` — `.`, `..` and `/` resolved) and written verbatim,
 /// `\\?\C:\…` or `\\?\UNC\server\share\…`, as the standard library
 /// writes it — a project deep in folders was refused with "path not found"
-/// by Rune's own calls while every `std::fs` call reached it (CI,
+/// by Abyssal's own calls while every `std::fs` call reached it (CI,
 /// 2026-10-17: no checkpoint could be taken).
 pub(super) fn wide_path(path: &Path) -> io::Result<Vec<u16>> {
     let plain = wide(path.as_os_str())?;

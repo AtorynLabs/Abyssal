@@ -1,7 +1,7 @@
-//! Bringing an engine home written by an older Rune up to this build, before
+//! Bringing an engine home written by an older Abyssal up to this build, before
 //! anything reads it.
 //!
-//! # Why a release can change the data under a running Rune
+//! # Why a release can change the data under a running Abyssal
 //!
 //! A release is activated live: a session host or a window that sees a new
 //! build installed hands itself over to it, without the person relaunching
@@ -68,6 +68,7 @@ mod v3;
 mod v30;
 mod v31;
 mod v32;
+mod v33;
 mod v4;
 mod v5;
 mod v6;
@@ -76,18 +77,17 @@ mod v8;
 mod v9;
 
 /// The highest home migration format this build writes and knows how to run.
-pub const VERSION: u32 = 32;
+pub const VERSION: u32 = 33;
 
 /// The lowest reader format that can still read a home written by this build
 /// without losing data or failing on unknown fields.
 ///
-/// Format 32 only removes retired `capabilities.projects.*.disabled_skills`
-/// from `rune.toml`; SQLite `SCHEMA_VERSION` (22) and every JSONL record shape
-/// stay identical to format 31 (`0.12.9`–`0.13.1`). Keeping `MIN_READER_VERSION`
-/// at `31` lets users freely roll back to older `31`-era binaries (even ones
-/// already shipped that only inspect `version.json`'s `"version"` integer).
-/// Only bump `MIN_READER_VERSION` for genuine breaking storage changes.
-pub const MIN_READER_VERSION: u32 = 31;
+/// Abyssal 1.0.0 lives in its own vendor-namespaced home (`~/.atoryn/abyssal/`
+/// on Unix, `%LOCALAPPDATA%\Atoryn\Abyssal\` on Windows) with `abyssal.db`
+/// (`PRAGMA application_id = 0x41425953`), `abyssal.toml`, and
+/// `.atoryn-abyssal-owner.json`. Legacy `~/.atoryn/abyssal/` stays untouched at format
+/// 31/32 for rollback to pre-1.0.0 Abyssal releases.
+pub const MIN_READER_VERSION: u32 = 33;
 
 const MARKER: &str = "version.json";
 const LOCK: &str = "run/Upgrade.lock";
@@ -133,7 +133,7 @@ impl Marker {
 /// Minimum compatible reader format after applying migrations through `step`.
 ///
 /// Keep non-breaking migrations pinned to the previous reader floor so users
-/// can downgrade freely without triggering `"newer Rune"` rejections.
+/// can downgrade freely without triggering `"newer Abyssal"` rejections.
 fn min_reader_for(step: u32) -> u32 {
     if step == VERSION {
         MIN_READER_VERSION
@@ -224,7 +224,7 @@ fn marked(store: &Path) -> Result<Option<u32>> {
 
 /// Bring the home up to this build, waiting for every process of a previous
 /// build to let go of it first. `store` is the database's directory and
-/// `settings` the directory holding `rune.toml` — the same directory in an
+/// `settings` the directory holding `abyssal.toml` — the same directory in an
 /// install, two in a test.
 ///
 /// Returns once the home is current. On failure the home is back exactly as
@@ -314,7 +314,7 @@ fn bring_up(
             plan.save(&backup)?;
             undo(store, settings, &backup)?;
             let message =
-                format!("upgrading Rune's data to format {next} failed and was undone: {error}");
+                format!("upgrading Abyssal's data to format {next} failed and was undone: {error}");
             // What went wrong stays what it was (a full disk is still one), so
             // the person is told what to do about it.
             return Err(match error {
@@ -375,6 +375,7 @@ fn run_step(
         30 => v30::apply(settings, backup, plan),
         31 => v31::apply(store, backup, plan),
         32 => v32::apply(settings, backup, plan),
+        33 => v33::apply(store, settings, backup, plan),
         _ => Err(Error::Internal(format!(
             "no upgrade step to version {next}"
         ))),
@@ -399,7 +400,7 @@ pub fn underway(store: &Path) -> bool {
 pub fn check(store: &Path, settings: &Path) -> Result<()> {
     if let Some(refusal) = Refusal::read(store).filter(Refusal::stands) {
         return Err(Error::invalid(format!(
-            "bringing Rune's data up to this build failed {} time(s), last: {}; it is tried again in {} s",
+            "bringing Abyssal's data up to this build failed {} time(s), last: {}; it is tried again in {} s",
             refusal.attempts,
             refusal.reason,
             refusal.wait().as_secs().max(1)
@@ -428,7 +429,7 @@ pub fn check(store: &Path, settings: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Rewrite `rune.toml` in `settings` through `upgrade` — the one way a step
+/// Rewrite `abyssal.toml` in `settings` through `upgrade` — the one way a step
 /// changes the configuration: the new text must load in this build before
 /// anything is written, and the file as it was is saved in the backup and
 /// named in the plan first, so an undo puts it back. A file the step leaves
@@ -476,7 +477,7 @@ fn validate(text: &str) -> Result<()> {
 
 fn newer(version: u32) -> Error {
     Error::invalid(format!(
-        "this Rune home requires reader format {version}; this build reads up to format {}",
+        "this Abyssal home requires reader format {version}; this build reads up to format {}",
         VERSION
     ))
 }
@@ -608,8 +609,8 @@ fn preflight(store: &Path, settings: &Path) -> Result<()> {
         std::fs::remove_file(&probe).map_err(|e| at(&probe, e))?;
     }
     let size = |path: PathBuf| std::fs::metadata(path).map_or(0, |m| m.len());
-    let need = size(store.join("rune.db"))
-        + size(store.join("rune.db-wal"))
+    let need = size(store.join("abyssal.db"))
+        + size(store.join("abyssal.db-wal"))
         + size(settings.join(crate::settings::configuration::FILE))
         + HEADROOM;
     let free = crate::platform::free_space(store)?;
@@ -617,7 +618,7 @@ fn preflight(store: &Path, settings: &Path) -> Result<()> {
         return Err(Error::Io(std::io::Error::new(
             std::io::ErrorKind::StorageFull,
             format!(
-                "updating Rune's data needs about {} free in {}, and {} is",
+                "updating Abyssal's data needs about {} free in {}, and {} is",
                 crate::media::human(need),
                 store.display(),
                 crate::media::human(free)
@@ -638,7 +639,7 @@ fn at(path: &Path, error: std::io::Error) -> Error {
 /// That this build could not bring the home up to it, kept in the home: every
 /// window and host of the build before asks this build before handing itself
 /// over (`check`), and waits — longer after each failure — instead of each
-/// failing the same way at once. A person starting Rune always tries again.
+/// failing the same way at once. A person starting Abyssal always tries again.
 #[derive(Debug, Serialize, Deserialize)]
 struct Refusal {
     build: String,
@@ -857,7 +858,7 @@ pub(crate) struct Plan {
     pub created: Vec<PathBuf>,
     /// Folders this step removed once they were empty; created again on undo.
     pub emptied: Vec<PathBuf>,
-    /// `rune.toml` as it was, saved in the backup folder, when the step
+    /// `abyssal.toml` as it was, saved in the backup folder, when the step
     /// rewrote it.
     pub config: Option<PathBuf>,
     /// The database copy taken before its schema changed, when it did.
@@ -991,11 +992,11 @@ fn remove_created(folder: &Path) -> Result<()> {
 /// Put the database back as it was before its schema migration. Only ever
 /// done under the upgrade lock with no session open, so nothing holds it.
 fn restore_database(store: &Path, saved: &Path) -> Result<()> {
-    let db = store.join("rune.db");
-    let staged = store.join("rune.db.restore");
+    let db = store.join("abyssal.db");
+    let staged = store.join("abyssal.db.restore");
     std::fs::copy(saved, &staged)?;
     for suffix in ["-wal", "-shm"] {
-        let side = store.join(format!("rune.db{suffix}"));
+        let side = store.join(format!("abyssal.db{suffix}"));
         if side.exists() {
             std::fs::remove_file(side)?;
         }

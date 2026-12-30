@@ -1,4 +1,4 @@
-//! Format 5 → 6 (Rune 0.3.7).
+//! Format 5 → 6 (Abyssal 0.3.7).
 //!
 //! Undo is per file (owner, 2026-10-09): the session's file ledger says when
 //! each file was last changed and the mode it had before the session, so the

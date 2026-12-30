@@ -6,9 +6,9 @@ use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use runeengine::provider::{live::Live, CallRef, Chunk, Flow, Message, Provider, Request};
-use runeengine::settings::providers::{preset, ModelInfo};
-use runeengine::settings::{ModelSettings, Settings};
+use abyssalengine::provider::{live::Live, CallRef, Chunk, Flow, Message, Provider, Request};
+use abyssalengine::settings::providers::{preset, ModelInfo};
+use abyssalengine::settings::{ModelSettings, Settings};
 use serde_json::{json, Value};
 
 const APIS: &[&str] = &[
@@ -214,13 +214,13 @@ fn added_adapters_complete_two_http_tool_rounds_and_preserve_usage_and_history()
 
         let live = Live::new(Arc::new(Mutex::new(settings)));
         let mut request = Request {
-            control: runeengine::provider::RequestControl {
+            control: abyssalengine::provider::RequestControl {
                 timeout: Some(Duration::from_secs(5)),
                 ..Default::default()
             },
-            system: "Rune system stays exact".into(),
+            system: "Abyssal system stays exact".into(),
             messages: vec![Message::user("read the file")],
-            tools: vec![runeengine::tools::ToolDecl {
+            tools: vec![abyssalengine::tools::ToolDecl {
                 name: "inspect_file".into(),
                 description: "read one file".into(),
                 parameters: json!({"type":"object","properties":{"action":{"type":"string"},"path":{"type":"string"}},"required":["action","path"]}),
@@ -298,7 +298,7 @@ fn added_adapters_complete_two_http_tool_rounds_and_preserve_usage_and_history()
     for pair in requests.chunks_exact(2) {
         assert_eq!(
             pair[0]["messages"][0],
-            json!({"role":"system","content":"Rune system stays exact"})
+            json!({"role":"system","content":"Abyssal system stays exact"})
         );
         assert_eq!(pair[1]["messages"][0], pair[0]["messages"][0]);
         assert_eq!(pair[1]["tools"], pair[0]["tools"]);

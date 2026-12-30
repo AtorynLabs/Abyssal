@@ -72,7 +72,7 @@ impl Tool for SpawnSubAgent {
             json!({
                 "type": "integer",
                 "minimum": 1,
-                "description": "Optional step threshold after which Rune wakes you with a notice naming the worker and its log path so you can steer it to summarize or stop if it is taking too long."
+                "description": "Optional step threshold after which Abyssal wakes you with a notice naming the worker and its log path so you can steer it to summarize or stop if it is taking too long."
             }),
         );
 

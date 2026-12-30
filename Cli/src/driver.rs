@@ -5,7 +5,7 @@
 //! them reaches into the engine's internals, even though they are linked into
 //! the same binary and easily could.
 //!
-//! That is not ceremony. `RuneStudio` will speak this protocol over a pipe, and
+//! That is not ceremony. `AbyssalStudio` will speak this protocol over a pipe, and
 //! the only way to be sure it can do everything the terminal can is for the
 //! terminal to have no other door. When a command is missing from the protocol,
 //! it is missing for both.
@@ -13,11 +13,11 @@
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 
-use runeengine::engine::{Config, Engine};
-use runeengine::provider::live::Live;
-use runeengine::settings::Settings;
-use runeengine::store::Db;
-use runeengine::{Command, Event};
+use abyssalengine::engine::{Config, Engine};
+use abyssalengine::provider::live::Live;
+use abyssalengine::settings::Settings;
+use abyssalengine::store::Db;
+use abyssalengine::{Command, Event};
 use serde_json::Value;
 
 /// How long a remote-session resume may wait for its host's ack before the
@@ -44,7 +44,7 @@ pub(crate) fn find_host(
 }
 
 /// [`find_host`], for as long as the home's upgrade keeps the host away
-/// (`runeengine::upgrade::underway`, `store` the home): `patience` is one
+/// (`abyssalengine::upgrade::underway`, `store` the home): `patience` is one
 /// look's. A host taking a newer build over serves again only once the home
 /// is upgraded, and the upgrade waits for every session of the previous build
 /// to close — a turn still running in one included. A host started beside it
@@ -59,7 +59,7 @@ pub(crate) fn find_host_through_upgrade(
         if let Some(found) = find_host(session, patience) {
             return Some(found);
         }
-        if !store.is_some_and(runeengine::upgrade::underway) {
+        if !store.is_some_and(abyssalengine::upgrade::underway) {
             return None;
         }
     }
@@ -76,7 +76,7 @@ pub(crate) fn find_host_fast(
     if let Some(found) = find_host(session, std::time::Duration::from_millis(500)) {
         return Some(found);
     }
-    if !store.is_some_and(runeengine::upgrade::underway)
+    if !store.is_some_and(abyssalengine::upgrade::underway)
         && crate::session_ipc::host_lock_free(session)
     {
         return None;
@@ -116,7 +116,7 @@ pub struct Driver {
 pub struct Options {
     pub db: Option<std::path::PathBuf>,
     pub read_only: bool,
-    /// One prompt, one answer, no tools on the wire (`rune -p`).
+    /// One prompt, one answer, no tools on the wire (`abyss -p`).
     pub one_shot: bool,
     /// A recorded script to replay instead of calling a model.
     pub script: Option<std::path::PathBuf>,
@@ -141,9 +141,9 @@ impl Driver {
         let settings = Arc::new(Mutex::new(
             Settings::load(&data_dir, &db_path).map_err(|e| e.to_string())?,
         ));
-        let provider: Arc<dyn runeengine::provider::Provider> = match &options.script {
+        let provider: Arc<dyn abyssalengine::provider::Provider> = match &options.script {
             Some(path) => Arc::new(
-                runeengine::provider::scripted::Scripted::from_file(path)
+                abyssalengine::provider::scripted::Scripted::from_file(path)
                     .map_err(|e| e.to_string())?,
             ),
             None => Arc::new(Live::new(Arc::clone(&settings))),
@@ -313,18 +313,18 @@ impl Driver {
     /// The hosts this process started and has not seen end, for the build it
     /// `exec`s into (`handover::Window::children`).
     pub(crate) fn children(&self) -> Vec<u32> {
-        runeengine::panic::lock(&self.launched).clone()
+        abyssalengine::panic::lock(&self.launched).clone()
     }
 
     /// Wait for the hosts the program this process was before had started:
     /// they are still its children, and nothing else will collect them.
     pub(crate) fn adopt_children(&self, pids: &[u32]) {
         for &pid in pids {
-            runeengine::panic::lock(&self.launched).push(pid);
+            abyssalengine::panic::lock(&self.launched).push(pid);
             let launched = Arc::clone(&self.launched);
             std::thread::spawn(move || {
-                let _ = runeengine::platform::reap(pid as i32, true);
-                runeengine::panic::lock(&launched).retain(|p| *p != pid);
+                let _ = abyssalengine::platform::reap(pid as i32, true);
+                abyssalengine::panic::lock(&launched).retain(|p| *p != pid);
             });
         }
     }
@@ -373,7 +373,7 @@ impl Driver {
         let host_diagnostic = if let Command::SessionResume { session, .. } = &command {
             self.db_path
                 .parent()
-                .map(|root| runeengine::store::run_files::host_log(root, *session))
+                .map(|root| abyssalengine::store::run_files::host_log(root, *session))
         } else {
             None
         };
@@ -504,7 +504,7 @@ impl Driver {
     /// The session's view, as the engine holds it at one place in the event
     /// stream. Everything that arrived before the answer is inside it, so it is
     /// dropped rather than applied a second time; what comes after is left in
-    /// the stream, where it belongs. See `runeengine::session::view`.
+    /// the stream, where it belongs. See `abyssalengine::session::view`.
     pub fn view(&mut self, session: i64) -> Result<Value, String> {
         let before = self.pending_events.len();
         let view = self.call(|id| Command::SessionView { id, session });
@@ -547,7 +547,7 @@ impl Driver {
     pub fn open(&mut self, project: &str) -> Result<i64, String> {
         // Inspect the draft before opening another identity. A live host with
         // no existing watcher can be reused; an occupied terminal stays isolated.
-        let canonical = runeengine::platform::canonical(std::path::Path::new(project))
+        let canonical = abyssalengine::platform::canonical(std::path::Path::new(project))
             .map_err(|e| e.to_string())?;
         let list = self.call(|id| Command::SessionList {
             id,
@@ -639,7 +639,7 @@ impl HostLauncher {
     pub(crate) fn start(
         self,
     ) -> Result<(crate::session_ipc::SessionClient, Receiver<Event>), String> {
-        let log_path = runeengine::store::run_files::host_log(
+        let log_path = abyssalengine::store::run_files::host_log(
             self.db_path.parent().ok_or("Database path has no parent")?,
             self.session,
         );
@@ -648,10 +648,12 @@ impl HostLauncher {
         if std::fs::metadata(&log_path).is_ok_and(|meta| meta.len() > MAX_HOST_LOG_BYTES) {
             let _ = std::fs::File::create(&log_path);
         }
-        let log =
-            runeengine::platform::open_private(&log_path, runeengine::platform::Private::Append)
-                .map_err(|error| error.to_string())?;
-        let mut launch = runeengine::platform::program_launch(&self.exe)
+        let log = abyssalengine::platform::open_private(
+            &log_path,
+            abyssalengine::platform::Private::Append,
+        )
+        .map_err(|error| error.to_string())?;
+        let mut launch = abyssalengine::platform::program_launch(&self.exe)
             .arg("-detached-host")
             .arg(self.session.to_string())
             .arg("-project")
@@ -670,7 +672,7 @@ impl HostLauncher {
         // exactly how a session ends up holding an assistant message whose tool
         // call has no result. Detached, the only signals that reach it are the
         // ones the engine sends deliberately.
-        let mut child = runeengine::platform::spawn_detached(&launch, log)
+        let mut child = abyssalengine::platform::spawn_detached(&launch, log)
             .map_err(|e| format!("could not start session host: {e}"))?;
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         // The host started here stepped aside: the session already has one —
@@ -713,13 +715,13 @@ impl HostLauncher {
     /// Wait for a host started here, off the UI thread, and remember it
     /// meanwhile: dropping a `Child` does not stop its process, and a host
     /// that ends uncollected stays a zombie under this window.
-    fn watch(&self, mut child: runeengine::platform::Process, log: std::path::PathBuf) {
+    fn watch(&self, mut child: abyssalengine::platform::Process, log: std::path::PathBuf) {
         let pid = child.id() as u32;
-        runeengine::panic::lock(&self.launched).push(pid);
+        abyssalengine::panic::lock(&self.launched).push(pid);
         let launched = Arc::clone(&self.launched);
         std::thread::spawn(move || {
             let _ = child.wait();
-            runeengine::panic::lock(&launched).retain(|p| *p != pid);
+            abyssalengine::panic::lock(&launched).retain(|p| *p != pid);
             forget_quiet_log(&log);
         });
     }
@@ -727,7 +729,7 @@ impl HostLauncher {
 
 /// Why a host that never answered stopped, told in its own words.
 ///
-/// The host writes the reason it refused to start ("rune: invalid: Cannot
+/// The host writes the reason it refused to start ("abyss: invalid: Cannot
 /// resume session #854: it belongs to project …") to its log before exiting.
 /// Reporting only "exit code 1" and a path left the person to open the file
 /// and read it themselves (owner, 2026-12-11): the last line it wrote is the
@@ -738,7 +740,7 @@ fn startup_failure(log: &std::path::Path, code: i32) -> String {
             .rev()
             .map(str::trim)
             .find(|line| !line.is_empty())
-            .map(|line| line.strip_prefix("rune: ").unwrap_or(line).to_string())
+            .map(|line| line.strip_prefix("abyss: ").unwrap_or(line).to_string())
     });
     match told {
         Some(reason) => format!("session host stopped during startup: {reason}"),
@@ -771,8 +773,8 @@ pub fn workspace(project: Option<std::path::PathBuf>) -> Result<String, String> 
         Some(p) => p,
         None => here()?,
     };
-    let path =
-        runeengine::platform::canonical(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let path = abyssalengine::platform::canonical(&path)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
     path.into_os_string()
         .into_string()
         .map_err(|_| "that path is not valid UTF-8".to_string())
@@ -799,17 +801,17 @@ fn gone_folder(error: &std::io::Error, pwd: Option<std::ffi::OsString>) -> Strin
     match was {
         Some(path) if path.is_dir() => format!(
             "the folder this terminal is in was deleted or moved; {} is now a different folder. \
-             To work there, run `cd {}` and start Rune again.",
+             To work there, run `cd {}` and start Abyssal again.",
             path.display(),
             shell_quoted(&path)
         ),
         Some(path) => format!(
             "the folder this terminal is in ({}) was deleted or moved. \
-             `cd` into the project folder and start Rune again.",
+             `cd` into the project folder and start Abyssal again.",
             path.display()
         ),
         None => "the folder this terminal is in was deleted or moved. \
-                 `cd` into the project folder and start Rune again."
+                 `cd` into the project folder and start Abyssal again."
             .into(),
     }
 }
@@ -831,7 +833,7 @@ fn shell_quoted(path: &std::path::Path) -> String {
 mod tests {
     use super::*;
 
-    /// Reproduced 2026-10-15: `rune` started in a shell standing in a folder
+    /// Reproduced 2026-10-15: `abyss` started in a shell standing in a folder
     /// deleted and made again said only "No such file or directory (os error
     /// 2)". It names the folder and the command that enters the new one.
     #[test]
@@ -889,7 +891,7 @@ mod tests {
         let path = crate::session_ipc::session_socket_path(session).unwrap();
         let _ = std::fs::remove_file(&path);
         let store = std::env::temp_dir()
-            .join("rune-test")
+            .join("abyssal-test")
             .join(format!("upgrade-underway-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&store);
         std::fs::create_dir_all(store.join("run")).unwrap();
@@ -903,37 +905,37 @@ mod tests {
         );
 
         // An upgrade holds its lock; the host is back after several looks.
-        let upgrading = runeengine::lock::exclusive(
+        let upgrading = abyssalengine::lock::exclusive(
             &store.join("run/Upgrade.lock"),
-            runeengine::lock::Wait::No,
+            abyssalengine::lock::Wait::No,
         )
         .unwrap();
-        assert!(runeengine::upgrade::underway(&store));
+        assert!(abyssalengine::upgrade::underway(&store));
         let host = {
             let path = path.clone();
             std::thread::spawn(move || {
                 use std::io::{BufRead, Write};
                 std::thread::sleep(patience * 5);
-                let key = runeengine::access::HostKey::issue(&path).unwrap();
-                let listener = runeengine::platform::LocalListener::bind(&path).unwrap();
+                let key = abyssalengine::access::HostKey::issue(&path).unwrap();
+                let listener = abyssalengine::platform::LocalListener::bind(&path).unwrap();
                 let mut stream = listener.accept().unwrap();
                 let mut hello = String::new();
                 std::io::BufReader::new(stream.try_clone().unwrap())
                     .read_line(&mut hello)
                     .unwrap();
-                if let runeengine::access::Presented::Hello(Some(presented)) =
-                    runeengine::access::presented(hello.trim_end())
+                if let abyssalengine::access::Presented::Hello(Some(presented)) =
+                    abyssalengine::access::presented(hello.trim_end())
                 {
                     assert!(key.admits(&presented));
                 }
-                writeln!(stream, "{}", runeengine::access::admitted_line()).unwrap();
+                writeln!(stream, "{}", abyssalengine::access::admitted_line()).unwrap();
                 std::thread::sleep(std::time::Duration::from_millis(500));
             })
         };
         let found = find_host_through_upgrade(session, Some(&store), patience);
         assert!(found.is_some(), "it gave up while the upgrade ran");
         drop(upgrading);
-        assert!(!runeengine::upgrade::underway(&store));
+        assert!(!abyssalengine::upgrade::underway(&store));
         host.join().unwrap();
         let _ = std::fs::remove_file(&path);
         let _ = std::fs::remove_dir_all(&store);
@@ -941,14 +943,14 @@ mod tests {
 
     #[test]
     fn resume_follows_a_host_that_leaves_after_hello_before_its_ack() {
-        use runeengine::platform::LocalListener;
+        use abyssalengine::platform::LocalListener;
         use std::io::{BufRead, BufReader, Write};
         for departure in 0..3 {
             let mut d = crate::ui::test_driver(&format!("resume-departure-{departure}"));
             let session = 987_680 + departure;
             let path = crate::session_ipc::session_socket_path(session).unwrap();
             let _ = std::fs::remove_file(&path);
-            let key = runeengine::access::HostKey::issue(&path).unwrap();
+            let key = abyssalengine::access::HostKey::issue(&path).unwrap();
             let listener = LocalListener::bind(&path).unwrap();
             let wake = listener.try_clone().unwrap();
             let (sent, received) = std::sync::mpsc::channel();
@@ -963,13 +965,13 @@ mod tests {
                     let mut reader = BufReader::new(stream.try_clone().unwrap());
                     let mut line = String::new();
                     reader.read_line(&mut line).unwrap();
-                    let runeengine::access::Presented::Hello(Some(presented)) =
-                        runeengine::access::presented(line.trim_end())
+                    let abyssalengine::access::Presented::Hello(Some(presented)) =
+                        abyssalengine::access::presented(line.trim_end())
                     else {
                         panic!("no hello");
                     };
                     assert!(key.admits(&presented));
-                    writeln!(stream, "{}", runeengine::access::admitted_line()).unwrap();
+                    writeln!(stream, "{}", abyssalengine::access::admitted_line()).unwrap();
                     line.clear();
                     reader.read_line(&mut line).unwrap();
                     let command: Command = serde_json::from_str(&line).unwrap();
@@ -999,7 +1001,7 @@ mod tests {
                             ok: true,
                             error: None,
                             data: Some(
-                                serde_json::json!({"session":session,"protocol":runeengine::proto::PROTOCOL,"version":runeengine::VERSION}),
+                                serde_json::json!({"session":session,"protocol":abyssalengine::proto::PROTOCOL,"version":abyssalengine::VERSION}),
                             ),
                         };
                         writeln!(stream, "{}", serde_json::to_string(&ack).unwrap()).unwrap();
@@ -1026,7 +1028,7 @@ mod tests {
 
     #[test]
     fn resume_semantic_refusals_and_mutating_retry_acks_are_not_reissued() {
-        use runeengine::platform::LocalListener;
+        use abyssalengine::platform::LocalListener;
         use std::io::{BufRead, BufReader, Write};
         for resume in [true, false] {
             let mut d = crate::ui::test_driver(if resume {
@@ -1037,7 +1039,7 @@ mod tests {
             let session = if resume { 987_684 } else { 987_685 };
             let path = crate::session_ipc::session_socket_path(session).unwrap();
             let _ = std::fs::remove_file(&path);
-            let key = runeengine::access::HostKey::issue(&path).unwrap();
+            let key = abyssalengine::access::HostKey::issue(&path).unwrap();
             let listener = LocalListener::bind(&path).unwrap();
             let host = std::thread::spawn(move || {
                 let mut stream = listener.accept().unwrap();
@@ -1047,13 +1049,13 @@ mod tests {
                 let mut reader = BufReader::new(stream.try_clone().unwrap());
                 let mut line = String::new();
                 reader.read_line(&mut line).unwrap();
-                let runeengine::access::Presented::Hello(Some(presented)) =
-                    runeengine::access::presented(line.trim_end())
+                let abyssalengine::access::Presented::Hello(Some(presented)) =
+                    abyssalengine::access::presented(line.trim_end())
                 else {
                     panic!("no hello");
                 };
                 assert!(key.admits(&presented));
-                writeln!(stream, "{}", runeengine::access::admitted_line()).unwrap();
+                writeln!(stream, "{}", abyssalengine::access::admitted_line()).unwrap();
                 line.clear();
                 reader.read_line(&mut line).unwrap();
                 let cmd: Command = serde_json::from_str(&line).unwrap();
@@ -1096,13 +1098,13 @@ mod tests {
 
         // Bind the session's socket with a host that admits the window and
         // then never writes another byte, and attach the driver's client to
-        // it. `RUNE_HOME` is left alone by construction: `session_socket_path`
+        // it. `ABYSSAL_HOME` is left alone by construction: `session_socket_path`
         // uses the engine home, which the test driver already points at its
         // own temp directory.
         let path = crate::session_ipc::session_socket_path(session).unwrap();
         let _ = std::fs::remove_file(&path);
-        let key = runeengine::access::HostKey::issue(&path).unwrap();
-        let silent = runeengine::platform::LocalListener::bind(&path).unwrap();
+        let key = abyssalengine::access::HostKey::issue(&path).unwrap();
+        let silent = abyssalengine::platform::LocalListener::bind(&path).unwrap();
         let _host = std::thread::spawn(move || {
             use std::io::{BufRead, Write};
             let mut stream = silent.accept().unwrap();
@@ -1110,12 +1112,12 @@ mod tests {
             std::io::BufReader::new(stream.try_clone().unwrap())
                 .read_line(&mut hello)
                 .unwrap();
-            if let runeengine::access::Presented::Hello(Some(presented)) =
-                runeengine::access::presented(hello.trim_end())
+            if let abyssalengine::access::Presented::Hello(Some(presented)) =
+                abyssalengine::access::presented(hello.trim_end())
             {
                 assert!(key.admits(&presented));
             }
-            writeln!(stream, "{}", runeengine::access::admitted_line()).unwrap();
+            writeln!(stream, "{}", abyssalengine::access::admitted_line()).unwrap();
             std::thread::sleep(RESUME_DEADLINE * 2);
         });
         let (client, _events) = crate::session_ipc::SessionClient::connect(session).unwrap();
@@ -1158,10 +1160,10 @@ mod tests {
             );
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
-        let state = runeengine::platform::fixture::process_state(pid as i32);
+        let state = abyssalengine::platform::fixture::process_state(pid as i32);
         assert_ne!(
             state,
-            Some(runeengine::platform::fixture::ProcessState::Zombie),
+            Some(abyssalengine::platform::fixture::ProcessState::Zombie),
             "left a zombie"
         );
     }
@@ -1212,12 +1214,12 @@ mod tests {
 
     #[test]
     fn a_host_that_refused_says_why_in_stead_of_naming_a_log() {
-        let dir = std::env::temp_dir().join(format!("rune-host-log-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("abyss-host-log-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let log = dir.join("session_1.host.log");
         std::fs::write(
             &log,
-            "rune: invalid: Cannot resume session #854: it belongs to project '/a/b', but current project is '/a/b/c'.\n",
+            "abyss: invalid: Cannot resume session #854: it belongs to project '/a/b', but current project is '/a/b/c'.\n",
         )
         .unwrap();
         let reason = startup_failure(&log, 1);
@@ -1230,7 +1232,7 @@ mod tests {
             "no bare exit code when the host named a reason: {reason}"
         );
         assert!(
-            !reason.starts_with("session host stopped during startup: rune: "),
+            !reason.starts_with("session host stopped during startup: abyss: "),
             "the tool prefix is not doubled: {reason}"
         );
 

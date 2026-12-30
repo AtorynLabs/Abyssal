@@ -199,8 +199,8 @@ fn normalize_profile_key(raw: &str) -> String {
         return String::new();
     }
     let lower = t.to_ascii_lowercase();
-    if lower.starts_with("rune-") || lower.starts_with("rune:") {
-        return format!("rune:{}", sanitize_profile_slug(t));
+    if lower.starts_with("abyssal-") || lower.starts_with("abyssal:") {
+        return format!("abyss:{}", sanitize_profile_slug(t));
     }
     lower
 }
@@ -387,7 +387,7 @@ fn chrome_flag_key(arg: &str) -> Option<String> {
 }
 
 /// Validate extra Chromium CLI arguments passed to `launch_chrome`.
-/// Blocks flags owned by Rune's CDP transport and profile isolation boundary
+/// Blocks flags owned by Abyssal's CDP transport and profile isolation boundary
 /// regardless of `-`/`--`, `_`/`-`, case, or `=` vs split-arg spelling.
 pub fn validate_chrome_args(raw: &[String]) -> Result<Vec<String>> {
     let mut out = Vec::with_capacity(raw.len());
@@ -410,10 +410,10 @@ pub fn validate_chrome_args(raw: &[String]) -> Result<Vec<String>> {
                     Some("CDP always binds to `127.0.0.1` for local safety")
                 }
                 "remote-debugging-pipe" => {
-                    Some("Rune communicates over localhost CDP WebSocket")
+                    Some("Abyssal communicates over localhost CDP WebSocket")
                 }
                 "remote-allow-origins" => {
-                    Some("Rune manages CDP origin configuration")
+                    Some("Abyssal manages CDP origin configuration")
                 }
                 "user-data-dir" => {
                     Some("pass `chrome_profile` instead of `--user-data-dir` to preserve profile isolation")
@@ -425,7 +425,7 @@ pub fn validate_chrome_args(raw: &[String]) -> Result<Vec<String>> {
             };
             if let Some(why) = reason {
                 return Err(Error::invalid(format!(
-                    "`args` entry `{trimmed}` is managed by Rune: {why}"
+                    "`args` entry `{trimmed}` is managed by Abyssal: {why}"
                 )));
             }
         }
@@ -750,7 +750,7 @@ fn probe_devtools_active_port_for_port(target_port: u16) -> Option<(PathBuf, Str
             }
         }
     }
-    if let Some(root) = rune_persistent_profiles_root() {
+    if let Some(root) = abyssal_persistent_profiles_root() {
         if let Ok(entries) = std::fs::read_dir(root) {
             for entry in entries.flatten() {
                 let p = entry.path();
@@ -820,8 +820,8 @@ fn resolve_cdp_port_for_profile(explicit: Option<u16>, profile: Option<&str>) ->
             }
             if let Some(ref dir) = udir {
                 if let Some((new_port, new_ws)) = probe_devtools_active_port(dir) {
-                    let is_user = !(raw_prof.to_ascii_lowercase().starts_with("rune-")
-                        || raw_prof.to_ascii_lowercase().starts_with("rune:"));
+                    let is_user = !(raw_prof.to_ascii_lowercase().starts_with("abyssal-")
+                        || raw_prof.to_ascii_lowercase().starts_with("abyssal:"));
                     set_attached_browser_ws(
                         new_port,
                         new_ws,
@@ -843,11 +843,11 @@ fn resolve_cdp_port_for_profile(explicit: Option<u16>, profile: Option<&str>) ->
             )));
         }
         let raw_lower = raw_prof.to_ascii_lowercase();
-        if raw_lower.starts_with("rune-") || raw_lower.starts_with("rune:") {
-            if let Some(root) = rune_persistent_profiles_root() {
+        if raw_lower.starts_with("abyssal-") || raw_lower.starts_with("abyssal:") {
+            if let Some(root) = abyssal_persistent_profiles_root() {
                 let dir = root.join(sanitize_profile_slug(raw_prof));
                 if dir.is_dir() {
-                    if let Some(port) = find_live_session_for_rune_dir(&pk, &dir) {
+                    if let Some(port) = find_live_session_for_abyssal_dir(&pk, &dir) {
                         record_profile_route(raw_prof, port, Some(dir), None, None, None);
                         return Ok(port);
                     }
@@ -1123,12 +1123,12 @@ pub fn discover_browsers() -> Vec<BrowserInstall> {
         }
     }
 
-    let rune_root = rune_persistent_profiles_root();
+    let abyssal_root = abyssal_persistent_profiles_root();
     for proc_info in super::linux::scan_running_browser_processes() {
         let Some(udir) = proc_info.user_data_dir else {
             continue;
         };
-        if rune_root.as_ref().is_some_and(|r| udir.starts_with(r)) {
+        if abyssal_root.as_ref().is_some_and(|r| udir.starts_with(r)) {
             continue;
         }
         if out.iter().any(|b| {
@@ -1194,14 +1194,11 @@ pub fn probe_devtools_active_port(user_data_dir: &Path) -> Option<(u16, String)>
     Some((port, format!("ws://127.0.0.1:{port}{norm_path}")))
 }
 
-fn rune_persistent_profiles_root() -> Option<PathBuf> {
-    if let Ok(rh) = std::env::var("RUNE_HOME") {
-        let t = rh.trim();
-        if !t.is_empty() {
-            return Some(PathBuf::from(t).join("browser-profiles"));
-        }
+fn abyssal_persistent_profiles_root() -> Option<PathBuf> {
+    if let Ok(home) = crate::store::Db::home_dir() {
+        return Some(home.join("browser-profiles"));
     }
-    crate::platform::home_dir().map(|h| h.join(".rune/browser-profiles"))
+    crate::store::identity::default_abyssal_home().map(|h| h.join("browser-profiles"))
 }
 
 fn profiles_in_user_data_dir(
@@ -1239,7 +1236,7 @@ fn profiles_in_user_data_dir(
 
 /// Enumerate local Chromium-family profiles (`Google Chrome`, `Brave`, `Microsoft Edge`,
 /// `Chromium`, `Vivaldi`) with live remote-debugging readiness, plus persistent
-/// Rune profiles (`rune-*`).
+/// Abyssal profiles (`abyssal-*`).
 pub fn list_chrome_profiles() -> Vec<ChromeProfile> {
     let mut all = Vec::new();
     let running = super::linux::scan_running_browser_processes();
@@ -1276,20 +1273,20 @@ pub fn list_chrome_profiles() -> Vec<ChromeProfile> {
         }
     }
 
-    if let Some(root) = rune_persistent_profiles_root() {
+    if let Some(root) = abyssal_persistent_profiles_root() {
         if let Ok(entries) = std::fs::read_dir(&root) {
-            let mut rune_profs = Vec::new();
+            let mut abyssal_profs = Vec::new();
             for entry in entries.flatten() {
                 let p = entry.path();
                 if p.is_dir() {
                     if let Some(stem) = p.file_name().and_then(|n| n.to_str()) {
-                        let dir_label = if stem.starts_with("rune-") {
+                        let dir_label = if stem.starts_with("abyssal-") {
                             stem.to_string()
                         } else {
-                            format!("rune-{stem}")
+                            format!("abyssal-{stem}")
                         };
-                        rune_profs.push(ChromeProfile {
-                            browser: "Rune Isolated".to_string(),
+                        abyssal_profs.push(ChromeProfile {
+                            browser: "Abyssal Isolated".to_string(),
                             directory: dir_label.clone(),
                             name: format!("Persistent AI profile ({dir_label})"),
                             email: None,
@@ -1298,8 +1295,8 @@ pub fn list_chrome_profiles() -> Vec<ChromeProfile> {
                     }
                 }
             }
-            rune_profs.sort_by(|a, b| a.directory.cmp(&b.directory));
-            all.extend(rune_profs);
+            abyssal_profs.sort_by(|a, b| a.directory.cmp(&b.directory));
+            all.extend(abyssal_profs);
         }
     }
     all
@@ -1337,8 +1334,8 @@ fn short_cdp_profile_dir(port: u16) -> PathBuf {
 fn sanitize_profile_slug(raw: &str) -> String {
     let stripped = raw
         .trim()
-        .trim_start_matches("rune:")
-        .trim_start_matches("rune-");
+        .trim_start_matches("abyss:")
+        .trim_start_matches("abyssal-");
     let slug: String = stripped
         .chars()
         .map(|c| {
@@ -2344,7 +2341,7 @@ fn match_browser_profile<'a>(
     None
 }
 
-fn find_live_session_for_rune_dir(profile_key: &str, dir: &Path) -> Option<u16> {
+fn find_live_session_for_abyssal_dir(profile_key: &str, dir: &Path) -> Option<u16> {
     let reg_port = {
         let g = crate::panic::lock(registry());
         let from_route = g.profile_routes.get(profile_key).and_then(|r| {
@@ -2378,7 +2375,7 @@ fn find_live_session_for_rune_dir(profile_key: &str, dir: &Path) -> Option<u16> 
             None,
             false,
             Some(dir.to_path_buf()),
-            Some("Rune Isolated".into()),
+            Some("Abyssal Isolated".into()),
         );
         return Some(p);
     }
@@ -2419,6 +2416,17 @@ pub fn launch_chrome_with_browser(
     .map(|o| o.report)
 }
 
+fn validate_guest_profile_combo(guest: bool, profile: Option<&str>) -> Result<()> {
+    if guest {
+        if let Some(raw) = profile.map(str::trim).filter(|s| !s.is_empty()) {
+            return Err(Error::invalid(format!(
+                "cannot combine `guest: true` with `chrome_profile: \"{raw}\"`. Remove `chrome_profile` to open a Guest window, or set `guest: false` (or omit `guest`) to use that profile."
+            )));
+        }
+    }
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn launch_chrome_with_browser_args(
     browser_hint: Option<&str>,
@@ -2431,6 +2439,7 @@ pub fn launch_chrome_with_browser_args(
     requested_headless: Option<bool>,
     requested_guest: Option<bool>,
 ) -> Result<ChromeLaunchOutcome> {
+    validate_guest_profile_combo(guest, profile)?;
     let extra_args = validate_chrome_args(raw_extra_args)?;
     let browsers = discover_browsers();
     if browsers.is_empty() && browser_hint.is_none() && debug_port.is_none() {
@@ -2585,16 +2594,16 @@ pub fn launch_chrome_with_browser_args(
         }
     }
 
-    // 2. Profile handling: distinguish `rune-*` persistent isolated profiles vs
+    // 2. Profile handling: distinguish `abyssal-*` persistent isolated profiles vs
     //    the user's main logged-in browser profiles (`Default`, `Profile 100`, email/name).
-    let mut persistent_rune_dir: Option<PathBuf> = None;
-    let mut rune_profile_raw: Option<String> = None;
+    let mut persistent_abyssal_dir: Option<PathBuf> = None;
+    let mut abyssal_profile_raw: Option<String> = None;
     let mut effective_browser_hint = browser_hint.map(str::to_string);
 
     if !guest {
         if let Some(raw_prof) = profile.map(str::trim).filter(|s| !s.is_empty()) {
             let (prof_browser_prefix, prof_query) = match raw_prof.split_once(':') {
-                Some((b, rest)) if !b.eq_ignore_ascii_case("rune") && !rest.trim().is_empty() => {
+                Some((b, rest)) if !b.eq_ignore_ascii_case("abyss") && !rest.trim().is_empty() => {
                     (Some(b.trim()), rest.trim())
                 }
                 _ => (None, raw_prof),
@@ -2604,10 +2613,10 @@ pub fn launch_chrome_with_browser_args(
             }
 
             let raw_lower = raw_prof.to_ascii_lowercase();
-            if raw_lower.starts_with("rune-") || raw_lower.starts_with("rune:") {
+            if raw_lower.starts_with("abyssal-") || raw_lower.starts_with("abyssal:") {
                 let slug = sanitize_profile_slug(raw_prof);
                 let norm_pk = normalize_profile_key(raw_prof);
-                if let Some(root) = rune_persistent_profiles_root() {
+                if let Some(root) = abyssal_persistent_profiles_root() {
                     let dir = root.join(&slug);
                     let _ = std::fs::create_dir_all(&dir);
                     #[cfg(unix)]
@@ -2617,8 +2626,8 @@ pub fn launch_chrome_with_browser_args(
                             std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700));
                     }
 
-                    // Re-attach to an already-running `rune-*` profile instead of hitting SingletonLock!
-                    if let Some(existing_port) = find_live_session_for_rune_dir(&norm_pk, &dir) {
+                    // Re-attach to an already-running `abyssal-*` profile instead of hitting SingletonLock!
+                    if let Some(existing_port) = find_live_session_for_abyssal_dir(&norm_pk, &dir) {
                         let tabs = list_tabs_on_port(existing_port)?;
                         let scoped =
                             filter_tabs_for_profile(existing_port, tabs.clone(), Some(raw_prof));
@@ -2699,8 +2708,8 @@ pub fn launch_chrome_with_browser_args(
                         });
                     }
 
-                    persistent_rune_dir = Some(dir);
-                    rune_profile_raw = Some(raw_prof.to_string());
+                    persistent_abyssal_dir = Some(dir);
+                    abyssal_profile_raw = Some(raw_prof.to_string());
                 }
             } else {
                 // User requested one of their real browser profiles (`Default`, `Profile 100`, `Buya`, email, or `"live"`/`"active"`).
@@ -2767,7 +2776,7 @@ pub fn launch_chrome_with_browser_args(
                         None => format!("`{prof_query}`"),
                     };
                     return Err(Error::Denied(format!(
-                        "cannot attach to {} user profile {prof_desc} yet because modern Chromium (136+) blocks external attachment to main user profiles unless remote debugging is enabled inside the browser. To let Rune control your logged-in {} account and open tabs without opening a blank profile: in your {} window, open `{}`, enable 'Allow remote debugging for this browser instance', then retry `launch_chrome` (and click Allow on the browser banner). For a separate clean or persistent automation browser that needs no toggle, omit `chrome_profile` or pass `chrome_profile: \"rune-default\"`.",
+                        "cannot attach to {} user profile {prof_desc} yet because modern Chromium (136+) blocks external attachment to main user profiles unless remote debugging is enabled inside the browser. To let Abyssal control your logged-in {} account and open tabs without opening a blank profile: in your {} window, open `{}`, enable 'Allow remote debugging for this browser instance', then retry `launch_chrome` (and click Allow on the browser banner). For a separate clean or persistent automation browser that needs no toggle, omit `chrome_profile` or pass `chrome_profile: \"abyssal-default\"`.",
                         owner_browser.display_name,
                         owner_browser.display_name,
                         owner_browser.display_name,
@@ -2786,7 +2795,7 @@ pub fn launch_chrome_with_browser_args(
                     .map(|b| b.inspect_url)
                     .unwrap_or("chrome://inspect/#remote-debugging");
                 return Err(Error::Denied(format!(
-                    "cannot attach to {b_name} user profile `{prof_query}`: no matching live or configured browser profile was found with remote debugging active. To let Rune control your logged-in {b_name} account: in your {b_name} window, open `{inspect_url}`, enable 'Allow remote debugging for this browser instance', then retry `launch_chrome` (and click Allow on the browser banner). For a separate clean or persistent automation browser that needs no toggle, omit `chrome_profile` or pass `chrome_profile: \"rune-default\"`."
+                    "cannot attach to {b_name} user profile `{prof_query}`: no matching live or configured browser profile was found with remote debugging active. To let Abyssal control your logged-in {b_name} account: in your {b_name} window, open `{inspect_url}`, enable 'Allow remote debugging for this browser instance', then retry `launch_chrome` (and click Allow on the browser banner). For a separate clean or persistent automation browser that needs no toggle, omit `chrome_profile` or pass `chrome_profile: \"abyssal-default\"`."
                 )));
             }
         }
@@ -2797,7 +2806,7 @@ pub fn launch_chrome_with_browser_args(
     })?;
     let bin = chosen.executable.clone();
     let port = debug_port.unwrap_or_else(pick_free_port);
-    let (data_dir, cleanup_dir) = match persistent_rune_dir {
+    let (data_dir, cleanup_dir) = match persistent_abyssal_dir {
         Some(dir) => (dir, false),
         None => (short_cdp_profile_dir_for(&bin, port), true),
     };
@@ -2886,7 +2895,7 @@ pub fn launch_chrome_with_browser_args(
         guest,
         extra_args.clone(),
     );
-    if let Some(ref rprof) = rune_profile_raw {
+    if let Some(ref rprof) = abyssal_profile_raw {
         let rich_tab = if has_browser_ws(port) {
             list_tabs_on_port(port)
                 .ok()
@@ -2967,7 +2976,7 @@ pub fn launch_chrome_with_browser_args(
             if let Err(err) = browser_navigate_for_profile(
                 Some(port),
                 Some(tid),
-                rune_profile_raw.as_deref(),
+                abyssal_profile_raw.as_deref(),
                 initial_url,
             ) {
                 let _ = browser_close(Some(port));
@@ -3410,7 +3419,7 @@ pub fn browser_navigate_for_profile(
 }
 
 /// Inspect the active DOM and interactive elements of a tab in the background
-/// via CDP, stamping each element with a 1-based `index` (`data-rune-idx`) so
+/// via CDP, stamping each element with a 1-based `index` (`data-abyssal-idx`) so
 /// `browser_action` can target it deterministically.
 pub fn browser_snapshot(cdp_port: Option<u16>, tab_id: Option<&str>) -> Result<BrowserSnapshot> {
     browser_snapshot_for_profile(cdp_port, tab_id, None)
@@ -3427,8 +3436,8 @@ pub fn browser_snapshot_for_profile(
     let tab = resolve_tab_for_profile(port, tab_id, profile)?;
     let js = r#"
 (() => {
-    for (const stale of document.querySelectorAll('[data-rune-idx]')) {
-        stale.removeAttribute('data-rune-idx');
+    for (const stale of document.querySelectorAll('[data-abyssal-idx]')) {
+        stale.removeAttribute('data-abyssal-idx');
     }
     const query = 'a, button, input, textarea, select, summary, [role="button"], [role="link"], [role="textbox"], [role="searchbox"], [role="checkbox"], [role="radio"], [role="combobox"], [role="tab"], [role="menuitem"], [role="switch"], [role="option"], [contenteditable="true"], [onclick]';
     const nodes = Array.from(document.querySelectorAll(query));
@@ -3441,7 +3450,7 @@ pub fn browser_snapshot_for_profile(
         const r = el.getBoundingClientRect();
         if (r.width < 2 || r.height < 2) continue;
         if (r.bottom < 0 || r.right < 0 || r.top > window.innerHeight * 2 || r.left > window.innerWidth * 2) continue;
-        el.setAttribute('data-rune-idx', String(idx));
+        el.setAttribute('data-abyssal-idx', String(idx));
         const tag = (el.tagName || '').toLowerCase();
         const role = el.getAttribute('role') || '';
         const inputType = (el.getAttribute('type') || '').toLowerCase();
@@ -3464,7 +3473,7 @@ pub fn browser_snapshot_for_profile(
             el.value ||
             ''
         ).replace(/\s+/g, ' ').trim().slice(0, 120);
-        let selector = `[data-rune-idx="${idx}"]`;
+        let selector = `[data-abyssal-idx="${idx}"]`;
         if (el.id && document.querySelectorAll(`#${CSS.escape(el.id)}`).length === 1) {
             selector = `#${CSS.escape(el.id)}`;
         }
@@ -3547,13 +3556,13 @@ pub fn browser_snapshot_for_profile(
 fn target_js_expr(element_index: Option<usize>, selector: Option<&str>) -> Result<String> {
     if let Some(idx) = element_index {
         return Ok(format!(
-            "document.querySelector('[data-rune-idx=\"{idx}\"]')"
+            "document.querySelector('[data-abyssal-idx=\"{idx}\"]')"
         ));
     }
     if let Some(sel) = selector.map(str::trim).filter(|s| !s.is_empty()) {
         if let Ok(idx) = sel.parse::<usize>() {
             return Ok(format!(
-                "document.querySelector('[data-rune-idx=\"{idx}\"]')"
+                "document.querySelector('[data-abyssal-idx=\"{idx}\"]')"
             ));
         }
         let lit = serde_json::to_string(sel).unwrap_or_else(|_| "\"\"".into());
@@ -4551,7 +4560,7 @@ pub fn browser_screenshot_for_profile(
     })
 }
 
-/// Gracefully close a Rune-spawned CDP browser instance on `cdp_port`, or safely
+/// Gracefully close a Abyssal-spawned CDP browser instance on `cdp_port`, or safely
 /// detach without closing the browser when attached to the user's own browser.
 pub fn browser_close(cdp_port: Option<u16>) -> Result<()> {
     let port = resolve_cdp_port(cdp_port)?;
@@ -5603,7 +5612,7 @@ mod tests {
                     return None;
                 }
                 let expr = req["params"]["expression"].as_str().unwrap_or("");
-                if expr.contains("data-rune-idx") {
+                if expr.contains("data-abyssal-idx") {
                     return Some(json!({
                         "result": {
                             "result": {
@@ -5779,7 +5788,7 @@ mod tests {
             "Page.enable" | "Page.navigate" => Some(json!({ "result": {} })),
             "Runtime.evaluate" => {
                 let expr = req["params"]["expression"].as_str().unwrap_or("");
-                if expr.contains("data-rune-idx") {
+                if expr.contains("data-abyssal-idx") {
                     Some(json!({
                         "result": {
                             "exceptionDetails": { "text": "ReferenceError: dom_boom" }
@@ -5864,7 +5873,7 @@ mod tests {
             None,
         );
         record_profile_route(
-            "rune-acct-a",
+            "abyssal-acct-a",
             port_a,
             None,
             None,
@@ -5880,7 +5889,7 @@ mod tests {
             None,
         );
         record_profile_route(
-            "rune-acct-b",
+            "abyssal-acct-b",
             port_b,
             None,
             None,
@@ -5889,15 +5898,15 @@ mod tests {
         );
 
         assert_eq!(
-            active_cdp_port_for_profile(Some("rune-acct-a")),
+            active_cdp_port_for_profile(Some("abyssal-acct-a")),
             Some(port_a)
         );
         assert_eq!(
-            active_cdp_port_for_profile(Some("rune-acct-b")),
+            active_cdp_port_for_profile(Some("abyssal-acct-b")),
             Some(port_b)
         );
-        let tabs_a = browser_tabs_for_profile(None, Some("rune-acct-a")).unwrap();
-        let tabs_b = browser_tabs_for_profile(None, Some("rune-acct-b")).unwrap();
+        let tabs_a = browser_tabs_for_profile(None, Some("abyssal-acct-a")).unwrap();
+        let tabs_b = browser_tabs_for_profile(None, Some("abyssal-acct-b")).unwrap();
         assert_eq!(
             tabs_a.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(),
             vec!["TA1"]
@@ -6053,11 +6062,14 @@ mod tests {
     }
 
     #[test]
-    fn rune_profile_reattaches_live_port_from_devtools_active_port() {
+    fn abyssal_profile_reattaches_live_port_from_devtools_active_port() {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind live port");
         let port = listener.local_addr().unwrap().port();
-        let dir =
-            std::env::temp_dir().join(format!("rune-cdp-reattach-{}-{}", std::process::id(), port));
+        let dir = std::env::temp_dir().join(format!(
+            "abyssal-cdp-reattach-{}-{}",
+            std::process::id(),
+            port
+        ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
@@ -6066,7 +6078,7 @@ mod tests {
         )
         .unwrap();
 
-        let found = find_live_session_for_rune_dir("rune:acct-reattach", &dir);
+        let found = find_live_session_for_abyssal_dir("abyss:acct-reattach", &dir);
         assert_eq!(found, Some(port));
         assert_eq!(
             browser_ws_for_port(port).map(|(u, _)| u),
@@ -6131,7 +6143,7 @@ mod tests {
         ];
         let (built, eff_headless) = build_chrome_launch_args(
             45678,
-            Path::new("/tmp/rune-prof"),
+            Path::new("/tmp/abyssal-prof"),
             true,
             false,
             super::super::DisplayBackend::LinuxWaylandKde,
@@ -6160,7 +6172,7 @@ mod tests {
         // Plain headless still includes --disable-gpu.
         let (plain, _) = build_chrome_launch_args(
             45679,
-            Path::new("/tmp/rune-prof"),
+            Path::new("/tmp/abyssal-prof"),
             true,
             false,
             super::super::DisplayBackend::LinuxWaylandKde,
@@ -6173,7 +6185,7 @@ mod tests {
         // Caller passing --headless=new promotes effective_headless even when headless=false.
         let (promo, promo_h) = build_chrome_launch_args(
             45680,
-            Path::new("/tmp/rune-prof"),
+            Path::new("/tmp/abyssal-prof"),
             false,
             false,
             super::super::DisplayBackend::LinuxWaylandKde,
@@ -6194,7 +6206,7 @@ mod tests {
             port,
             Some("TAB1".into()),
             42,
-            PathBuf::from("/tmp/rune-note-test"),
+            PathBuf::from("/tmp/abyss-note-test"),
             false,
             None,
             true,
@@ -6252,7 +6264,7 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(amb.contains("ambiguous"), "{amb}");
-        let nf = resolve_tab_in(&tabs, "DEADBEEF", Some("rune-x"), 9222)
+        let nf = resolve_tab_in(&tabs, "DEADBEEF", Some("abyss-x"), 9222)
             .unwrap_err()
             .to_string();
         assert!(nf.contains("Available tabs:"), "{nf}");
@@ -6282,5 +6294,39 @@ mod tests {
         .unwrap_err()
         .to_string();
         assert!(err.contains("browser_screenshot"), "{err}");
+    }
+
+    #[test]
+    fn launch_chrome_rejects_guest_combined_with_chrome_profile() {
+        for bad in [
+            "abyssal-default",
+            "Default",
+            "Profile 1",
+            "live",
+            "active",
+            "user@example.com",
+        ] {
+            let err = launch_chrome_with_browser_args(
+                None,
+                Some(bad),
+                true,
+                None,
+                Some(9222),
+                false,
+                &[],
+                None,
+                Some(true),
+            )
+            .unwrap_err()
+            .to_string();
+            assert!(err.contains("guest: true"), "{bad}: {err}");
+            assert!(err.contains(bad), "{bad}: {err}");
+            assert!(err.contains("chrome_profile"), "{bad}: {err}");
+        }
+        assert!(validate_guest_profile_combo(true, None).is_ok());
+        assert!(validate_guest_profile_combo(true, Some("")).is_ok());
+        assert!(validate_guest_profile_combo(true, Some("   ")).is_ok());
+        assert!(validate_guest_profile_combo(false, Some("Default")).is_ok());
+        assert!(validate_guest_profile_combo(false, Some("abyssal-work")).is_ok());
     }
 }

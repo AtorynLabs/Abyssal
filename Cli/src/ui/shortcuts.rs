@@ -1,5 +1,5 @@
-//! Canonical registry, terminal-safe validation, and `rune.toml` persistence
-//! for all customizable keyboard shortcuts in Rune.
+//! Canonical registry, terminal-safe validation, and `abyssal.toml` persistence
+//! for all customizable keyboard shortcuts in Abyssal.
 
 use std::collections::BTreeMap;
 
@@ -374,7 +374,7 @@ pub fn format_key(key: &Key) -> Option<String> {
 }
 
 pub fn overrides_map(
-    config: &runeengine::settings::configuration::Configuration,
+    config: &abyssalengine::settings::configuration::Configuration,
 ) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
     if let Some(obj) = config.get("shortcuts").as_object() {
@@ -397,7 +397,7 @@ pub fn overrides_map(
 
 pub fn active_chord(
     id: &str,
-    config: &runeengine::settings::configuration::Configuration,
+    config: &abyssalengine::settings::configuration::Configuration,
 ) -> String {
     if let Some(custom) = config
         .get("shortcuts")
@@ -416,12 +416,12 @@ pub fn active_chord(
 
 pub fn active_key(
     id: &str,
-    config: &runeengine::settings::configuration::Configuration,
+    config: &abyssalengine::settings::configuration::Configuration,
 ) -> Option<Key> {
     parse_chord(&active_chord(id, config))
 }
 
-pub fn is_custom(id: &str, config: &runeengine::settings::configuration::Configuration) -> bool {
+pub fn is_custom(id: &str, config: &abyssalengine::settings::configuration::Configuration) -> bool {
     let Some(def) = find(id) else {
         return false;
     };
@@ -430,7 +430,7 @@ pub fn is_custom(id: &str, config: &runeengine::settings::configuration::Configu
 
 pub fn resolve_global(
     key: &Key,
-    config: &runeengine::settings::configuration::Configuration,
+    config: &abyssalengine::settings::configuration::Configuration,
 ) -> Option<&'static str> {
     for def in ALL {
         if let Kind::Global(action_id) = def.kind {
@@ -444,7 +444,7 @@ pub fn resolve_global(
 
 pub fn resolve_editing(
     key: &Key,
-    config: &runeengine::settings::configuration::Configuration,
+    config: &abyssalengine::settings::configuration::Configuration,
 ) -> Option<EditAction> {
     for def in ALL {
         if let Kind::Editing(action) = def.kind {
@@ -458,7 +458,7 @@ pub fn resolve_editing(
 
 pub fn resolve_models(
     key: &Key,
-    config: &runeengine::settings::configuration::Configuration,
+    config: &abyssalengine::settings::configuration::Configuration,
 ) -> Option<&'static str> {
     for def in ALL {
         if let Kind::Models(action_id) = def.kind {
@@ -511,11 +511,11 @@ fn surface_conflict(id: &str, key: &Key, chord: &str) -> Option<String> {
 
 /// Validates a newly captured key for shortcut `id`, enforcing >= 2 key
 /// combinations, blocking terminal-unsafe/reserved chords, and rejecting
-/// conflicts with any hardcoded UI surface chord, Rune shortcut, or fixed editing chord.
+/// conflicts with any hardcoded UI surface chord, Abyssal shortcut, or fixed editing chord.
 pub fn validate_rebind(
     id: &str,
     key: &Key,
-    config: &runeengine::settings::configuration::Configuration,
+    config: &abyssalengine::settings::configuration::Configuration,
 ) -> Result<String, String> {
     let Some(chord) = format_key(key) else {
         return Err("Requires a 2-3 key combination (e.g. Ctrl+K, Alt+D, Alt+M).".into());
@@ -596,21 +596,27 @@ pub fn save_override(id: &str, new_chord: Option<&str>) -> Result<(), String> {
     let Some(def) = find(id) else {
         return Err(format!("Unknown shortcut `{id}`."));
     };
-    let home = runeengine::store::Db::home_dir().map_err(|e| e.to_string())?;
+    let home = abyssalengine::store::Db::home_dir().map_err(|e| e.to_string())?;
     let val = match new_chord {
         Some(c) if !c.eq_ignore_ascii_case(def.default_chord) => Some(json!(c)),
         _ => None,
     };
     let key = format!("shortcuts.{id}");
-    runeengine::settings::configuration::Configuration::edit(&home, Some(&key), val, false, None)
-        .map_err(|e| e.to_string())?;
+    abyssalengine::settings::configuration::Configuration::edit(
+        &home,
+        Some(&key),
+        val,
+        false,
+        None,
+    )
+    .map_err(|e| e.to_string())?;
     let _ = super::runtime_configuration().reload_if_changed();
     Ok(())
 }
 
 pub fn reset_all() -> Result<(), String> {
-    let home = runeengine::store::Db::home_dir().map_err(|e| e.to_string())?;
-    runeengine::settings::configuration::Configuration::edit(
+    let home = abyssalengine::store::Db::home_dir().map_err(|e| e.to_string())?;
+    abyssalengine::settings::configuration::Configuration::edit(
         &home,
         Some("shortcuts"),
         Some(Value::Null),
@@ -628,7 +634,7 @@ mod tests {
 
     #[test]
     fn all_default_shortcuts_parse_and_have_unique_chords() {
-        let cfg = runeengine::settings::configuration::Configuration::default();
+        let cfg = abyssalengine::settings::configuration::Configuration::default();
         let mut seen = std::collections::HashSet::new();
         for def in ALL {
             let parsed = parse_chord(def.default_chord).unwrap_or_else(|| {
@@ -648,7 +654,7 @@ mod tests {
 
     #[test]
     fn rebind_rejects_single_keys_reserved_and_conflicts() {
-        let cfg = runeengine::settings::configuration::Configuration::default();
+        let cfg = abyssalengine::settings::configuration::Configuration::default();
         assert!(validate_rebind("toggle_drafts", &Key::Char('d'), &cfg).is_err());
         assert!(validate_rebind("toggle_drafts", &Key::Tab, &cfg).is_err());
         assert!(validate_rebind("toggle_drafts", &Key::Ctrl('c'), &cfg).is_err());
@@ -662,7 +668,7 @@ mod tests {
 
     #[test]
     fn rebind_rejects_all_hardcoded_ui_surface_conflicts() {
-        let cfg = runeengine::settings::configuration::Configuration::default();
+        let cfg = abyssalengine::settings::configuration::Configuration::default();
 
         for (key, expected_terms) in [
             (Key::Alt('f'), &["Search", "Settings"][..]),
@@ -720,15 +726,16 @@ mod tests {
 
     #[test]
     fn rebind_still_blocks_ctrl_g_and_alt_r_even_when_defaults_are_overridden() {
-        let home = std::env::temp_dir().join(format!("rune-shortcuts-test-{}", std::process::id()));
+        let home =
+            std::env::temp_dir().join(format!("abyss-shortcuts-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(&home).unwrap();
         std::fs::write(
-            home.join("rune.toml"),
+            home.join("abyssal.toml"),
             "[shortcuts]\nopen_settings = \"Alt+G\"\nedit_redo = \"Alt+Z\"\nrefresh_model_catalog = \"Alt+B\"\nenter_model_id = \"Alt+M\"\n",
         )
         .unwrap();
-        let cfg = runeengine::settings::configuration::Shared::load(&home)
+        let cfg = abyssalengine::settings::configuration::Shared::load(&home)
             .unwrap()
             .snapshot();
 

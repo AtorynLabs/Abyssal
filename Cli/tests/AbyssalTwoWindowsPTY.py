@@ -1,0 +1,127 @@
+"""Two windows on one session stay one picture, and neither takes the other down.
+
+    python3 -I Cli/tests/AbyssalTwoWindowsPTY.py [path/to/abyss]
+
+Window A creates session 1 (scripted provider), window B resumes it.
+  0. A draws the message that created the session as its own question — that
+     first message is stored by A and announced later by the session's host.
+  1. What A sends and the answer to it appear in B as they happen.
+  2. A window that opens afterwards (C) shows the whole conversation.
+  3. Ctrl+O in A (it writes `ui.sidebar` to abyssal.toml) leaves every window alive
+     and the setting flips each time — the press that once ended all processes.
+"""
+import json, os, re, shutil, signal, subprocess, sys, tempfile, time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import AbyssalTerminal
+
+ROOT = Path(tempfile.mkdtemp(prefix="AbyssalTwoWindows.", dir=str(Path(__file__).resolve().parents[2]/"target/test-tmp")))
+HOME = ROOT / "Home"; HOME.mkdir()
+PROJECT = ROOT / "Project"; PROJECT.mkdir()
+BIN = sys.argv[1] if len(sys.argv) > 1 else str(Path(__file__).resolve().parents[2] / "target/debug" / ("abyss.exe" if AbyssalTerminal.WINDOWS else "abyss"))
+(HOME / "fixture.json").write_text(json.dumps({"responses": [{"chunks": [{"text": f"Reply number {n}."}]} for n in range(1, 7)]}))
+(HOME / "abyssal.toml").write_text('[providers]\ndefault = "fixture"\n[[providers.list]]\nname = "fixture"\nbase_url = "http://127.0.0.1:1"\napi = "openai"\nauth = { header = "Authorization", prefix = "Bearer " }\n[[providers.list.models]]\nid = "test"\nthinking = false\ncontext = 32768\n')
+
+
+class Window:
+    def __init__(self, args):
+        env = dict(os.environ, ABYSSAL_HOME=str(HOME), TERM="xterm-256color", COLORTERM="truecolor")
+        self.term = AbyssalTerminal.Terminal([BIN, *args], env, 34, 140)
+        self.out = bytearray()
+
+    def drain(self):
+        self.out.extend(self.term.read())
+
+    def send(self, data):
+        self.term.write(data)
+
+    def alive(self):
+        return self.term.alive()
+
+    def shows(self, text):
+        return text.encode() in self.out
+
+    def shows_question(self, text):
+        """A user block: the `you ·` rule, then the text, as drawn (colour taken out)."""
+        plain = re.sub(rb"\x1b\[[0-9;?]*[ -/]*[@-~]", b"", self.out).decode("utf-8", "replace")
+        rule = plain.find("you \u00b7")
+        return rule >= 0 and text in plain[rule:]
+
+
+def until(predicate, description, windows, timeout=40):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        for w in windows:
+            w.drain()
+        if predicate():
+            return
+        time.sleep(0.05)
+    raise AssertionError(description)
+
+
+def sidebar_value():
+    for line in (HOME / "abyssal.toml").read_text().splitlines():
+        if line.strip().startswith("sidebar"):
+            return line.split("=")[1].split("#")[0].strip()
+    return None
+
+
+def transcript():
+    path = next(HOME.glob("projects/*/sessions/1/session.jsonl"), None)
+    return path.read_text() if path else ""
+
+
+def hosts():
+    return AbyssalTerminal.hosts(HOME)
+
+
+windows = []
+try:
+    a = Window(["-project", str(PROJECT), "-script", str(HOME / "fixture.json")]); windows.append(a)
+    until(lambda: a.shows("test"), "A: first paint", windows)
+    a.send(b"first question\r")
+    until(lambda: transcript().count('"assistant"') >= 1, "A: first answer stored", windows)
+    until(lambda: a.shows_question("first question") and a.shows("Reply number 1."),
+          "A: draws the message that created the session, and its answer", windows)
+    b = Window(["-project", str(PROJECT), "-resume", "1"]); windows.append(b)
+    until(lambda: b.shows("Reply number 1."), "B: shows the answer given before it opened", windows)
+
+    a.send(b"second question\r")
+    until(lambda: b.shows("second question") and b.shows("Reply number 2."),
+          "B: shows what A sent and the answer to it, live", windows)
+
+    c = Window(["-project", str(PROJECT), "-resume", "1"]); windows.append(c)
+    until(lambda: c.shows("first question") and c.shows("Reply number 2."),
+          "C: a window opened later shows the whole conversation", windows)
+
+    results = []
+    for press in (1, 2):
+        before = sidebar_value()
+        a.send(b"\x0f")  # Ctrl+O
+        time.sleep(2.5)  # several configuration polls
+        for w in windows:
+            w.drain()
+        results.append((before, sidebar_value(), [w.alive() for w in windows]))
+    for before, after, alive in results:
+        assert all(alive), f"a window ended after Ctrl+O: {alive}"
+        assert before != after, f"Ctrl+O did not flip ui.sidebar ({before} -> {after})"
+    before_esc = sidebar_value()
+    a.send(b"\x1b")  # Esc when idle must NOT close the side panel
+    time.sleep(1.0)
+    for w in windows:
+        w.drain()
+    assert sidebar_value() == before_esc, f"Esc must not close side panel ({before_esc} -> {sidebar_value()})"
+    print("two windows: ok")
+finally:
+    for w in windows:
+        if w.alive():
+            try:
+                w.send(b"\x03\x03")
+                if not w.term.wait(8):
+                    w.term.kill()
+            except Exception:
+                w.term.kill()
+    for h in hosts():
+        AbyssalTerminal.kill(h)
+    shutil.rmtree(ROOT, ignore_errors=True)

@@ -1,4 +1,4 @@
-//! SDK OAuth with origin-restricted HTTP and Rune's existing private secret store.
+//! SDK OAuth with origin-restricted HTTP and Abyssal's existing private secret store.
 use super::config::{Auth, ResolvedServer, Settings};
 use crate::{panic, Error, Result};
 use rmcp::transport::auth::{
@@ -66,7 +66,7 @@ impl CredentialStore for Store {
 /// the store name files and causes, never a credential's value.
 fn store_error(error: Error) -> AuthError {
     AuthError::CredentialStoreError(format!(
-        "Rune could not access its MCP credential store: {error}"
+        "Abyssal could not access its MCP credential store: {error}"
     ))
 }
 
@@ -187,7 +187,7 @@ pub async fn begin(
     let address = listener.local_addr()?;
     let redirect = format!("http://{address}/callback");
     let mut request = AuthorizationRequest::new(&redirect)
-        .with_client_name("Rune")
+        .with_client_name("Abyssal")
         .with_application_type("native");
     if let Auth::Oauth {
         client_id, scopes, ..
@@ -229,7 +229,7 @@ pub async fn begin(
                 if !current.iter().any(|s|s.id==server.id&&s.approved&&s.digest==server.digest){return Err(Error::Denied("MCP definition changed during login".into()));}
                 let callback=format!("http://{address}{target}");
                 let result=session.handle_callback_url(&callback).await;
-                let body=if result.is_ok(){"Rune sign-in complete. You can close this page."}else{"Rune sign-in failed. Return to Rune and try again."};
+                let body=if result.is_ok(){"Abyssal sign-in complete. You can close this page."}else{"Abyssal sign-in failed. Return to Abyssal and try again."};
                 let reply=format!("HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",body.len());
                 let _=socket.write_all(reply.as_bytes()).await;
                 let _=socket.shutdown().await;

@@ -1,6 +1,6 @@
-//! Interactive terminal model picker (`rune -model` on a TTY).
+//! Interactive terminal model picker (`abyss -model` on a TTY).
 //!
-//! Matches the visual language of `picker.rs` (`rune -session`): live search
+//! Matches the visual language of `picker.rs` (`abyss -session`): live search
 //! box, active model pinned at the top, `:free` rendered as a clean badge,
 //! and optional `Tab` cycling across configured providers.
 

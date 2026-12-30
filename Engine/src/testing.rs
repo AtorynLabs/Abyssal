@@ -5,7 +5,7 @@
 
 /// The scripts these tests run are POSIX. On Windows, where `auto` is
 /// PowerShell, they run in Git Bash (`platform::fixture::posix_shell`): what
-/// is tested is Rune's terminal on Windows — ConPTY, jobs, confinement — not
+/// is tested is Abyssal's terminal on Windows — ConPTY, jobs, confinement — not
 /// PowerShell reading bash. The Windows shells have tests of their own.
 pub fn posix_shell_for_tests(data: &std::path::Path) {
     if crate::platform::OS != crate::platform::Os::Windows {

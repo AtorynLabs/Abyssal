@@ -1,5 +1,5 @@
 //! Persistent per-process command runner executing under the local sandbox
-//! account (`rune-sbx-<8hex>`).
+//! account (`abyssal-sbx-<8hex>`).
 //!
 //! An unprivileged Windows process can start a process under another local
 //! user account only through `CreateProcessWithLogonW` (`seclogon`), which
@@ -12,8 +12,8 @@
 //! list without holding `SeAssignPrimaryTokenPrivilege` (measured on Windows
 //! Server 2025, 2026-10-18).
 //!
-//! Rune therefore starts one helper process (`-sandbox-runner <pipe>`) per
-//! Rune process via `CreateProcessWithLogonW(LOGON_WITH_PROFILE)` and speaks
+//! Abyssal therefore starts one helper process (`-sandbox-runner <pipe>`) per
+//! Abyssal process via `CreateProcessWithLogonW(LOGON_WITH_PROFILE)` and speaks
 //! to it over a private named pipe whose DACL admits only the owner and the
 //! sandbox account.
 
@@ -75,7 +75,7 @@ unsafe extern "C" fn init_sandbox_helper() {
 }
 
 /// Intercept `-sandbox-runner <pipe>` and `-sandbox account-setup <path>` at
-/// process startup so both `rune.exe` and test binaries can serve as the
+/// process startup so both `abyss.exe` and test binaries can serve as the
 /// helper executable.
 pub(super) fn maybe_run_from_args() {
     let mut args = std::env::args_os();
@@ -88,7 +88,7 @@ pub(super) fn maybe_run_from_args() {
             Some(pipe) => match run_server(&pipe) {
                 Ok(()) => 0,
                 Err(err) => {
-                    eprintln!("rune -sandbox-runner: {err}");
+                    eprintln!("abyss -sandbox-runner: {err}");
                     1
                 }
             },
@@ -103,7 +103,7 @@ pub(super) fn maybe_run_from_args() {
                     Some(path) => match super::account::setup_account_at(Path::new(&path)) {
                         Ok(()) => 0,
                         Err(err) => {
-                            eprintln!("rune -sandbox account-setup: {err}");
+                            eprintln!("abyss -sandbox account-setup: {err}");
                             1
                         }
                     },
@@ -219,7 +219,7 @@ fn client_slot() -> &'static Mutex<Option<RunnerClient>> {
     CLIENT.get_or_init(Default::default)
 }
 
-/// Drop the active runner connection (called on `rune -sandbox reset`).
+/// Drop the active runner connection (called on `abyss -sandbox reset`).
 pub(super) fn stop_runner() {
     if let Some(client) = crate::panic::lock(client_slot()).take() {
         unsafe { TerminateProcess(client.process.as_raw_handle(), 0) };
@@ -443,7 +443,7 @@ impl RunnerClient {
 
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let pipe_name = format!(
-            r"\\.\pipe\rune-runner-{}-{}-{:016x}",
+            r"\\.\pipe\abyssal-runner-{}-{}-{:016x}",
             unsafe { GetCurrentProcessId() },
             NEXT.fetch_add(1, Ordering::Relaxed),
             rand::rngs::OsRng.next_u64()
@@ -557,11 +557,11 @@ impl RunnerClient {
 /// of the account makes its profile, which takes seconds.
 const RUNNER_READY_MS: u32 = 120_000;
 
-/// A runner that dies or hangs before its handshake would leave Rune waiting
+/// A runner that dies or hangs before its handshake would leave Abyssal waiting
 /// for its connection, or its first reply, for ever — every confined command
 /// of the process behind it. A watcher ends that wait: at the runner's end,
 /// or once [`RUNNER_READY_MS`] passed (stopping it first), it connects to the
-/// pipe itself, so the connection Rune waits for comes and is found not the
+/// pipe itself, so the connection Abyssal waits for comes and is found not the
 /// runner's; a stopped runner breaks the pipe a reply is awaited on.
 fn watch_until_ready(
     runner: &OwnedHandle,
@@ -571,7 +571,7 @@ fn watch_until_ready(
     let process = runner.try_clone()?;
     let pipe_name = pipe_name.to_string();
     std::thread::Builder::new()
-        .name("rune-runner-watch".into())
+        .name("abyssal-runner-watch".into())
         .spawn(move || {
             let waited = unsafe { WaitForSingleObject(process.as_raw_handle(), RUNNER_READY_MS) };
             if ready.load(Ordering::SeqCst) {
@@ -649,7 +649,7 @@ fn stage_runner_binary(staging_home: &Path, account_sid: &Sid) -> io::Result<Pat
 
     let runner_dir = staging_home.join("sandbox").join("runner");
     std::fs::create_dir_all(&runner_dir)?;
-    let staged_name = format!("rune-runner-{}-{fp}.exe", crate::VERSION);
+    let staged_name = format!("abyssal-runner-{}-{fp}.exe", crate::VERSION);
     let staged = runner_dir.join(&staged_name);
 
     let matches_source =
@@ -690,7 +690,7 @@ fn stage_runner_binary(staging_home: &Path, account_sid: &Sid) -> io::Result<Pat
             let name = entry.file_name();
             if name != OsStr::new(&staged_name) {
                 let text = name.to_string_lossy();
-                if text.starts_with("rune-runner-") || text.starts_with("stage-") {
+                if text.starts_with("abyssal-runner-") || text.starts_with("stage-") {
                     let _ = std::fs::remove_file(entry.path());
                 }
             }
@@ -730,7 +730,7 @@ fn lock_runner_process_dacl(owner_sid: &str) -> Result<(), String> {
     .map_err(|e| format!("SetKernelObjectSecurity(runner): {e}"))
 }
 
-/// Entry point when invoked as `rune -sandbox-runner <pipe>`.
+/// Entry point when invoked as `abyss -sandbox-runner <pipe>`.
 pub fn run_server(pipe_name: &OsStr) -> Result<(), String> {
     let wide_pipe = wide(pipe_name).map_err(|e| e.to_string())?;
     let handle = owned(unsafe {
@@ -1051,7 +1051,7 @@ fn dup_into(
     Ok(out)
 }
 
-/// Pull a handle out of the runner process into the current Rune process and
+/// Pull a handle out of the runner process into the current Abyssal process and
 /// atomically close the runner's copy (`DUPLICATE_CLOSE_SOURCE`).
 fn pull_from_runner(runner_process: HANDLE, remote_handle: HANDLE) -> io::Result<OwnedHandle> {
     let mut out: HANDLE = std::ptr::null_mut();
@@ -1175,14 +1175,14 @@ mod tests {
 
     #[test]
     fn exe_fingerprint_changes_across_version_size_and_mtime() {
-        let exe = Path::new(r"C:\Users\owner\.local\bin\rune.exe");
+        let exe = Path::new(r"C:\Users\owner\.local\bin\abyss.exe");
         let base = exe_fingerprint("0.3.2", exe, 1_048_576, 1_700_000_000);
         assert_eq!(base.len(), 16);
         assert_eq!(
             base,
             exe_fingerprint(
                 "0.3.2",
-                Path::new(r"c:\users\OWNER\.local\bin\rune.exe"),
+                Path::new(r"c:\users\OWNER\.local\bin\abyss.exe"),
                 1_048_576,
                 1_700_000_000,
             ),

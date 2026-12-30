@@ -75,9 +75,9 @@ impl super::App {
         {
             return Some(if self.working() {
                 if self.viewing_sub_agent.is_some() {
-                    "press ctrl+c again to leave Rune · esc to return"
+                    "press ctrl+c again to leave Abyssal · esc to return"
                 } else {
-                    "press ctrl+c again to leave Rune · esc twice to stop AI"
+                    "press ctrl+c again to leave Abyssal · esc twice to stop AI"
                 }
             } else {
                 "press ctrl+c again to leave"
@@ -358,11 +358,11 @@ mod tests {
         let at = app.status_at;
         app.stop_armed = true;
         app.stop_armed_at = Some(Instant::now());
-        app.on_event(runeengine::proto::Event::Thinking {
+        app.on_event(abyssalengine::proto::Event::Thinking {
             session: app.session.unwrap(),
             delta: "thinking".into(),
         });
-        app.on_event(runeengine::proto::Event::Text {
+        app.on_event(abyssalengine::proto::Event::Text {
             session: app.session.unwrap(),
             delta: "answer".into(),
         });
@@ -433,18 +433,18 @@ mod tests {
         })
     }
 
-    /// 0.9.9 regression: a window taken over by a live update said "Rune CLI
+    /// 0.9.9 regression: a window taken over by a live update said "Abyssal CLI
     /// updated to … (live)." and the session view applied right after wiped it
-    /// before any frame showed it (RuneLoaderPTY "the new build's window drawn").
+    /// before any frame showed it (AbyssalLoaderPTY "the new build's window drawn").
     #[test]
     fn a_transition_notice_survives_the_session_view_it_brings() {
         let mut app = crate::ui::App::for_test();
-        app.note_transition("Rune CLI updated to v9.9.9 (live).");
+        app.note_transition("Abyssal CLI updated to v9.9.9 (live).");
         let view = view(&app);
         app.apply_view(&view);
         assert_eq!(
             app.footer_text(),
-            Some("Rune CLI updated to v9.9.9 (live).")
+            Some("Abyssal CLI updated to v9.9.9 (live).")
         );
         // It was the reason for that one view: a later view does not bring it back.
         app.clear_status();
@@ -470,7 +470,7 @@ mod tests {
     #[test]
     fn an_old_transition_notice_is_not_shown_again() {
         let mut app = crate::ui::App::for_test();
-        app.note_transition("Updated Rune engine is active; session reconnected.");
+        app.note_transition("Updated Abyssal engine is active; session reconnected.");
         let said = Instant::now() - Timing::current().lifetime;
         app.footer.transition.as_mut().unwrap().1 = said;
         let view = view(&app);
@@ -528,9 +528,9 @@ mod tests {
         let mut app = crate::ui::App::for_test();
         app.retry_status = Some("Retrying (1/3) in 2s".into());
         for source in ["retry", "compact_retry", "title_retry", "classifier_retry"] {
-            app.log(runeengine::proto::LogEntry {
+            app.log(abyssalengine::proto::LogEntry {
                 turn: Some(1),
-                level: runeengine::proto::LogLevel::Warn,
+                level: abyssalengine::proto::LogLevel::Warn,
                 source: source.into(),
                 code: "retrying".into(),
                 message: "HTTP 429 rate limited".into(),
@@ -547,9 +547,9 @@ mod tests {
             4,
             "retry warnings must still appear in /logs"
         );
-        app.log(runeengine::proto::LogEntry {
+        app.log(abyssalengine::proto::LogEntry {
             turn: Some(1),
-            level: runeengine::proto::LogLevel::Warn,
+            level: abyssalengine::proto::LogLevel::Warn,
             source: "sub_agent:sa_1".into(),
             code: "retrying".into(),
             message: "HTTP 429 busy".into(),

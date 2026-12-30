@@ -2,7 +2,10 @@
 //! serialises settled writes, external refreshes and restore results through Bus.
 use super::{Runtime, SessionState};
 use crate::{checkpoint::FileChange, error::Result, panic, proto::Event};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Mutex, Weak,
+};
 
 pub struct Publisher {
     shown: Mutex<Vec<FileChange>>,
@@ -13,6 +16,7 @@ pub struct Publisher {
 
 struct Watcher {
     stop: std::sync::mpsc::Sender<()>,
+    stopping: Arc<AtomicBool>,
     thread: std::thread::JoinHandle<()>,
 }
 
@@ -95,6 +99,8 @@ impl Publisher {
             return;
         }
         let (stop, receiver) = std::sync::mpsc::channel();
+        let stopping = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&stopping);
         let weak: Weak<SessionState> = Arc::downgrade(state);
         let rt = rt.clone();
         let thread = std::thread::spawn(move || {
@@ -103,28 +109,50 @@ impl Publisher {
             while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) =
                 receiver.recv_timeout(rt.limits.config.duration("checkpoint.refresh_interval"))
             {
+                if flag.load(Ordering::Relaxed) {
+                    break;
+                }
                 let Some(st) = weak.upgrade() else {
                     break;
                 };
                 // A read never opens a busy period, clears cancel, or resumes tasks.
                 // Known writes hold this barrier; external changes are sampled boundedly.
                 if let Ok(_writes) = st.files.writing.try_lock() {
+                    if flag.load(Ordering::Relaxed) {
+                        break;
+                    }
                     if let Err(error) = st.files.refresh_locked(&rt, &st, false, false) {
                         st.files.failed(&rt, &st, error);
                     }
                 };
             }
         });
-        *watcher = Some(Watcher { stop, thread });
+        *watcher = Some(Watcher {
+            stop,
+            stopping,
+            thread,
+        });
     }
 
     pub fn stop(&self) {
         let watcher = panic::lock(&self.watcher).take();
         if let Some(watcher) = watcher {
+            watcher.stopping.store(true, Ordering::Relaxed);
             let _ = watcher.stop.send(());
             if watcher.thread.thread().id() != std::thread::current().id() {
                 let _ = watcher.thread.join();
             }
+        }
+    }
+
+    /// Signal the read-only watcher to exit without blocking CLI shutdown on
+    /// an in-flight checkpoint scan.
+    pub fn stop_now(&self) {
+        let watcher = panic::lock(&self.watcher).take();
+        if let Some(watcher) = watcher {
+            watcher.stopping.store(true, Ordering::Relaxed);
+            let _ = watcher.stop.send(());
+            drop(watcher.thread);
         }
     }
 }

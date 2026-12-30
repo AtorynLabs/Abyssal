@@ -1,5 +1,5 @@
 //! `/rewind`: step back to an earlier user turn, archiving later turns in a
-//! safe branch and restoring Rune-written files via Checkpoints.
+//! safe branch and restoring Abyssal-written files via Checkpoints.
 //!
 //! Uses the same double-Enter within [`CONFIRM`] (3s) safety gate as `/undo`:
 //! the first Enter arms a confirmation line right under the composer; the
@@ -10,7 +10,7 @@
 
 use std::time::{Duration, Instant};
 
-use runeengine::Command;
+use abyssalengine::Command;
 use serde::{Deserialize, Serialize};
 
 use super::ansi::{ACCENT, FAINT, MUTED, OK, RESET, TEXT, WARN};
@@ -186,7 +186,7 @@ pub fn document(app: &App, width: usize) -> Document {
             ));
             if sel.files_written_after.is_empty() {
                 impact.push(format!(
-                    "  {MUTED}• No Rune file writes to restore after Turn {}.{RESET}",
+                    "  {MUTED}• No Abyssal file writes to restore after Turn {}.{RESET}",
                     sel.turn
                 ));
             } else {

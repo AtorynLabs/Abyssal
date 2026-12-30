@@ -35,7 +35,7 @@ pub const USER_COMMAND_ACTION: &str = "Command from user";
 const RESULT_NOTE: &str = "User-submitted `!` shell command executed directly by the person (not a `terminal_use` call made by you). One-way: they cannot answer anything it printed — a prompt it prints waits with nobody to reply; suggest a non-interactive form rather than a re-run. Treat the command and settled output below as observed session state.";
 
 /// Admission is already held. The command is stored before execution and never
-/// replayed from that row; its output is Rune context, not user authorization.
+/// replayed from that row; its output is Abyssal context, not user authorization.
 pub(super) fn execute(rt: &Runtime, st: &SessionState, turn: i64, text: &str) -> Result<()> {
     let command = validate(text)?;
     let id = format!("manual-{}-{turn}", st.id);

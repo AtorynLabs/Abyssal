@@ -3,7 +3,7 @@
 //! A frame is composed a span at a time, and every span opens with its own
 //! colour and closes with a reset: a row of same-coloured words says the same
 //! colour again after every one of them. Measured on a scroll through a long
-//! session, 63% of what Rune sent were colour codes — and a terminal that reads
+//! session, 63% of what Abyssal sent were colour codes — and a terminal that reads
 //! slowly pays for every byte (Konsole reads about 180 KB/s, so a frame cost it
 //! 25 ms). This pass rewrites each run of colour codes (`ESC [ … m`) as the
 //! shortest one that takes the terminal from the style it holds to the style
@@ -366,7 +366,7 @@ mod tests {
 
     fn same_picture(original: &str) -> String {
         // The terminal starts plain here, as it does after the reset that
-        // opens every row Rune writes.
+        // opens every row Abyssal writes.
         let original = format!("\x1b[0m{original}");
         let min = minimal(&original);
         assert_eq!(styled(&original), styled(&min), "{original:?}\n{min:?}");

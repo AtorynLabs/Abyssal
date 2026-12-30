@@ -9,11 +9,11 @@
 //! frames and the whole side panel read as smudges. On a light terminal the same
 //! ramp is invisible for the opposite reason.
 //!
-//! A colour is only ever legible *relative to what is behind it*. So Rune asks
+//! A colour is only ever legible *relative to what is behind it*. So Abyssal asks
 //! the terminal what is behind it and computes the rest:
 //!
 //! 1. [`probe`] asks with OSC 11 and reads the reply.
-//! 2. Failing that, `RUNE_THEME` and then `COLORFGBG` are consulted.
+//! 2. Failing that, `ABYSSAL_THEME` and then `COLORFGBG` are consulted.
 //! 3. [`build`] solves each role for a **contrast ratio** against that
 //!    background, keeping the hue the role means and moving only its lightness
 //!    until it is far enough from the ground to read.
@@ -32,7 +32,7 @@ use std::sync::RwLock;
 
 use super::ansi::{Rgb, Role};
 
-/// The available visual themes for Rune.
+/// The available visual themes for Abyssal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ThemeMode {
     /// Option 1 (Default): Cyber Violet / Arcane Purple
@@ -40,7 +40,7 @@ pub enum ThemeMode {
     Violet,
     /// Option 2: Arcane Cyan / Ethereal Ice
     Cyan,
-    /// Option 3: Solar Amber / Golden Rune
+    /// Option 3: Solar Amber / Golden Abyssal
     Amber,
 }
 
@@ -126,7 +126,7 @@ static CURRENT_BG: RwLock<Rgb> = RwLock::new(DEFAULT_BG);
 static PALETTE: RwLock<Option<Palette>> = RwLock::new(None);
 static INSTALLED_BG: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// Reads the configured theme from `~/.rune/rune.toml`.
+/// Reads the configured theme from `~/.atoryn/abyssal/abyssal.toml`.
 pub fn from_config() -> Option<ThemeMode> {
     #[cfg(test)]
     {
@@ -134,8 +134,8 @@ pub fn from_config() -> Option<ThemeMode> {
     }
     #[cfg(not(test))]
     {
-        runeengine::store::Db::home_dir()
-            .and_then(|home| runeengine::limits::Limits::load(&home))
+        abyssalengine::store::Db::home_dir()
+            .and_then(|home| abyssalengine::limits::Limits::load(&home))
             .ok()
             .and_then(|l| ThemeMode::parse(&l.theme()))
     }
@@ -260,7 +260,7 @@ const PIVOT: f32 = 0.179;
 /// What a role is, before it knows what it will be drawn on.
 ///
 /// `hue: None` means "the background's own hue" — the neutrals, which is what
-/// makes the result read as this terminal's theme rather than as Rune's.
+/// makes the result read as this terminal's theme rather than as Abyssal's.
 pub(super) struct Spec {
     pub(super) hue: Option<f32>,
     pub(super) sat: f32,
@@ -452,11 +452,11 @@ pub fn probe(timeout_ms: i32) -> (Option<Rgb>, Vec<u8>) {
         if left.is_zero() {
             break;
         }
-        if !runeengine::platform::wait_stdin(Some(left), None) {
+        if !abyssalengine::platform::wait_stdin(Some(left), None) {
             break;
         }
         let mut chunk = [0u8; 256];
-        let n = match runeengine::platform::read_stdin(&mut chunk) {
+        let n = match abyssalengine::platform::read_stdin(&mut chunk) {
             Ok(n) if n > 0 => n,
             _ => break,
         };
@@ -516,11 +516,13 @@ fn parse_colour(text: &str) -> Option<Rgb> {
 
 /// What the environment says, when the terminal will not say anything.
 ///
-/// `RUNE_THEME` is the escape hatch for a terminal that answers nothing and
+/// `ABYSSAL_THEME` is the escape hatch for a terminal that answers nothing and
 /// guesses wrong: `dark`, `light`, or a hex colour. `COLORFGBG` is set by a
 /// handful of terminals and carries the background as a palette index.
 pub fn from_env() -> Option<Rgb> {
-    if let Ok(value) = std::env::var("RUNE_THEME") {
+    if let Some(value) = abyssalengine::store::identity::user_env("ABYSSAL_THEME", "RUNE_THEME")
+        .and_then(|v| v.into_string().ok())
+    {
         match value.trim().to_ascii_lowercase().as_str() {
             "dark" => return Some(DEFAULT_BG),
             "light" => return Some(Rgb(250, 250, 248)),
@@ -763,7 +765,7 @@ mod tests {
 
     #[test]
     fn the_environment_is_read_when_the_terminal_will_not_answer() {
-        // Not `RUNE_THEME`: the test process is shared, and setting a variable
+        // Not `ABYSSAL_THEME`: the test process is shared, and setting a variable
         // that later tests read is how a suite becomes order-dependent.
         assert_eq!(parse_colour("#fafaf8"), Some(LIGHT));
     }

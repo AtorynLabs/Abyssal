@@ -198,7 +198,7 @@ pub fn human_num(n: usize) -> String {
 /// file, and the file's SHA-256 when it was sent is kept beside its path. A
 /// later request that finds the file changed — or gone — renders the content
 /// as it was sent from a copy, made only then: from the session's own copy of
-/// it, or from the undo store when Rune's own tools changed it. With neither,
+/// it, or from the undo store when Abyssal's own tools changed it. With neither,
 /// the attachment says the file changed or is gone, and the model is told so
 /// (`session::context`), never handed new bytes under an old message — which
 /// would also unseat every cached request after it.
@@ -302,7 +302,7 @@ fn modified_ns(meta: &std::fs::Metadata) -> Option<i64> {
     i64::try_from(since.as_nanos()).ok()
 }
 
-/// Whether `sha` is a SHA-256 as Rune writes one — so a value read back from a
+/// Whether `sha` is a SHA-256 as Abyssal writes one — so a value read back from a
 /// stored row can only ever name a file inside the copies' folder.
 fn is_sha(sha: &str) -> bool {
     sha.len() == 64 && sha.bytes().all(|b| b.is_ascii_hexdigit())
@@ -359,7 +359,7 @@ impl Attachment {
     /// session's copies, named by hash): the file while it is still what was
     /// sent; once it is not, the copy of what was sent — made now, the first
     /// time it is needed, from `original` (the undo store, which holds a
-    /// file's content from before Rune's own tools changed it) — or, with no
+    /// file's content from before Abyssal's own tools changed it) — or, with no
     /// copy to be had, nothing: [`Attachment::gone`] says why. Returns how the
     /// file stands, for whoever tells the model.
     pub fn settle(
@@ -1332,7 +1332,7 @@ mod tests {
     }
 
     fn write(name: &str, bytes: &[u8]) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("rune-media-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("abyss-media-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join(name);
         std::fs::write(&path, bytes).unwrap();
@@ -1379,7 +1379,7 @@ mod tests {
 
     #[test]
     fn a_directory_and_a_missing_file_are_refused_where_the_user_can_see_it() {
-        let dir = std::env::temp_dir().join(format!("rune-media-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("abyss-media-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         assert!(Attachment::at(&dir).is_err());
         assert!(Attachment::at(&dir.join("nothing-here")).is_err());
@@ -1759,7 +1759,7 @@ mod tests {
     /// A fresh folder for a session's copies.
     fn copies(name: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir()
-            .join(format!("rune-media-{}", std::process::id()))
+            .join(format!("abyss-media-{}", std::process::id()))
             .join(name);
         let _ = std::fs::remove_dir_all(&dir);
         dir
@@ -1793,7 +1793,7 @@ mod tests {
         assert!(rendered(&file).contains("what the user attached"));
     }
 
-    /// Changed by Rune's own tools, the content as sent is in the undo store:
+    /// Changed by Abyssal's own tools, the content as sent is in the undo store:
     /// it is copied out the first time the change is seen — and only then —
     /// and every request after renders it, byte for byte, so the cached
     /// message holds.
@@ -1820,7 +1820,7 @@ mod tests {
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
     }
 
-    /// With no copy to be had (changed by someone else, outside Rune), the
+    /// With no copy to be had (changed by someone else, outside Abyssal), the
     /// attachment says it changed — the same words on every request — and
     /// never hands the model the new content under the old message.
     #[test]
@@ -1960,7 +1960,7 @@ mod tests {
     fn a_sealed_attachment_ignores_later_edits_to_its_file_and_to_the_limit() {
         let path = write("sealed_notes.txt", b"0123456789 the original text");
         let mut file = Attachment::at(&path).unwrap();
-        let dir = std::env::temp_dir().join(format!("rune-seal-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("abyss-seal-{}", std::process::id()));
         file.seal(1000);
         assert!(file.sha.is_some() && file.text_chars == Some(1000));
 

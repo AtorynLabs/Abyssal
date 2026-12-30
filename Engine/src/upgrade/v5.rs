@@ -1,4 +1,4 @@
-//! Format 4 → 5 (Rune 0.3.0).
+//! Format 4 → 5 (Abyssal 0.3.0).
 //!
 //! `drafts.json` keeps no composition that holds nothing (owner, 2026-10-09).
 //! An emptied composition used to stay as an entry — a tombstone, so a new

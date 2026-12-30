@@ -6,7 +6,7 @@
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-use runeengine::{
+use abyssalengine::{
     proto::{WorkspaceDecision, WorkspaceIssue},
     Command,
 };
@@ -259,7 +259,7 @@ enum HitTarget {
 }
 
 fn path_sep(raw: &str) -> char {
-    let windows = runeengine::platform::OS == runeengine::platform::Os::Windows;
+    let windows = abyssalengine::platform::OS == abyssalengine::platform::Os::Windows;
     if raw.contains('\\') || (windows && !raw.contains('/')) {
         '\\'
     } else {
@@ -295,7 +295,7 @@ fn initial_seed(detected: Option<&str>, from: &str) -> String {
             _ => break,
         }
     }
-    if let Some(home) = runeengine::platform::home_dir() {
+    if let Some(home) = abyssalengine::platform::home_dir() {
         let s = home.to_string_lossy();
         return if s.ends_with(['/', '\\']) {
             s.into_owned()
@@ -307,16 +307,16 @@ fn initial_seed(detected: Option<&str>, from: &str) -> String {
 }
 
 fn expand_path(raw: &str) -> PathBuf {
-    let windows = runeengine::platform::OS == runeengine::platform::Os::Windows;
+    let windows = abyssalengine::platform::OS == abyssalengine::platform::Os::Windows;
     let trimmed = raw.trim();
     if trimmed == "~" {
-        return runeengine::platform::home_dir().unwrap_or_else(|| PathBuf::from(trimmed));
+        return abyssalengine::platform::home_dir().unwrap_or_else(|| PathBuf::from(trimmed));
     }
     let rest = trimmed
         .strip_prefix("~/")
         .or_else(|| windows.then(|| trimmed.strip_prefix("~\\")).flatten());
     if let Some(rest) = rest {
-        if let Some(home) = runeengine::platform::home_dir() {
+        if let Some(home) = abyssalengine::platform::home_dir() {
             return home.join(rest);
         }
     }
@@ -326,15 +326,15 @@ fn expand_path(raw: &str) -> PathBuf {
 fn expand_display_dir(raw: &str) -> PathBuf {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
-        return runeengine::platform::home_dir().unwrap_or_else(|| PathBuf::from("."));
+        return abyssalengine::platform::home_dir().unwrap_or_else(|| PathBuf::from("."));
     }
     expand_path(trimmed)
 }
 
 fn split_folder_query(raw: &str, _expanded: &Path, sep: char) -> (PathBuf, String, String) {
-    let windows = runeengine::platform::OS == runeengine::platform::Os::Windows;
+    let windows = abyssalengine::platform::OS == abyssalengine::platform::Os::Windows;
     if raw == "~" {
-        let dir = runeengine::platform::home_dir().unwrap_or_else(|| PathBuf::from("."));
+        let dir = abyssalengine::platform::home_dir().unwrap_or_else(|| PathBuf::from("."));
         return (dir, format!("~{sep}"), String::new());
     }
     if raw.ends_with(['/', '\\']) {
@@ -345,13 +345,13 @@ fn split_folder_query(raw: &str, _expanded: &Path, sep: char) -> (PathBuf, Strin
         let dir_slice = &raw[..idx + sep_len];
         let query = &raw[idx + sep_len..];
         let dir = if dir_slice == "~/" || (windows && dir_slice == "~\\") {
-            runeengine::platform::home_dir().unwrap_or_else(|| PathBuf::from("."))
+            abyssalengine::platform::home_dir().unwrap_or_else(|| PathBuf::from("."))
         } else {
             expand_display_dir(dir_slice)
         };
         return (dir, dir_slice.to_string(), query.to_string());
     }
-    let fallback = runeengine::platform::home_dir().unwrap_or_else(|| PathBuf::from("."));
+    let fallback = abyssalengine::platform::home_dir().unwrap_or_else(|| PathBuf::from("."));
     (fallback, String::new(), raw.to_string())
 }
 
@@ -836,7 +836,7 @@ mod tests {
     #[test]
     fn missing_wizard_path_input_lists_only_directories_without_bang_prefix() {
         let root = std::env::temp_dir().join(format!(
-            "rune-ws-wizard-{}",
+            "abyss-ws-wizard-{}",
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
@@ -887,7 +887,7 @@ mod tests {
     #[test]
     fn tab_completes_selected_folder_and_enter_submits_existing_dir() {
         let root = std::env::temp_dir().join(format!(
-            "rune-ws-wizard-tab-{}",
+            "abyss-ws-wizard-tab-{}",
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()

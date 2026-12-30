@@ -168,7 +168,7 @@ mod tests {
     /// test panics while it is held.
     #[test]
     fn restricted_access_comes_back_even_after_a_panic() {
-        let dir = std::env::temp_dir().join(format!("rune-restricted-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("abyss-restricted-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("inside")).unwrap();
         let mode = || crate::platform::file_mode(&std::fs::metadata(&dir).unwrap()) & 0o777;

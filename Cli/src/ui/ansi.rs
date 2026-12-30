@@ -83,7 +83,7 @@ static DEPTH: std::sync::RwLock<Option<Depth>> = std::sync::RwLock::new(None);
 /// person's word and is taken as said.
 /// Pure color-depth detector, unit-testable without mutating process env.
 pub fn depth_for(
-    os: runeengine::platform::Os,
+    os: abyssalengine::platform::Os,
     colorterm: &str,
     term: &str,
     term_program: &str,
@@ -92,7 +92,7 @@ pub fn depth_for(
     let ct = colorterm.to_ascii_lowercase();
     let t = term.to_ascii_lowercase();
     let tp = term_program.to_ascii_lowercase();
-    if os == runeengine::platform::Os::Windows || wt_session {
+    if os == abyssalengine::platform::Os::Windows || wt_session {
         return Depth::True;
     }
     if matches!(ct.as_str(), "truecolor" | "24bit") {
@@ -151,7 +151,7 @@ pub fn depth() -> Depth {
             }
         } else {
             let own = depth_for(
-                runeengine::platform::OS,
+                abyssalengine::platform::OS,
                 &var("COLORTERM"),
                 &term,
                 &var("TERM_PROGRAM"),
@@ -464,7 +464,7 @@ pub const QUOTE: Ink = Ink(Role::Quote);
 /// the engine's own parser so the blue paint matches exactly what will be
 /// resolved and injected when the message is sent.
 pub fn mention_ranges(text: &str) -> Vec<std::ops::Range<usize>> {
-    runeengine::capabilities::skills::mention_ranges(text)
+    abyssalengine::capabilities::skills::mention_ranges(text)
 }
 
 /// Columns this string occupies once printed.
@@ -1318,7 +1318,7 @@ pub fn caret_in_row(row: &str, row_start: usize, cursor: usize) -> usize {
 ///
 /// Selection and layout share [`width`]'s definition of a column. Byte slicing
 /// would split UTF-8; character counting would split a wide glyph across two
-/// cells. This is the one inverse operation Rune needs.
+/// cells. This is the one inverse operation Abyssal needs.
 pub fn slice(s: &str, from: usize, to: usize) -> String {
     if from >= to {
         return String::new();
@@ -1395,7 +1395,7 @@ pub fn link(url: &str, text: &str) -> String {
         && !url.chars().any(|ch| {
             ch.is_control() || matches!(ch, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
         });
-    let web = runeengine::platform::BrowserUrl::parse(url).is_ok();
+    let web = abyssalengine::platform::BrowserUrl::parse(url).is_ok();
     let windows_path =
         matches!(url.as_bytes(), [drive, b':', b'/' | b'\\', ..] if drive.is_ascii_alphabetic());
     let path = !url.contains(':') || windows_path;
@@ -1695,7 +1695,7 @@ mod tests {
 
     #[test]
     fn depth_for_detects_windows_wt_direct_and_modern_terminals() {
-        use runeengine::platform::Os;
+        use abyssalengine::platform::Os;
         assert_eq!(depth_for(Os::Windows, "", "", "", false), Depth::True);
         assert_eq!(depth_for(Os::Linux, "", "xterm", "", true), Depth::True);
         assert_eq!(

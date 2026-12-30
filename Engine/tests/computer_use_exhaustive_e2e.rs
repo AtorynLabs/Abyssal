@@ -12,15 +12,15 @@ use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use runeengine::engine::{Config, Engine};
-use runeengine::limits::Limits;
-use runeengine::media::{evictions, Attachment};
-use runeengine::platform::computer_use as cu;
-use runeengine::proto::Decision;
-use runeengine::provider::{Chunk, Flow, Message, Provider, Request};
-use runeengine::settings::providers::ModelInfo;
-use runeengine::tools::{computer_use::ComputerUse, Tool};
-use runeengine::{Command, Event};
+use abyssalengine::engine::{Config, Engine};
+use abyssalengine::limits::Limits;
+use abyssalengine::media::{evictions, Attachment};
+use abyssalengine::platform::computer_use as cu;
+use abyssalengine::proto::Decision;
+use abyssalengine::provider::{Chunk, Flow, Message, Provider, Request};
+use abyssalengine::settings::providers::ModelInfo;
+use abyssalengine::tools::{computer_use::ComputerUse, Tool};
+use abyssalengine::{Command, Event};
 use serde_json::{json, Value};
 
 fn make_tool() -> ComputerUse {
@@ -515,7 +515,7 @@ impl Provider for NoopProvider {
         &self,
         _request: &Request,
         sink: &mut dyn FnMut(Chunk) -> Flow,
-    ) -> runeengine::Result<()> {
+    ) -> abyssalengine::Result<()> {
         let _ = sink(Chunk::Text("ok".into()));
         Ok(())
     }
@@ -548,16 +548,16 @@ impl CuHarness {
             .join("target")
             .join("test-tmp")
             .join(format!(
-                "rune-cu-exh-{}-{tag}-{}",
+                "abyssal-cu-exh-{}-{tag}-{}",
                 std::process::id(),
                 rand::random::<u32>()
             ));
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(base.join("project")).unwrap();
-        let project = runeengine::platform::canonical(&base.join("project")).unwrap();
+        let project = abyssalengine::platform::canonical(&base.join("project")).unwrap();
         let home = base.join("home");
-        runeengine::testing::posix_shell_for_tests(&home);
-        runeengine::settings::configuration::Configuration::edit(
+        abyssalengine::testing::posix_shell_for_tests(&home);
+        abyssalengine::settings::configuration::Configuration::edit(
             &home,
             Some("sanitizer.enabled"),
             Some(json!(false)),
@@ -565,7 +565,7 @@ impl CuHarness {
             None,
         )
         .unwrap();
-        let mut prov = runeengine::settings::providers::preset("openrouter")
+        let mut prov = abyssalengine::settings::providers::preset("openrouter")
             .unwrap()
             .build("");
         prov.name = "cu-vision".into();
@@ -582,7 +582,7 @@ impl CuHarness {
                 other => other,
             }
         }
-        runeengine::settings::configuration::Configuration::edit(
+        abyssalengine::settings::configuration::Configuration::edit(
             &home,
             Some("providers"),
             Some(without_nulls(
@@ -594,7 +594,7 @@ impl CuHarness {
         .unwrap();
 
         let provider = Arc::new(NoopProvider);
-        let config = Config::at(base.join("rune.db"), home, provider).unwrap();
+        let config = Config::at(base.join("abyssal.db"), home, provider).unwrap();
         let (mut engine, events) = Engine::start(config).unwrap();
         let session = engine.open(project.to_str().unwrap()).unwrap().id();
         let mut h = Self {
@@ -859,7 +859,7 @@ fn e2e_exhaustive_real_chrome_cdp_stress_suite() {
             passed += 1;
         }
 
-        // 3. Duplicate #id handling in browser_snapshot (must use [data-rune-idx] not colliding #dup-id)
+        // 3. Duplicate #id handling in browser_snapshot (must use [data-abyssal-idx] not colliding #dup-id)
         let (ok, _, _, snap1) = h.invoke(json!({ "operation": "browser_snapshot" }));
         assert!(ok);
         let elems1 = snap1["elements"].as_array().unwrap();
@@ -871,7 +871,7 @@ fn e2e_exhaustive_real_chrome_cdp_stress_suite() {
             dup_two["selector"]
                 .as_str()
                 .unwrap_or("")
-                .contains("data-rune-idx"),
+                .contains("data-abyssal-idx"),
             "duplicate #id must not emit colliding #dup-id selector: {dup_two:?}"
         );
         let (ok, _, _, _) = h.invoke(json!({
@@ -888,7 +888,7 @@ fn e2e_exhaustive_real_chrome_cdp_stress_suite() {
         assert_eq!(dup2_val["value"], json!(1));
         passed += 2;
 
-        // 4. Stale data-rune-idx cleanup after DOM re-render
+        // 4. Stale data-abyssal-idx cleanup after DOM re-render
         let (ok, _, _, _) = h.invoke(json!({
             "operation": "browser_action",
             "browser_do": "click",
@@ -1528,7 +1528,7 @@ fn spawn_mock_e2e_cdp_server(
                                 "Page.captureScreenshot" => json!({ "data": TINY_PNG_B64 }),
                                 "Runtime.evaluate" => {
                                     let expr = req["params"]["expression"].as_str().unwrap_or("");
-                                    if expr.contains("data-rune-idx") {
+                                    if expr.contains("data-abyssal-idx") {
                                         json!({
                                             "result": {
                                                 "value": {

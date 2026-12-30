@@ -174,7 +174,9 @@ pub fn save(settings: &Shared, request: Save) -> Result<Value> {
     let name = request.name.trim().to_string();
     let api = given(request.api).unwrap_or_else(|| name.clone());
     let adapter = web::adapter(&api).ok_or_else(|| {
-        Error::invalid(format!("{api} is not a search or fetch service Rune knows"))
+        Error::invalid(format!(
+            "{api} is not a search or fetch service Abyssal knows"
+        ))
     })?;
     let existing = panic::lock(settings).services.get(&name).cloned();
     if existing.as_ref().is_some_and(|e| e.api != api) {
@@ -435,7 +437,7 @@ pub fn options(
             .or_else(|| existing.map(|e| e.api.clone()))
             .unwrap_or_else(|| name.to_string());
         let adapter = web::adapter(&api)
-            .ok_or_else(|| Error::invalid(format!("{api} is not a service Rune knows")))?;
+            .ok_or_else(|| Error::invalid(format!("{api} is not a service Abyssal knows")))?;
         let probe = Connection {
             name: name.to_string(),
             api,

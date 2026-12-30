@@ -1,10 +1,10 @@
 //! Format 15 → 16, two things an older home holds that this build reads
 //! differently (owner, 2026-10-14):
 //!
-//! * `rune.toml` keeps choices only. Defaults an earlier save wrote into it are
+//! * `abyssal.toml` keeps choices only. Defaults an earlier save wrote into it are
 //!   taken out ([`super::defaults`]), so the newest default reaches everyone who
 //!   never chose, and every choice stays as written.
-//! * A session opened before Rune fingerprinted the file-born parts of its
+//! * A session opened before Abyssal fingerprinted the file-born parts of its
 //!   context (`AGENTS.md`, the memory index, the skill list) holds them with no
 //!   fingerprint, and nothing could tell its model they changed. Those parts
 //!   are marked [`crate::session::context::UNKNOWN_SOURCE`]: what the model was
@@ -125,7 +125,7 @@ mod tests {
 
     #[test]
     fn upgrade_marks_a_legacy_session_and_forgets_written_defaults() {
-        let root = std::env::temp_dir().join(format!("rune-v16-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("abyss-v16-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let session = root.join("projects/p/sessions/7");
         std::fs::create_dir_all(&session).unwrap();
@@ -135,10 +135,10 @@ mod tests {
             json!({"id":1,"turn":1,"role":"context","content":"o","context":{"kind":"session"}});
         std::fs::write(session.join("session.jsonl"), opening.to_string() + "\n").unwrap();
         let original = "[compact]\nkeep_recent_turns = 5\nmax_output_tokens = 32000\n";
-        std::fs::write(root.join("rune.toml"), original).unwrap();
+        std::fs::write(root.join("abyssal.toml"), original).unwrap();
         let mut plan = Plan::default();
         apply(&root, &root, &backup, &mut plan).unwrap();
-        let config = std::fs::read_to_string(root.join("rune.toml")).unwrap();
+        let config = std::fs::read_to_string(root.join("abyssal.toml")).unwrap();
         assert!(!config.contains("keep_recent_turns"), "{config}");
         assert!(config.contains("max_output_tokens = 32000"), "{config}");
         assert_eq!(

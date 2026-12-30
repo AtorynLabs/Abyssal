@@ -1,6 +1,6 @@
 //! serpstack (APILayer): Google results as JSON (`GET /search`, the key as
 //! `access_key`). It refuses with HTTP 200 and `success: false` — read here
-//! and given the status it means, so a refused key still rotates. Rune reaches
+//! and given the status it means, so a refused key still rotates. Abyssal reaches
 //! it over https only: a plan that allows only plain http (reportedly the free
 //! one) is refused by serpstack with its own sentence, never by sending the
 //! key in clear.

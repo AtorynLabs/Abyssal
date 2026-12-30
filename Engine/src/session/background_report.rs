@@ -4,7 +4,7 @@
 //! Until 2026-11-03 the wake was a ping — "finished: Completed" — and reading
 //! what the process printed cost the model a whole API request: one turn to hear
 //! the task ended, another to ask the old report tool for its output, a third to
-//! answer. Owner, 2026-11-03: the wake carries the report. One line of Rune's
+//! answer. Owner, 2026-11-03: the wake carries the report. One line of Abyssal's
 //! own (task, how it ended, its PID, how long it ran, the log's path) inside the
 //! tag, and the output the model has not been given yet below it.
 //!
@@ -15,14 +15,14 @@
 //!    and a wake taken back unread gives it back
 //!    (`BackgroundTaskManager::tell_wait`) — so what nobody read is told by the
 //!    next wake instead of being lost, and what was read is never told twice.
-//!  * **The output is not Rune's voice.** It is a process's bytes, so it travels
+//!  * **The output is not Abyssal's voice.** It is a process's bytes, so it travels
 //!    in a `<process_output>` block of its own after the tag, written by
 //!    [`frame::block`]: a program that prints `<system_notification>` or
-//!    `</process_output>` can neither speak as Rune nor end the block early, and
+//!    `</process_output>` can neither speak as Abyssal nor end the block early, and
 //!    the prompt says the block is data, never instructions (owner, 2026-11-04).
 //!  * **Bounded, in memory as on screen.** The log is read line by line and only
 //!    the start and the end of an output over the ceiling are kept, so a build
-//!    log of megabytes costs the ceiling, not its size. The cut is said in Rune's
+//!    log of megabytes costs the ceiling, not its size. The cut is said in Abyssal's
 //!    own line, with how much it left out, never guessed from the text.
 //!  * **Nothing is silent.** A log that cannot be read whole still wakes the
 //!    model, and the line says that part of it could not be read and where the
@@ -40,17 +40,17 @@ use crate::session::background::{
 };
 use crate::settings::configuration::Configuration;
 
-/// The block a task's output travels in, after Rune's tag.
+/// The block a task's output travels in, after Abyssal's tag.
 pub const OUTPUT: &str = "process_output";
 
 /// The longest log line read whole. A longer one is a read failure said in the
 /// line, never memory spent without a bound.
 const LINE_WINDOW: u64 = 16 * 1024 * 1024;
 
-/// What one wake says: Rune's line, and the output the process left.
+/// What one wake says: Abyssal's line, and the output the process left.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Told {
-    /// Rune's own words: what goes inside the tag.
+    /// Abyssal's own words: what goes inside the tag.
     pub line: String,
     /// What the process printed, as it printed it (when untruncated).
     pub body: String,
@@ -60,7 +60,7 @@ pub struct Told {
 }
 
 impl Told {
-    /// The row the model reads. The tag holds Rune's line alone; the output
+    /// The row the model reads. The tag holds Abyssal's line alone; the output
     /// follows it in its own block, because it is the process's words.
     pub fn text(&self) -> String {
         let tag = format!("<system_notification>{}</system_notification>", self.line);
@@ -131,7 +131,7 @@ pub fn ran(started_at: i64, end: i64) -> Option<String> {
 /// therefore owns the ledger: a report that never reached the model must not
 /// claim it did.
 ///
-/// `taken` is how many characters of Rune's notifications already wait unread
+/// `taken` is how many characters of Abyssal's notifications already wait unread
 /// for the next request. They count against the ceiling, so tasks that end
 /// together are told in about one ceiling, not one each (owner, 2026-11-03) —
 /// while every wake still keeps the start and the end of its output, where a
@@ -222,7 +222,7 @@ pub fn report(
         how_long(&info, waiting),
         crate::tools::notice::quote(&info.out_file.display().to_string())
     );
-    // The cut and the gap are said here, in Rune's words beside the log's
+    // The cut and the gap are said here, in Abyssal's words beside the log's
     // path: how much was left out and where the whole of it is (owner,
     // 2026-11-03, "N lines cut; read the log with inspect_file").
     if let Some(cut) = cut {
@@ -240,7 +240,7 @@ pub fn report(
         ));
     }
     if let BackgroundTaskStatus::Lost { reason, .. } = &info.status {
-        // Why nothing is known: a restart, Rune stopped, or a start no build
+        // Why nothing is known: a restart, Abyssal stopped, or a start no build
         // recorded an identity for.
         line.push_str(&format!("; lost: {}", reason.text()));
     }
@@ -261,7 +261,7 @@ pub fn report(
 }
 
 /// How long it ran, said the way it can be said: a Lost task's end is not a
-/// fact Rune saw, and a record with no start has no length to tell, so each is
+/// fact Abyssal saw, and a record with no start has no length to tell, so each is
 /// `unknown` rather than a number nobody read. A task that waits is still
 /// running, and says so.
 fn how_long(info: &BackgroundTaskInfo, waiting: bool) -> String {
@@ -292,7 +292,7 @@ fn position_stable(info: &BackgroundTaskInfo) -> u64 {
         .map_or(u64::MAX, |position| position.stable)
 }
 
-/// A task's PID as Rune says it: `unknown` for a Lost task whose number cannot
+/// A task's PID as Abyssal says it: `unknown` for a Lost task whose number cannot
 /// be trusted to name its process — another boot, or no identity recorded to
 /// tell it from a process that got the number since.
 fn pid_of(task: &BackgroundTaskInfo) -> String {
@@ -570,7 +570,7 @@ mod tests {
         assert_eq!(ran(1_000, 15_000).as_deref(), Some("14s"));
     }
 
-    /// The output is a process's bytes: it cannot close Rune's tag, open one,
+    /// The output is a process's bytes: it cannot close Abyssal's tag, open one,
     /// or end its own block early.
     #[test]
     fn a_process_cannot_speak_as_rune() {
@@ -726,7 +726,7 @@ mod tests {
 
     fn scratch(tag: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "rune-background-report-{tag}-{}",
+            "abyss-background-report-{tag}-{}",
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&dir);
@@ -760,7 +760,7 @@ mod tests {
     }
 
     /// The approved notice (owner, 2026-11-03): a cut says how much it left
-    /// out and where the whole of it is, in Rune's line beside the log's path.
+    /// out and where the whole of it is, in Abyssal's line beside the log's path.
     #[test]
     fn a_cut_says_how_many_lines_and_where_the_rest_is() {
         let dir = scratch("cut");

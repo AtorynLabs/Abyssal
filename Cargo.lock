@@ -3,6 +3,44 @@
 version = 4
 
 [[package]]
+name = "abyssalcli"
+version = "1.0.0"
+dependencies = [
+ "abyssalengine",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "abyssalengine"
+version = "1.0.0"
+dependencies = [
+ "abyssalengine",
+ "aes-gcm",
+ "arc-swap",
+ "async-trait",
+ "avt",
+ "base64 0.22.1",
+ "futures-util",
+ "jsonschema",
+ "libc",
+ "rand 0.8.8",
+ "reqwest",
+ "rmcp",
+ "rusqlite",
+ "serde",
+ "serde-saphyr",
+ "serde_json",
+ "sha2",
+ "sse-stream",
+ "tokio",
+ "toml_edit",
+ "ureq",
+ "windows-sys 0.61.2",
+ "zip",
+]
+
+[[package]]
 name = "aead"
 version = "0.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1772,44 +1810,6 @@ dependencies = [
  "tokio-util",
  "tracing",
  "url",
-]
-
-[[package]]
-name = "runecli"
-version = "0.14.0"
-dependencies = [
- "runeengine",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "runeengine"
-version = "0.14.0"
-dependencies = [
- "aes-gcm",
- "arc-swap",
- "async-trait",
- "avt",
- "base64 0.22.1",
- "futures-util",
- "jsonschema",
- "libc",
- "rand 0.8.8",
- "reqwest",
- "rmcp",
- "runeengine",
- "rusqlite",
- "serde",
- "serde-saphyr",
- "serde_json",
- "sha2",
- "sse-stream",
- "tokio",
- "toml_edit",
- "ureq",
- "windows-sys 0.61.2",
- "zip",
 ]
 
 [[package]]

@@ -318,7 +318,7 @@ pub fn run_manual_shell(
     start(rt, st, committed, text, false, true)
 }
 
-/// A turn Rune opens itself: a background task ended while nothing was running.
+/// A turn Abyssal opens itself: a background task ended while nothing was running.
 /// The notification is stored as a context row, never as the user's words.
 pub fn run_notification(
     rt: &Runtime,
@@ -330,7 +330,7 @@ pub fn run_notification(
     start(rt, st, turn, text, true, false)
 }
 
-/// Store a notification of Rune's as the opening of its own turn (when the session was idle).
+/// Store a notification of Abyssal's as the opening of its own turn (when the session was idle).
 fn persist_notification(rt: &Runtime, st: &SessionState, text: &str) -> Result<i64> {
     let turn = {
         let db = panic::lock(&rt.db);
@@ -340,7 +340,7 @@ fn persist_notification(rt: &Runtime, st: &SessionState, text: &str) -> Result<i
     Ok(turn)
 }
 
-/// Append a notification of Rune's inside an already-running turn so mid-turn
+/// Append a notification of Abyssal's inside an already-running turn so mid-turn
 /// wakes (e.g. sub-agent or background task completions) never split the active
 /// turn number, never emit premature `Worked for` dividers on replay, and never
 /// truncate the turn's final answer on `/rewind`.
@@ -417,7 +417,7 @@ fn start(
             st.id,
             "config",
             "config_key",
-            format!("Rune read a configuration setting wrongly: {line}."),
+            format!("Abyssal read a configuration setting wrongly: {line}."),
         );
     }
     // What the session opens with, read now that its first request is stored.
@@ -1099,7 +1099,7 @@ pub fn run_queued(rt: &Runtime, st: &std::sync::Arc<SessionState>) -> Result<Sto
     };
     let (text, notification, manual) = (
         last.text.clone(),
-        last.origin == super::Origin::Rune,
+        last.origin == super::Origin::Abyssal,
         last.manual_shell,
     );
     let turn = persist_all(rt, st, &queued)?;
@@ -1120,13 +1120,13 @@ fn persist_queued(rt: &Runtime, st: &SessionState, queued: &super::Queued) -> Re
             true,
             queued.manual_shell,
         ),
-        super::Origin::Rune => persist_notification(rt, st, &queued.text),
+        super::Origin::Abyssal => persist_notification(rt, st, &queued.text),
     }
 }
 
 /// Drain queued messages up through the first `!` manual shell (if any),
 /// persisting each user message as a new turn in FIFO order while keeping
-/// mid-turn Rune notifications attached to `active_turn` so they never split
+/// mid-turn Abyssal notifications attached to `active_turn` so they never split
 /// the active turn or truncate it on `/rewind`. Also returns whether a manual
 /// shell executed in this batch (so callers keep anything queued behind it
 /// until the model has responded to the manual result).
@@ -1157,7 +1157,7 @@ fn take_steer_turn_ex(
                     }
                 }
             }
-            super::Origin::Rune => {
+            super::Origin::Abyssal => {
                 persist_notification_in_turn(rt, st, current, &queued.text)?;
             }
         }
@@ -1172,7 +1172,7 @@ fn take_steer_turn_ex(
 ///
 /// Stops before any queued `!` — a command behind another keeps the barrier —
 /// and a message that queued BEFORE this one started keeps its place
-/// (`arrived_at` is what tells the two apart). Rune's notifications stay
+/// (`arrived_at` is what tells the two apart). Abyssal's notifications stay
 /// attached to the current turn, as everywhere else.
 fn merge_pending_steers(
     rt: &Runtime,
@@ -1193,7 +1193,7 @@ fn merge_pending_steers(
         took = true;
         match queued.origin {
             super::Origin::User => current = persist_queued(rt, st, &queued)?,
-            super::Origin::Rune => persist_notification_in_turn(rt, st, current, &queued.text)?,
+            super::Origin::Abyssal => persist_notification_in_turn(rt, st, current, &queued.text)?,
         }
     }
     Ok(took.then_some(current))
@@ -1253,7 +1253,7 @@ enum WorkspaceGate {
 
 /// Hold right before an API call (never mid-stream or mid-tool-batch) when the
 /// workspace moved or disappeared. The previous API response and tool results
-/// are already persisted in `~/.rune`.
+/// are already persisted in `~/.atoryn/abyssal`.
 fn check_workspace_before_api(rt: &Runtime, st: &SessionState) -> WorkspaceGate {
     let (issue, detected) = match st.check_workspace() {
         crate::platform::WorkspaceState::Same => return WorkspaceGate::Proceed,
@@ -1375,7 +1375,7 @@ fn drive(
 
         // Check workspace right before spending any API call (including
         // compaction and context reads). Completed streams and tool calls are
-        // already persisted in `~/.rune`.
+        // already persisted in `~/.atoryn/abyssal`.
         match check_workspace_before_api(rt, st) {
             WorkspaceGate::Proceed => {}
             WorkspaceGate::Relocate => {
@@ -1390,7 +1390,7 @@ fn drive(
             }
         }
 
-        // Another Rune process wrote rune.toml: every knob this turn reads —
+        // Another Abyssal process wrote abyssal.toml: every knob this turn reads —
         // limits, policy, enabled skills and MCP servers — must honour it from
         // this round on, exactly as a change made in this window does. Gated on
         // the configuration actually changing — by its generation, so a change
@@ -1405,7 +1405,7 @@ fn drive(
                 st.id,
                 "config",
                 "reloaded",
-                "rune.toml changed; the new settings apply from this request on.",
+                "abyssal.toml changed; the new settings apply from this request on.",
             );
             crate::perm::classifier::invalidate(st);
             let _ = st.capabilities.refresh();
@@ -1420,8 +1420,8 @@ fn drive(
             panic::lock(&rt.settings).reload_providers();
             panic::lock(&rt.settings).reload_secrets();
         }
-        // A path grant persisted by another Rune process — "always allow" in a
-        // second window, or `rune -permission revoke`'s counterpart — belongs to
+        // A path grant persisted by another Abyssal process — "always allow" in a
+        // second window, or `abyss -permission revoke`'s counterpart — belongs to
         // every session on this project, not only the one that asked.
         let standing = crate::engine::standing_reach(&rt.db, &st.project);
         st.reseed_reach(&standing);
@@ -1584,7 +1584,7 @@ fn drive(
         let messages = history(rt, st, &settings, compaction.as_ref(), &transcript)?;
         drop(transcript);
         let declared = st.registry.declared();
-        // The provider owns tokenization and context admission. Rune has already
+        // The provider owns tokenization and context admission. Abyssal has already
         // bounded its own tool/attachment bytes; do not turn character estimates
         // into a false provider-context rejection for text or any binary media.
         let request = Request {
@@ -2608,7 +2608,7 @@ fn plan_calls(rt: &Runtime, calls: Vec<(String, String, serde_json::Value)>) -> 
             let requested = accepted.saturating_add(1);
             let refusal = if requested > max {
                 Some(Error::invalid(format!(
-                    "Not executed. This response requested {requested} tool operations; the Rune configuration allows at most {max}. Ask for the remaining work in the next response."
+                    "Not executed. This response requested {requested} tool operations; the Abyssal configuration allows at most {max}. Ask for the remaining work in the next response."
                 )))
             } else {
                 accepted = requested;
@@ -2672,7 +2672,7 @@ fn history(
         };
         let mut opening = crate::frame::block(
             "session_summary",
-            &[("note", "the earlier conversation, compressed by Rune")],
+            &[("note", "the earlier conversation, compressed by Abyssal")],
             &body,
         );
         if !compaction.context.is_empty() {
@@ -2980,7 +2980,7 @@ fn close_unanswered_tool_calls(messages: &mut Vec<Message>) {
                 call.id.clone(),
                 call.name.clone(),
                 format!(
-                    "This tool call has no result. Rune ended the turn before the tool \
+                    "This tool call has no result. Abyssal ended the turn before the tool \
                      reported one, so its outcome is unknown and nothing above this line \
                      should be read as its output. Call {} again if you still need it.",
                     call.name
@@ -3366,13 +3366,13 @@ mod tests {
         use std::sync::{Arc, Mutex};
 
         let base =
-            std::env::temp_dir().join(format!("rune-turn-manual-history-{}", std::process::id()));
+            std::env::temp_dir().join(format!("abyss-turn-manual-history-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let project = base.join("project");
         let home = base.join("home");
         std::fs::create_dir_all(&project).unwrap();
         std::fs::create_dir_all(&home).unwrap();
-        let db_path = home.join("rune.db");
+        let db_path = home.join("abyssal.db");
 
         let mut cfg = preset("openai").unwrap().build("");
         cfg.secret = None;
@@ -3524,7 +3524,7 @@ mod tests {
         use std::sync::{Arc, Mutex};
 
         let base = std::env::temp_dir().join(format!(
-            "rune-turn-compact-provenance-{}",
+            "abyss-turn-compact-provenance-{}",
             crate::store::now_ms()
         ));
         let _ = std::fs::remove_dir_all(&base);
@@ -3532,7 +3532,7 @@ mod tests {
         let project = base.join("project");
         std::fs::create_dir_all(&home).unwrap();
         std::fs::create_dir_all(&project).unwrap();
-        let db_path = home.join("rune.db");
+        let db_path = home.join("abyssal.db");
 
         let mut cfg = preset("openai").unwrap().build("");
         cfg.secret = None;

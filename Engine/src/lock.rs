@@ -1,4 +1,4 @@
-//! Locks between Rune's processes on the files of its home.
+//! Locks between Abyssal's processes on the files of its home.
 //!
 //! Every hold another process must see — a session's lease and its host's
 //! ownership, the configuration, the credential store, the drafts registry,
@@ -161,7 +161,7 @@ mod tests {
     // A tag per test: these run in parallel in one process, and a shared
     // directory means one test deletes another's file mid-run.
     fn home(tag: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("rune-lock-{tag}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("abyss-lock-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir

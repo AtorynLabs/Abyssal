@@ -1,6 +1,6 @@
 //! Zero-telemetry release version checker (`https://api.atoryn.com/Studio/version.json`).
 //!
-//! Runs through Rune's single [`crate::net`] gate with strict timeouts,
+//! Runs through Abyssal's single [`crate::net`] gate with strict timeouts,
 //! bounded body reads (4 KiB), zero redirects, `If-None-Match` ETag support,
 //! and strict payload sanitization so a tampered or malformed response can
 //! never inject terminal escapes or misleading text into the UI.

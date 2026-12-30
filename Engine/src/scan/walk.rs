@@ -11,7 +11,7 @@
 //!   * `!` re-includes; the last matching rule wins
 //!   * an ignored directory is not descended into
 //!
-//! `.git` and `.rune` are always skipped: one is not ours, the other is where
+//! `.git` and `.abyssal` are always skipped: one is not ours, the other is where
 //! checkpoints live and would otherwise snapshot themselves.
 
 use std::path::{Path, PathBuf};
@@ -60,7 +60,7 @@ impl Options {
     /// The walk `find_files` and `search_text` make: everything in the
     /// project is shown to them — files an ignore file names and hidden ones
     /// alike (owner, 2026-10-11: nothing is hidden from a search) — save
-    /// `.git` and `.rune`, which no walk enters. Depth and size stay the
+    /// `.git` and `.abyssal`, which no walk enters. Depth and size stay the
     /// person's to set.
     pub fn configured(config: &crate::settings::configuration::Shared) -> Self {
         Self {
@@ -231,7 +231,7 @@ where
             stats.too_many = true;
             return Ok(false);
         }
-        if name == ".git" || name == ".rune" {
+        if name == ".git" || name == ".abyssal" {
             continue;
         }
         if !opts.hidden && name.starts_with('.') {
@@ -388,8 +388,8 @@ mod tests {
     use super::*;
 
     fn tree(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join("rune-test").join(format!(
-            "runewalk-{}-{}",
+        let dir = std::env::temp_dir().join("abyssal-test").join(format!(
+            "abyssalwalk-{}-{}",
             std::process::id(),
             name
         ));

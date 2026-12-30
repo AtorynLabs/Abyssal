@@ -20,7 +20,7 @@ pub(super) fn apply(settings: &Path, backup: &Path, plan: &mut Plan) -> Result<(
 pub(super) fn config(text: &str) -> Result<String> {
     let mut document: toml_edit::DocumentMut = text
         .parse()
-        .map_err(|e| Error::invalid(format!("rune.toml: {e}")))?;
+        .map_err(|e| Error::invalid(format!("abyssal.toml: {e}")))?;
     let mut changed = false;
     if let Some(retry) = document
         .get_mut("retry")

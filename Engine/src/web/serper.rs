@@ -1,5 +1,5 @@
 //! Serper: Google results as JSON (`POST /search`, `X-API-KEY`). The connection
-//! Rune searched with before search connections existed; format 17 carries
+//! Abyssal searched with before search connections existed; format 17 carries
 //! its key over as this connection.
 
 use serde_json::json;

@@ -8,7 +8,7 @@ use super::{
 use serde_json::json;
 
 fn questions(app: &mut App) {
-    app.on_event(runeengine::Event::QuestionsRequest {
+    app.on_event(abyssalengine::Event::QuestionsRequest {
         session: 1, id: "call".into(), req: "request".into(), action: "Choose".into(),
         questions: serde_json::from_value(json!([{"id":"q","title":"Q","question":"Pick","type":"single",
             "options":[{"id":"a","label":"Alpha","description":"First"},{"id":"b","label":"Beta","description":"Second"}]}])).unwrap(),
@@ -27,9 +27,9 @@ fn app(form: u8) -> App {
     app.sidebar = false;
     app.terminal_keeps_up = false;
     app.logs = (0..80)
-        .map(|n| runeengine::proto::LogEntry {
+        .map(|n| abyssalengine::proto::LogEntry {
             at: n,
-            level: runeengine::proto::LogLevel::Info,
+            level: abyssalengine::proto::LogLevel::Info,
             source: "test".into(),
             code: "navigation".into(),
             message: format!("message {n}"),
@@ -266,7 +266,7 @@ fn replacing_or_closing_a_screen_discards_all_old_presentation_responses() {
         a.awaiting.insert(91, what);
         a.show_panel(Panel::Help);
         assert!(!a.awaiting.contains_key(&91));
-        a.on_event(runeengine::Event::Ack {
+        a.on_event(abyssalengine::Event::Ack {
             id: 91,
             ok: true,
             error: None,
@@ -279,7 +279,7 @@ fn replacing_or_closing_a_screen_discards_all_old_presentation_responses() {
     a.show_panel(Panel::None);
     a.awaiting.insert(93, Awaiting::Sessions);
     a.on_key(Key::Esc, &mut d);
-    a.on_event(runeengine::Event::Ack {
+    a.on_event(abyssalengine::Event::Ack {
         id: 93,
         ok: true,
         error: None,
@@ -425,7 +425,7 @@ fn fast_wheels_stay_on_long_cards_and_sidebar_even_at_their_ends() {
             for fast in [false, true] {
                 let mut a = app(0);
                 if surface == 0 {
-                    a.on_event(runeengine::Event::QuestionsRequest{session:1,id:"call".into(),req:"long".into(),action:"Pick".into(),questions:serde_json::from_value(json!([{"id":"q","title":"Long","question":"Pick","type":"single","options":(0..100).map(|n|json!({"id":format!("o{n}"),"label":format!("Option {n}"),"description":"Details"})).collect::<Vec<_>>()}])).unwrap()});
+                    a.on_event(abyssalengine::Event::QuestionsRequest{session:1,id:"call".into(),req:"long".into(),action:"Pick".into(),questions:serde_json::from_value(json!([{"id":"q","title":"Long","question":"Pick","type":"single","options":(0..100).map(|n|json!({"id":format!("o{n}"),"label":format!("Option {n}"),"description":"Details"})).collect::<Vec<_>>()}])).unwrap()});
                 } else if surface == 1 {
                     a.pending = Some(super::blocks::Ask {
                         req: "permission".into(),
@@ -525,7 +525,7 @@ fn full_screen_settings_discards_old_sidebar_hit_geometry() {
 
 #[test]
 fn official_help_covers_question_boundaries_palette_and_screen_ownership() {
-    let shortcuts = runeengine::capabilities::product::document("cli/shortcuts.md").unwrap();
+    let shortcuts = abyssalengine::capabilities::product::document("cli/shortcuts.md").unwrap();
     for phrase in [
         "Alt+Left/Right",
         "Empty answers",
@@ -540,7 +540,7 @@ fn official_help_covers_question_boundaries_palette_and_screen_ownership() {
         );
     }
     let questions =
-        runeengine::capabilities::product::document("tools/ask-user-questions.md").unwrap();
+        abyssalengine::capabilities::product::document("tools/ask-user-questions.md").unwrap();
     assert!(
         questions.contains("Alt+Left/Right")
             && questions.contains("without changing conversation mode")
@@ -550,12 +550,12 @@ fn official_help_covers_question_boundaries_palette_and_screen_ownership() {
 #[test]
 fn promotion_keeps_the_first_prompt_and_engine_echoes_do_not_duplicate_history() {
     let mut a = app(0);
-    a.composition.submitted = Some(runeengine::store::composer::Composer {
+    a.composition.submitted = Some(abyssalengine::store::composer::Composer {
         text: "first".into(),
         ..Default::default()
     });
     a.awaiting.insert(17, Awaiting::Promoted);
-    a.on_event(runeengine::Event::Ack {
+    a.on_event(abyssalengine::Event::Ack {
         id: 17,
         ok: true,
         error: None,
@@ -563,7 +563,7 @@ fn promotion_keeps_the_first_prompt_and_engine_echoes_do_not_duplicate_history()
     });
     assert_eq!(a.prompt_history, vec!["first"]);
     for text in ["first", "remote"] {
-        a.on_event(runeengine::Event::TurnStart {
+        a.on_event(abyssalengine::Event::TurnStart {
             session: 1,
             turn: 1,
             text: Some(text.into()),

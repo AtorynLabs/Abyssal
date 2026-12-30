@@ -1600,9 +1600,9 @@ mod tests {
 
     #[test]
     fn fetched_output_uses_only_its_own_hot_reloaded_limit() {
-        let home = std::env::temp_dir().join(format!("rune-fetch-limit-{}", std::process::id()));
+        let home = std::env::temp_dir().join(format!("abyss-fetch-limit-{}", std::process::id()));
         std::fs::create_dir_all(&home).unwrap();
-        std::fs::write(home.join("rune.toml"), "[web_search]\nmax_output_chars = 2000\ntimeout = \"2s\"\n[web_fetch]\nmax_output_chars = 100\ntimeout = \"7s\"\n").unwrap();
+        std::fs::write(home.join("abyssal.toml"), "[web_search]\nmax_output_chars = 2000\ntimeout = \"2s\"\n[web_fetch]\nmax_output_chars = 100\ntimeout = \"7s\"\n").unwrap();
         let config = crate::settings::configuration::Shared::load(&home).unwrap();
         let tool = WebFetch::new(
             Arc::new(Limits::over(config.clone())),
@@ -1617,7 +1617,7 @@ mod tests {
             config.duration("web_fetch.timeout"),
             std::time::Duration::from_secs(7)
         );
-        std::fs::write(home.join("rune.toml"), "[web_search]\nmax_output_chars = 100\ntimeout = \"1s\"\n[web_fetch]\nmax_output_chars = 1000\ntimeout = \"9s\"\n").unwrap();
+        std::fs::write(home.join("abyssal.toml"), "[web_search]\nmax_output_chars = 100\ntimeout = \"1s\"\n[web_fetch]\nmax_output_chars = 1000\ntimeout = \"9s\"\n").unwrap();
         config.reload().unwrap();
         assert_eq!(tool.outcome(text.clone(), None).content, text);
         assert_eq!(

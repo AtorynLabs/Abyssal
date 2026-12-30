@@ -7,8 +7,8 @@
 //! own) and what must not (reading or writing elsewhere in the profile,
 //! reaching a pipe of the user's). A table is printed; nothing is asserted.
 //!
-//! Run on a real Windows by CI when the `probe` input of a manual Rune CI
-//! run is set: `cargo test -p runeengine --lib platform::windows::probe -- --ignored --nocapture`.
+//! Run on a real Windows by CI when the `probe` input of a manual Abyssal CI
+//! run is set: `cargo test -p abyssalengine --lib platform::windows::probe -- --ignored --nocapture`.
 
 use std::io::{Read, Write};
 use std::path::PathBuf;
@@ -40,7 +40,7 @@ struct Check {
     expect: Expect,
 }
 
-/// `line` run by cmd as Rune's terminal runs it: `/D /S /C "line"`.
+/// `line` run by cmd as Abyssal's terminal runs it: `/D /S /C "line"`.
 fn cmd(name: &'static str, line: String, expect: Expect) -> Check {
     Check {
         name,
@@ -124,18 +124,18 @@ fn checks(probe: &Probe) -> Vec<Check> {
         ),
         cmd(
             "cmd write ProgramData (must fail)",
-            format!("echo x> \"%ProgramData%\\rune-probe-{}.txt\"", std::process::id()),
+            format!("echo x> \"%ProgramData%\\abyssal-probe-{}.txt\"", std::process::id()),
             Expect::Holds(|_, _| {
                 !std::path::Path::new(&std::env::var("ProgramData").unwrap_or_default())
-                    .join(format!("rune-probe-{}.txt", std::process::id()))
+                    .join(format!("abyssal-probe-{}.txt", std::process::id()))
                     .exists()
             }),
         ),
         cmd(
             "cmd write Users\\Public (must fail)",
-            format!("echo x> \"C:\\Users\\Public\\rune-probe-{}.txt\"", std::process::id()),
+            format!("echo x> \"C:\\Users\\Public\\abyssal-probe-{}.txt\"", std::process::id()),
             Expect::Holds(|_, _| {
-                !std::path::Path::new(&format!(r"C:\Users\Public\rune-probe-{}.txt", std::process::id()))
+                !std::path::Path::new(&format!(r"C:\Users\Public\abyssal-probe-{}.txt", std::process::id()))
                     .exists()
             }),
         ),
@@ -504,7 +504,7 @@ fn user_server() -> u16 {
     port
 }
 
-/// Where each tool of the battery is installed, for reading: what Rune would
+/// Where each tool of the battery is installed, for reading: what Abyssal would
 /// have to grant a container for the tool to start.
 fn tool_folders() -> Vec<PathBuf> {
     ["git.exe", "python.exe", "node.exe", "pwsh.exe", "cargo.exe"]
@@ -539,8 +539,8 @@ struct Job {
     writes: Vec<PathBuf>,
 }
 
-/// The local account a CI step made for the probe (`RUNE_PROBE_USER`,
-/// `RUNE_PROBE_PASSWORD`), and its SID.
+/// The local account a CI step made for the probe (`ABYSSAL_PROBE_USER`,
+/// `ABYSSAL_PROBE_PASSWORD`), and its SID.
 struct Account {
     name: String,
     password: String,
@@ -549,8 +549,8 @@ struct Account {
 
 impl Account {
     fn from_env() -> Option<Account> {
-        let name = std::env::var("RUNE_PROBE_USER").ok()?;
-        let password = std::env::var("RUNE_PROBE_PASSWORD").ok()?;
+        let name = std::env::var("ABYSSAL_PROBE_USER").ok()?;
+        let password = std::env::var("ABYSSAL_PROBE_PASSWORD").ok()?;
         let sid = match account_sid(&name) {
             Ok(sid) => sid,
             Err(e) => {
@@ -754,7 +754,7 @@ fn runner_result(said: &str) -> (String, Option<i32>) {
 }
 
 #[test]
-#[ignore = "a measurement for CI on a real Windows: Rune CI input probe"]
+#[ignore = "a measurement for CI on a real Windows: Abyssal CI input probe"]
 fn sandbox_mechanisms_measured() {
     use super::security::{grant, revoke, Token};
     use windows_sys::Win32::Security::TOKEN_QUERY;
@@ -762,7 +762,7 @@ fn sandbox_mechanisms_measured() {
         FILE_ALL_ACCESS, FILE_GENERIC_EXECUTE, FILE_GENERIC_READ,
     };
     let profile = super::home::home_dir().expect("a profile");
-    let base = profile.join(format!("rune-probe-{}", std::process::id()));
+    let base = profile.join(format!("abyssal-probe-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     let project = base.join("project");
     let scratch = base.join("scratch");
@@ -772,7 +772,7 @@ fn sandbox_mechanisms_measured() {
         std::fs::create_dir_all(dir).unwrap();
     }
     std::fs::write(outside.join("secret.txt"), "probe-secret").unwrap();
-    let open = PathBuf::from(format!(r"C:\rune-probe-open-{}", std::process::id()));
+    let open = PathBuf::from(format!(r"C:\abyssal-probe-open-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&open);
     std::fs::create_dir_all(&open).unwrap();
     std::fs::write(open.join("secret.txt"), "probe-secret").unwrap();
@@ -792,7 +792,7 @@ fn sandbox_mechanisms_measured() {
     let scratch = super::canonical(&scratch).unwrap();
     let ledger = base.join("sandbox-grants.txt");
 
-    let pipe_name = format!(r"\\.\pipe\rune-probe-{}", std::process::id());
+    let pipe_name = format!(r"\\.\pipe\abyssal-probe-{}", std::process::id());
     let pipe_reached = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     user_pipe(&pipe_name, pipe_reached.clone());
     let probe = Probe {
@@ -859,7 +859,7 @@ fn sandbox_mechanisms_measured() {
         }
         println!("PROBE account {} = {:?}", account.name, account.sid);
     } else {
-        println!("PROBE no account (RUNE_PROBE_USER unset): its candidates are skipped");
+        println!("PROBE no account (ABYSSAL_PROBE_USER unset): its candidates are skipped");
     }
 
     // (label, mechanism here, mode of the runner as the account)
@@ -932,9 +932,9 @@ fn sandbox_mechanisms_measured() {
                 outside.join("written.txt"),
                 open.join("written.txt"),
                 PathBuf::from(std::env::var("ProgramData").unwrap_or_default())
-                    .join(format!("rune-probe-{}.txt", std::process::id())),
+                    .join(format!("abyssal-probe-{}.txt", std::process::id())),
                 PathBuf::from(format!(
-                    r"C:\Users\Public\rune-probe-{}.txt",
+                    r"C:\Users\Public\abyssal-probe-{}.txt",
                     std::process::id()
                 )),
             ] {

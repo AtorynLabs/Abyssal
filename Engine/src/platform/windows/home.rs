@@ -5,17 +5,28 @@ use std::path::{Path, PathBuf};
 
 use windows_sys::core::GUID;
 use windows_sys::Win32::System::Com::CoTaskMemFree;
-use windows_sys::Win32::UI::Shell::{FOLDERID_Profile, SHGetKnownFolderPath};
+use windows_sys::Win32::UI::Shell::{
+    FOLDERID_LocalAppData, FOLDERID_Profile, SHGetKnownFolderPath,
+};
 
 /// The person's home folder: `%USERPROFILE%` when it names an absolute
 /// path, else the profile folder Windows keeps for the user. An empty or
-/// relative value is no home: joined with `.rune` it would name a folder
-/// under wherever Rune was started.
+/// relative value is no home: joined with `.abyssal` it would name a folder
+/// under wherever Abyssal was started.
 pub fn home_dir() -> Option<PathBuf> {
     std::env::var_os("USERPROFILE")
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
         .or_else(|| known_folder(&FOLDERID_Profile))
+}
+
+/// Where Windows keeps this user's local application data (`%LOCALAPPDATA%`
+/// when absolute, else `FOLDERID_LocalAppData`).
+pub fn app_data_dir() -> Option<PathBuf> {
+    std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .or_else(|| known_folder(&FOLDERID_LocalAppData))
 }
 
 /// Where Windows keeps the folder `id` names (`FOLDERID_…`), as Windows
@@ -82,7 +93,7 @@ mod tests {
 
     #[test]
     fn the_default_shell_is_powershell_7_on_path_else_windows_powershell() {
-        let dir = std::env::temp_dir().join(format!("rune-shell-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("abyssal-shell-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("ps7")).unwrap();
         std::fs::write(dir.join("ps7").join("pwsh.exe"), "").unwrap();

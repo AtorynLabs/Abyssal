@@ -29,7 +29,7 @@ use serde::Serialize;
 /// The Myers work budget for one piece: Myers gives the piece up once
 /// D × (N+M) passes it, where D is the number of differing lines. The name is
 /// a leftover of the O(n·m) table this algorithm replaced; the config key
-/// `checkpoint.diff.max_cells` keeps it so existing `rune.toml` files hold.
+/// `checkpoint.diff.max_cells` keeps it so existing `abyssal.toml` files hold.
 pub const MAX_CELLS: usize = 1_000_000;
 
 /// How many [`MAX_CELLS`] budgets one whole comparison may spend, Myers and

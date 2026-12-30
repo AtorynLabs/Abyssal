@@ -1,6 +1,6 @@
 //! Which model endpoints exist, and how to talk to each one.
 //!
-//! `~/.rune/providers.json` — non-secret by construction: base URLs, model ids
+//! `~/.atoryn/abyssal/providers.json` — non-secret by construction: base URLs, model ids
 //! and dialect flags. The keys live next door in [`super::secrets`] and are
 //! joined only at the moment a request is built. That split is what lets a user
 //! copy their provider list into a bug report without thinking about it.
@@ -342,7 +342,7 @@ impl ModelInfo {
     /// without alike — so it is the provider's fact, never the row's.
     ///
     /// The same holds where the levels are an adapter's table rather than the
-    /// model's own ([`adapter_levels`]): a level Rune filled in would be one
+    /// model's own ([`adapter_levels`]): a level Abyssal filled in would be one
     /// the model never published, so no level asks for the API's default.
     pub fn route_default_level(&self, api: &str) -> bool {
         (api == "9router" || (adapter_levels(api).is_some() && !self.publishes_levels()))
@@ -714,7 +714,7 @@ pub const ROUTER_LEVELS: [&str; 6] = ["minimal", "low", "medium", "high", "xhigh
 
 /// The thinking budget the router asks a budget-format Claude route for at
 /// each level (`claude-budget`, 9router 0.5.104 source, read 2026-10-23):
-/// what Rune asks for itself on 9router's Anthropic door.
+/// what Abyssal asks for itself on 9router's Anthropic door.
 pub fn router_budget(level: &str) -> u64 {
     match level {
         "minimal" => 512,
@@ -755,11 +755,11 @@ pub fn adapter_levels(api: &str) -> Option<&'static [&'static str]> {
 /// with no effort.
 pub const ROUTE_DEFAULT: &str = "default";
 
-/// The effort ladder Rune offers where nobody published one: a custom
+/// The effort ladder Abyssal offers where nobody published one: a custom
 /// endpoint added by hand, or a row whose catalogue said only "it reasons".
 ///
 /// The whole point of a metadata-less model is that its vendor never told us
-/// what levels it takes, and a person pointing Rune at their own endpoint knows
+/// what levels it takes, and a person pointing Abyssal at their own endpoint knows
 /// more about it than the catalogue does. Refusing them the vocabulary would
 /// leave the one control that matters on a reasoning model unusable, so the
 /// universal words are offered and the request carries the one chosen; a level
@@ -799,7 +799,7 @@ pub fn normalize_thinking_format(format: Option<&str>) -> Option<&'static str> {
 
 /// The format word a person typed, kept as written for the file: the
 /// normalised spelling when it names a field, `auto` when they want the
-/// adapter's own decision, and `None` when it names nothing Rune can send.
+/// adapter's own decision, and `None` when it names nothing Abyssal can send.
 pub fn canonical_thinking_format(format: &str) -> Option<Option<&'static str>> {
     match normalize_thinking_format(Some(format)) {
         Some(known) => Some(Some(known)),
@@ -1289,7 +1289,7 @@ impl ProviderConfig {
 
 // ─── Presets ──────────────────────────────────────────────────────────────────
 
-/// A provider Rune already knows how to configure.
+/// A provider Abyssal already knows how to configure.
 pub struct Preset {
     pub name: &'static str,
     /// Shown when asking for the key, so the user knows which one to paste.
@@ -1318,7 +1318,7 @@ pub struct Preset {
 ///
 /// The door also asks Anthropic to count the thinking as it runs
 /// ([`THINKING_TOKEN_COUNT`]): Claude Code's models return no thinking text,
-/// so what is shown of it is Anthropic's own count, never Rune's.
+/// so what is shown of it is Anthropic's own count, never Abyssal's.
 const ANTHROPIC_DOORS: &[AnthropicDoor] = &[AnthropicDoor {
     api: "9router",
     owned_by: "cc",
@@ -1770,7 +1770,7 @@ fn openai_compatible(name: &str, base_url: &str, thinking: Thinking) -> Provider
         thinking,
         // Left empty on purpose: none of these publish ceilings or prices in a
         // form worth hard-coding, and inventing them is the bug this file
-        // already paid for once. `rune -provider models` fills it from the
+        // already paid for once. `abyss -provider models` fills it from the
         // endpoint, keeping whatever it actually says.
         models: Vec::new(),
         secret: Some(name.into()),
@@ -1784,9 +1784,9 @@ fn attribution() -> BTreeMap<String, String> {
     BTreeMap::from([
         (
             "HTTP-Referer".to_string(),
-            "https://github.com/rune-cli".to_string(),
+            "https://github.com/abyss-cli".to_string(),
         ),
-        ("X-Title".to_string(), "Rune".to_string()),
+        ("X-Title".to_string(), "Abyssal".to_string()),
     ])
 }
 
@@ -1986,7 +1986,7 @@ fn merge_catalogue(configured: &mut Vec<ModelInfo>, fetched: &[ModelInfo]) {
 }
 
 impl Providers {
-    /// The providers configured in `home`'s `rune.toml`, with the catalogue
+    /// The providers configured in `home`'s `abyssal.toml`, with the catalogue
     /// kept in `catalogue` merged in.
     pub fn load(home: &Path, catalogue: crate::store::catalogue::Catalogue) -> Result<Providers> {
         let config = super::configuration::Configuration::load(home)?;
@@ -1998,7 +1998,7 @@ impl Providers {
         p.path = home.join(super::configuration::FILE);
         p.catalogue = catalogue;
         p.revision.replace(config.get("providers").clone());
-        // rune.toml holds the person's choices: what a model written there says
+        // abyssal.toml holds the person's choices: what a model written there says
         // about its thinking is one the adapter's settling keeps.
         for config in &mut p.list {
             if config.api_kind() == "9router" {
@@ -2007,8 +2007,8 @@ impl Providers {
                 }
             }
         }
-        // Capture the explicit (rune.toml) model lists BEFORE merging the cached
-        // catalogue from rune.db, so `configured_models` stays the user's own config —
+        // Capture the explicit (abyssal.toml) model lists BEFORE merging the cached
+        // catalogue from abyssal.db, so `configured_models` stays the user's own config —
         // not the user's config plus whatever the last fetch cached. The cache must
         // never be promoted into the configured set (that is the whole point of the
         // provenance test below).
@@ -2054,7 +2054,7 @@ impl Providers {
 
         // The catalogue is read from provider_models (above) only. The old Catalog.json
         // plaintext cache is retired — a provider's model list is runtime configuration
-        // and lives in rune.db, not in a second, drifting JSON file.
+        // and lives in abyssal.db, not in a second, drifting JSON file.
         for config in &mut p.list {
             if config.models.is_empty() {
                 if let Some(preset_cfg) = preset(&config.name) {
@@ -2384,7 +2384,7 @@ impl Providers {
     }
 
     /// Persist fetched catalogue data separately from explicit user overrides.
-    /// The catalogue lives in `rune.db` (`provider_models`), not a plaintext JSON file:
+    /// The catalogue lives in `abyssal.db` (`provider_models`), not a plaintext JSON file:
     /// a provider's model list is runtime configuration, and the DB is its one home.
     pub fn cache_models(&mut self, name: &str, models: Vec<ModelInfo>) -> Result<()> {
         let mut checked = self
@@ -2486,7 +2486,7 @@ impl Providers {
             .parent()
             .ok_or_else(|| Error::invalid("configuration path has no parent"))?;
 
-        // 1. Every model into the store's catalogue, never into rune.toml.
+        // 1. Every model into the store's catalogue, never into abyssal.toml.
         let mut rows = Vec::new();
         let all = self
             .list
@@ -2504,7 +2504,7 @@ impl Providers {
         }
         self.catalogue.upsert(&rows)?;
 
-        // 2. Clear models so that models = [...] is NEVER written into rune.toml!
+        // 2. Clear models so that models = [...] is NEVER written into abyssal.toml!
         let mut explicit = self.clone();
         for config in &mut explicit.list {
             config.models.clear();
@@ -2587,13 +2587,13 @@ mod tests {
         assert_eq!(speaking.dialect_for("cx/gpt-6-luna"), Dialect::Anthropic);
     }
 
-    /// The providers of `dir`'s `rune.toml`, with the catalogue in the
+    /// The providers of `dir`'s `abyssal.toml`, with the catalogue in the
     /// database beside it — the layout of an install.
     fn load(dir: &Path) -> Result<Providers> {
         Providers::load(
             dir,
             crate::store::catalogue::Catalogue::at(
-                &dir.join("rune.db"),
+                &dir.join("abyssal.db"),
                 super::super::configuration::Shared::load(dir)?,
             ),
         )
@@ -2627,15 +2627,15 @@ mod tests {
     }
 
     /// This test used to resolve `Db::home_dir()` — the developer's *real*
-    /// `~/.rune` — and run `Configuration::edit` against it. Every registered
-    /// config key was therefore written into the user's own `rune.toml` on every
+    /// `~/.atoryn/abyssal` — and run `Configuration::edit` against it. Every registered
+    /// config key was therefore written into the user's own `abyssal.toml` on every
     /// `cargo test`, and a running older binary then rejected that file as holding
     /// unknown keys, taking its entire tool layer down with it. It also asserted
     /// nothing and swallowed the error, so it could never fail and nobody noticed
     /// what it was doing. It now runs against a temp home like every other test in
     /// this file, and checks the two things `save()` actually promises.
     #[test]
-    fn saving_writes_models_to_the_database_and_never_back_into_rune_toml() {
+    fn saving_writes_models_to_the_database_and_never_back_into_abyssal_toml() {
         let dir = home("sync-models-to-db");
         let mut providers = load(&dir).unwrap();
         providers
@@ -2654,10 +2654,10 @@ mod tests {
 
         load(&dir).unwrap().save().unwrap();
 
-        let toml = std::fs::read_to_string(dir.join("rune.toml")).unwrap();
+        let toml = std::fs::read_to_string(dir.join("abyssal.toml")).unwrap();
         assert!(
             !toml.contains("glm-5.3"),
-            "the model list belongs in rune.db, never in rune.toml: {toml}"
+            "the model list belongs in abyssal.db, never in abyssal.toml: {toml}"
         );
         // …and the save is not destructive: it survives a reload.
         let reloaded = load(&dir).unwrap();
@@ -2674,7 +2674,7 @@ mod tests {
     }
 
     fn home(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("rune-prov-{tag}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("abyss-prov-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -2723,7 +2723,7 @@ mod tests {
         };
         providers.cache_models("openrouter", vec![fetched]).unwrap();
 
-        // Restart: the provider list is rebuilt from rune.toml + rune.db.
+        // Restart: the provider list is rebuilt from abyssal.toml + abyssal.db.
         let reloaded = load(&dir).unwrap();
         let model = reloaded
             .get("openrouter")
@@ -3053,7 +3053,7 @@ mod tests {
             .cache_models("openrouter", vec![ModelInfo::named("fixture", false)])
             .unwrap();
         let config = std::fs::read(dir.join(super::super::configuration::FILE)).unwrap();
-        // The catalogue store is provider_models in rune.db now; snapshot it, then prove
+        // The catalogue store is provider_models in abyssal.db now; snapshot it, then prove
         // an invalid edit changes neither the TOML config nor the DB catalogue.
         let db_catalogue = providers.catalogue().read().unwrap();
         let model = ModelInfo {
@@ -3108,7 +3108,7 @@ mod tests {
             default: None,
             path: dir.join(FILE),
             catalogue: crate::store::catalogue::Catalogue::at(
-                &dir.join("rune.db"),
+                &dir.join("abyssal.db"),
                 super::super::configuration::Shared::load(&dir).unwrap(),
             ),
         };
@@ -3153,7 +3153,7 @@ mod tests {
             default: None,
             path: dir.join(FILE),
             catalogue: crate::store::catalogue::Catalogue::at(
-                &dir.join("rune.db"),
+                &dir.join("abyssal.db"),
                 super::super::configuration::Shared::load(&dir).unwrap(),
             ),
         };
@@ -3355,7 +3355,7 @@ mod tests {
         let openrouter = preset("openrouter").unwrap().build("sk-or-x");
         assert_eq!(
             openrouter.headers.get("X-Title").map(String::as_str),
-            Some("Rune")
+            Some("Abyssal")
         );
         assert!(openrouter.headers.contains_key("HTTP-Referer"));
         assert!(!openrouter.headers.contains_key("Authorization"));
@@ -3429,7 +3429,7 @@ mod tests {
         let text = std::fs::read_to_string(h.join(crate::settings::configuration::FILE)).unwrap();
         assert!(!text.contains(SECRET), "a key reached providers.json");
     }
-    /// An adapter's level table is Rune's second source, like the router's:
+    /// An adapter's level table is Abyssal's second source, like the router's:
     /// a model's own published levels and the person's choice come first,
     /// and a table derived by an earlier build is derived again.
     #[test]
@@ -3584,7 +3584,7 @@ mod tests {
             ..Default::default()
         };
 
-        // An earlier build's row, as it sits in rune.db.
+        // An earlier build's row, as it sits in abyssal.db.
         let mut stale = row("ag/gemini-3.8-flash-high");
         stale.efforts = ["low", "medium", "high"].map(String::from).to_vec();
         stale.thinking_required = true;
@@ -3660,7 +3660,7 @@ mod tests {
         assert_eq!(kept.efforts, levels);
         assert_eq!(kept.default_effort.as_deref(), Some("max"));
 
-        // What the person wrote in rune.toml for a 9router model is theirs.
+        // What the person wrote in abyssal.toml for a 9router model is theirs.
         let written = home("router-thinking-written");
         let mut router = preset("9router").unwrap().build("");
         let mut hand = row("hand/written");

@@ -87,13 +87,13 @@ fn product_help_is_offline_isolated_idempotent_and_leaves_choices_alone() {
         document("SKILL.md").unwrap()
     );
     let stamp = std::fs::metadata(&skill).unwrap().modified().unwrap();
-    std::fs::write(home.join("rune.toml"), "[ui]\ntheme = \"cyan\"\n").unwrap();
+    std::fs::write(home.join("abyssal.toml"), "[ui]\ntheme = \"cyan\"\n").unwrap();
     std::fs::create_dir_all(home.join("skills/personal")).unwrap();
     std::fs::write(home.join("skills/personal/note.md"), "my notes").unwrap();
     assert_eq!(ensure(&home).unwrap(), path);
     assert_eq!(std::fs::metadata(skill).unwrap().modified().unwrap(), stamp);
     assert_eq!(
-        std::fs::read_to_string(home.join("rune.toml")).unwrap(),
+        std::fs::read_to_string(home.join("abyssal.toml")).unwrap(),
         "[ui]\ntheme = \"cyan\"\n"
     );
     assert_eq!(
@@ -180,7 +180,7 @@ fn product_help_never_removes_a_folder_another_start_made() {
 }
 
 /// Owner, 2026-10-16: one changed byte, an editor's swap file or a file
-/// manager's note in the official folder refused every start of Rune. Any
+/// manager's note in the official folder refused every start of Abyssal. Any
 /// difference is now replaced whole by the build's own copy, leaving nothing
 /// of the damaged one behind and never touching what a link pointed at.
 #[test]
@@ -336,7 +336,7 @@ fn product_help_removes_revisions_no_running_process_holds() {
     );
     assert!(
         parent.join("not-a-revision").exists(),
-        "only Rune's own names are removed"
+        "only Abyssal's own names are removed"
     );
     assert!(!parent.join(format!("{STAGE}crashed")).exists());
     assert!(!parent.join(format!("{TRASH}crashed")).exists());
@@ -373,10 +373,8 @@ fn product_help_that_cannot_be_written_is_a_diagnostic_never_a_failed_discovery(
     let (entries, diagnostics) = found.expect("discovery goes on without official help");
     assert!(entries.iter().any(|e| e.name == "personal"));
     assert!(!entries.iter().any(|e| e.id == ID));
-    assert!(diagnostics
-        .iter()
-        .any(|d| d["source"] == "rune-product"
-            && d["error"].as_str().unwrap().contains("unavailable")));
+    assert!(diagnostics.iter().any(|d| d["source"] == "abyssal-product"
+        && d["error"].as_str().unwrap().contains("unavailable")));
     let (entries, _) = skills::discover(&settings, &f.home(), &project).unwrap();
     assert!(
         entries.iter().any(|e| e.id == ID),
@@ -395,13 +393,13 @@ fn product_help_is_discoverable_with_stable_identity_and_user_controls() {
     };
     let (entries, _) = skills::discover(&settings, &f.home(), &project).unwrap();
     let builtin = entries.iter().find(|e| e.id == ID).unwrap();
-    assert_eq!(builtin.source, "rune-product");
+    assert_eq!(builtin.source, "abyssal-product");
     assert_eq!(builtin.scope, "product");
     assert!(!builtin.shadowed);
     assert!(builtin
         .instructions(&settings)
         .unwrap()
-        .contains("Rune user settings guide"));
+        .contains("Abyssal user settings guide"));
 }
 
 fn custom_copy(root: &Path, text: &str) {
@@ -424,7 +422,7 @@ fn no_other_package_takes_the_official_help_name() {
     };
     // One arriving with a project (the Studio source is one), one in the
     // person's own skills: both found, neither offered in its place.
-    custom_copy(&project.join(".rune/skills"), "Project instructions");
+    custom_copy(&project.join(".abyssal/skills"), "Project instructions");
     custom_copy(&f.home().join("skills"), "Personal instructions");
     let (entries, _) = skills::discover(&settings, &f.home(), &project).unwrap();
     let builtin = entries.iter().find(|e| e.id == ID).unwrap();
@@ -441,16 +439,16 @@ fn no_other_package_takes_the_official_help_name() {
     let source = f.0.join("source");
     custom_copy(&source, "Replacement");
     let fresh = f.0.join("fresh");
-    for (destination, update) in [(&fresh, false), (&project.join(".rune/skills"), true)] {
+    for (destination, update) in [(&fresh, false), (&project.join(".abyssal/skills"), true)] {
         let error = skills::install(&source.join(NAME), destination, &settings, update)
             .expect_err("the official name is refused");
         assert!(matches!(error, Error::Invalid(_)), "{error}");
     }
     assert_eq!(std::fs::read_dir(&fresh).unwrap().count(), 0);
-    let kept = std::fs::read_to_string(project.join(".rune/skills").join(NAME).join("SKILL.md"));
+    let kept = std::fs::read_to_string(project.join(".abyssal/skills").join(NAME).join("SKILL.md"));
     assert!(kept.unwrap().contains("Project instructions"));
     assert_eq!(
-        std::fs::read_dir(project.join(".rune/skills"))
+        std::fs::read_dir(project.join(".abyssal/skills"))
             .unwrap()
             .count(),
         1,
@@ -489,7 +487,7 @@ fn product_help_covers_every_global_key_default_kind_knob_and_tool() {
         };
         assert_eq!(row["kind"], kind, "kind {}", field.key);
         let doc = document(row["document"].as_str().unwrap()).unwrap();
-        // Rune's own constants became unsettings (owner, 2026-11-08): the help
+        // Abyssal's own constants became unsettings (owner, 2026-11-08): the help
         // documents what a person may change, so it never presents one of them
         // as a key with a default to set.
         if !crate::settings::configuration::is_fixed(field.key) {
@@ -790,8 +788,8 @@ fn product_help_is_modular_linked_and_contains_no_developer_audit_details() {
             "Engine/src/",
             "Cli/src/",
             "write_guard",
-            "RUNE_HANDOVER",
-            "RUNE_PROCESS_TREE",
+            "ABYSSAL_HANDOVER",
+            "ABYSSAL_PROCESS_TREE",
             "ROUTER_REFUSED",
             "x-9router",
             "secrets.vault",
@@ -844,7 +842,7 @@ fn product_help_respects_the_capability_master_switch() {
     std::fs::create_dir(&project).unwrap();
     std::fs::create_dir_all(f.home()).unwrap();
     std::fs::write(
-        f.home().join("rune.toml"),
+        f.home().join("abyssal.toml"),
         "[capabilities]\nenabled = false\n",
     )
     .unwrap();

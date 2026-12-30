@@ -328,7 +328,7 @@ pub fn run(rt: &Runtime, config: &Configuration, job: Job<'_>) -> Result<Output>
                     total,
                 } => {
                     // Abort retry immediately and re-resolve route if the user
-                    // switched the session model or changed rune.toml while waiting.
+                    // switched the session model or changed abyssal.toml while waiting.
                     if restarts < MAX_LIVE_RESTARTS {
                         let _ = rt.limits.config.reload_if_changed();
                         let gen_changed = rt.limits.config.generation() != initial_gen;
@@ -486,9 +486,13 @@ mod tests {
     /// must think does so at its lowest effort.
     #[test]
     fn a_title_keeps_its_budget_for_the_title() {
-        let home = std::env::temp_dir().join(format!("rune-aux-title-{}", std::process::id()));
+        let home = std::env::temp_dir().join(format!("abyss-aux-title-{}", std::process::id()));
         std::fs::create_dir_all(&home).unwrap();
-        std::fs::write(home.join("rune.toml"), "[title]\nmax_output_tokens = 12\n").unwrap();
+        std::fs::write(
+            home.join("abyssal.toml"),
+            "[title]\nmax_output_tokens = 12\n",
+        )
+        .unwrap();
         let config = Configuration::load(&home).unwrap();
         let _ = std::fs::remove_dir_all(&home);
         let allowance = config.number("auxiliary.mandatory_reasoning_output_tokens");
@@ -753,11 +757,11 @@ mod tests {
             events: crate::session::live::Bus::detached(),
         };
 
-        let home = std::env::temp_dir().join(format!("rune-aux-think-{}", std::process::id()));
+        let home = std::env::temp_dir().join(format!("abyss-aux-think-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(&home).unwrap();
         std::fs::write(
-            home.join("rune.toml"),
+            home.join("abyssal.toml"),
             "[classifier]\nthinking = \"high\"\n[compact]\nthinking = \"off\"\n[sanitizer]\nthinking = \"on\"\n",
         )
         .unwrap();

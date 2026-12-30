@@ -1,4 +1,4 @@
-//! `rune -p "…"` — one prompt, one answer, then out.
+//! `abyss -p "…"` — one prompt, one answer, then out.
 //!
 //! For scripts, pipes, and the times a person wants one answer rather than a
 //! session. It is the same engine and the same protocol as the screen; when
@@ -31,8 +31,8 @@
 use std::io::Write;
 use std::time::{Duration, Instant};
 
-use runeengine::proto::{Decision, StopReason};
-use runeengine::{Command, Event};
+use abyssalengine::proto::{Decision, StopReason};
+use abyssalengine::{Command, Event};
 
 use crate::driver::Driver;
 use crate::ui::ansi;
@@ -143,7 +143,7 @@ pub fn run(mut d: Driver, project: String, text: String) -> Result<(), String> {
                     id: 0,
                     session,
                     req,
-                    reply: runeengine::capabilities::input::Reply {
+                    reply: abyssalengine::capabilities::input::Reply {
                         action: "decline".into(),
                         content: None,
                     },
@@ -154,7 +154,7 @@ pub fn run(mut d: Driver, project: String, text: String) -> Result<(), String> {
                     id: 0,
                     session,
                     req,
-                    reply: runeengine::tools::questions::Reply::Unavailable,
+                    reply: abyssalengine::tools::questions::Reply::Unavailable,
                 });
             }
             Event::WorkspaceRequest { session, req, .. } => {
@@ -162,7 +162,7 @@ pub fn run(mut d: Driver, project: String, text: String) -> Result<(), String> {
                     id: 0,
                     session,
                     req,
-                    decision: runeengine::proto::WorkspaceDecision::Stop,
+                    decision: abyssalengine::proto::WorkspaceDecision::Stop,
                 });
             }
             Event::PermissionRequest { req, preview, .. } => {
@@ -172,12 +172,12 @@ pub fn run(mut d: Driver, project: String, text: String) -> Result<(), String> {
                         screen.out,
                         "  {WARN}!{RESET} {WARN}refused{RESET} {MUTED}(one-shot): {preview}{RESET}"
                     );
-                    let _ = writeln!(screen.out, "    {FAINT}run in `rune` to answer{RESET}");
+                    let _ = writeln!(screen.out, "    {FAINT}run in `abyss` to answer{RESET}");
                 } else {
                     let _ = writeln!(
                         screen.out,
                         "  refused (nobody to ask in a one-shot run): {preview}\n  \
-                         run it in `rune` to answer"
+                         run it in `abyss` to answer"
                     );
                 }
                 let _ = screen.out.flush();
@@ -217,7 +217,7 @@ pub fn run(mut d: Driver, project: String, text: String) -> Result<(), String> {
             tok_out,
             0,
             "",
-            runeengine::store::now_ms(),
+            abyssalengine::store::now_ms(),
             0,
             "Response for",
         );

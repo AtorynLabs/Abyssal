@@ -12,9 +12,9 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use runeengine::engine::{Config, Engine};
-use runeengine::proto::{Command, Decision, Event};
-use runeengine::provider::scripted::Scripted;
+use abyssalengine::engine::{Config, Engine};
+use abyssalengine::proto::{Command, Decision, Event};
+use abyssalengine::provider::scripted::Scripted;
 use serde_json::json;
 
 struct Probe {
@@ -39,20 +39,20 @@ fn probe(name: &str) -> Probe {
 fn probe_in(name: &str, posix_on_windows: bool) -> Probe {
     let tag = format!("{}-{}", std::process::id(), name);
     let base = std::env::temp_dir()
-        .join("rune-test")
-        .join(format!("rune-sb-{tag}"));
-    let store = std::env::temp_dir().join(format!("rune-sb-engine-{tag}"));
+        .join("abyssal-test")
+        .join(format!("abyss-sb-{tag}"));
+    let store = std::env::temp_dir().join(format!("abyss-sb-engine-{tag}"));
     let _ = std::fs::remove_dir_all(&base);
     let _ = std::fs::remove_dir_all(&store);
     let project = base.join("project");
     std::fs::create_dir_all(&project).unwrap();
     std::fs::create_dir_all(&store).unwrap();
     if posix_on_windows {
-        runeengine::testing::posix_shell_for_tests(&store.join("data"));
+        abyssalengine::testing::posix_shell_for_tests(&store.join("data"));
     }
 
     let cfg = Config::at(
-        store.join("rune.db"),
+        store.join("abyssal.db"),
         store.join("data"),
         Arc::new(Scripted::new(Vec::new())),
     )
@@ -66,7 +66,7 @@ fn probe_in(name: &str, posix_on_windows: bool) -> Probe {
         project,
         session,
         enforced,
-        db_path: store.join("rune.db"),
+        db_path: store.join("abyssal.db"),
     }
 }
 
@@ -125,7 +125,7 @@ fn outside_dir(p: &Probe, name: &str) -> PathBuf {
 }
 
 fn windows() -> bool {
-    runeengine::platform::OS == runeengine::platform::Os::Windows
+    abyssalengine::platform::OS == abyssalengine::platform::Os::Windows
 }
 
 /// The command line these tests run: POSIX on Linux and macOS, PowerShell
@@ -149,12 +149,12 @@ fn read_command(file: &std::path::Path) -> String {
 
 /// The home folder, as the machine names it.
 fn home() -> PathBuf {
-    runeengine::platform::home_dir().expect("a home folder")
+    abyssalengine::platform::home_dir().expect("a home folder")
 }
 
 /// `path` as a POSIX shell command line spells it on every OS: Git Bash on
 /// Windows reads `D:/a/b` as the folder, while the backslashes of `D:\a\b`
-/// are escapes to it (and to Rune's reading of the line).
+/// are escapes to it (and to Abyssal's reading of the line).
 fn in_shell(path: &std::path::Path) -> String {
     path.display().to_string().replace('\\', "/")
 }
@@ -183,8 +183,8 @@ fn the_engine_says_out_loud_whether_it_is_enforcing() {
     let sandbox = p.engine.sandbox_of(p.session).unwrap();
     let r = sandbox.report();
     if r.enforced {
-        use runeengine::platform::Os;
-        let (kinds, abi): (&[&str], i32) = match runeengine::platform::OS {
+        use abyssalengine::platform::Os;
+        let (kinds, abi): (&[&str], i32) = match abyssalengine::platform::OS {
             Os::Linux => (&["landlock"], 1),
             Os::MacOs => (&["seatbelt"], 0),
             Os::Windows => (&["restricted-token", "sandbox-account"], 0),
@@ -195,9 +195,9 @@ fn the_engine_says_out_loud_whether_it_is_enforcing() {
             r.kind
         );
         assert!(r.abi >= abi);
-        // CI sets Rune's sandbox account up before the tests: a confinement
+        // CI sets Abyssal's sandbox account up before the tests: a confinement
         // that does not use it says why, and that is a failure there.
-        if std::env::var_os("RUNE_EXPECT_SANDBOX_ACCOUNT").is_some() {
+        if std::env::var_os("ABYSSAL_EXPECT_SANDBOX_ACCOUNT").is_some() {
             assert_eq!(
                 r.kind, "sandbox-account",
                 "the sandbox account was set up but is not in use: {:?}",
@@ -299,7 +299,7 @@ fn a_command_can_still_read_the_rest_of_the_machine() {
 #[test]
 fn a_command_cannot_write_outside_the_project() {
     let mut p = probe("outside");
-    let target = home().join(format!(".rune-escape-probe-{}", std::process::id()));
+    let target = home().join(format!(".abyssal-escape-probe-{}", std::process::id()));
     let _ = std::fs::remove_file(&target);
 
     // The path is built by the shell rather than written as an argument, so the
@@ -350,7 +350,7 @@ fn scratch_directories_stay_writable_so_ordinary_builds_work() {
 #[test]
 fn confinement_survives_a_child_of_the_command() {
     let mut p = probe("child");
-    let target = home().join(format!(".rune-escape-child-{}", std::process::id()));
+    let target = home().join(format!(".abyssal-escape-child-{}", std::process::id()));
     let _ = std::fs::remove_file(&target);
 
     // A sub-shell, two levels down: the restriction must be inherited, not
@@ -647,7 +647,7 @@ fn a_one_call_grant_does_not_outlive_the_call() {
     assert!(!ok, "a grant for one call survived it:\n{out}");
 }
 
-/// The key a session host's windows present (`runeengine::access`) is out of
+/// The key a session host's windows present (`abyssalengine::access`) is out of
 /// reach of every command the agent runs: a command that knows where it lies
 /// and hides the path from the gate — as text steered by an injection would —
 /// raises no question, runs confined, and the kernel refuses the read.
@@ -661,11 +661,14 @@ fn a_confined_command_cannot_read_the_session_hosts_key() {
         return;
     }
     let store = p.db_path.parent().unwrap().to_path_buf();
-    let socket = runeengine::store::jsonl::JsonlStore::new(&store).session_socket_path(p.session);
+    let socket =
+        abyssalengine::store::jsonl::JsonlStore::new(&store).session_socket_path(p.session);
     std::fs::create_dir_all(socket.parent().unwrap()).unwrap();
-    let _key = runeengine::access::HostKey::issue(&socket).unwrap();
-    let key = std::fs::read_to_string(runeengine::access::key_path(&socket)).unwrap();
-    let path = runeengine::access::key_path(&socket).display().to_string();
+    let _key = abyssalengine::access::HostKey::issue(&socket).unwrap();
+    let key = std::fs::read_to_string(abyssalengine::access::key_path(&socket)).unwrap();
+    let path = abyssalengine::access::key_path(&socket)
+        .display()
+        .to_string();
     let read = if windows() {
         let codes: Vec<String> = path.encode_utf16().map(|c| c.to_string()).collect();
         format!(
@@ -812,7 +815,7 @@ fn chained_commands_run_successfully() {
 fn a_path_grant_persisted_by_another_process_reaches_this_session() {
     // The owner's rule, 2026-09-30: a grant is a decision about the *project*,
     // not about the window that happened to ask. "Always allow" answered in one
-    // Rune process must make the path reachable in another without a restart —
+    // Abyssal process must make the path reachable in another without a restart —
     // the same answer to the same question, everywhere, at once.
     let p = probe("reseed-grant");
     let dir = outside_dir(&p, "reseed");
@@ -827,10 +830,11 @@ fn a_path_grant_persisted_by_another_process_reaches_this_session() {
 
     // A second Db handle on the same store stands in for the other process: it is
     // where "always allow" was answered and the row landed.
-    let db = runeengine::store::Db::open(&p.db_path, std::time::Duration::from_secs(10)).unwrap();
+    let db =
+        abyssalengine::store::Db::open(&p.db_path, std::time::Duration::from_secs(10)).unwrap();
     db.grant(
         p.project.to_str().unwrap(),
-        runeengine::perm::reach::GRANT_TOOL,
+        abyssalengine::perm::reach::GRANT_TOOL,
         dir.to_str().unwrap(),
     )
     .unwrap();
@@ -841,7 +845,7 @@ fn a_path_grant_persisted_by_another_process_reaches_this_session() {
     );
 
     // What the engine reads back on every round of a running turn.
-    let standing = runeengine::engine::standing_reach(
+    let standing = abyssalengine::engine::standing_reach(
         &std::sync::Arc::new(std::sync::Mutex::new(db)),
         p.project.to_str().unwrap(),
     );
@@ -931,7 +935,7 @@ fn service(p: &Probe) -> (PathBuf, PathBuf) {
     let socket = dir.join("s");
     let marker = dir.join("served.txt");
     let _ = std::fs::remove_file(&socket);
-    let listener = runeengine::platform::LocalListener::bind(&socket).unwrap();
+    let listener = abyssalengine::platform::LocalListener::bind(&socket).unwrap();
     let noted = marker.clone();
     std::thread::spawn(move || {
         for stream in listener.incoming() {
@@ -956,7 +960,7 @@ fn served(marker: &std::path::Path) -> usize {
 /// command line (an environment variable): only the connection itself can
 /// tell.
 fn connect(socket: &std::path::Path) -> String {
-    let python = runeengine::testing::python();
+    let python = abyssalengine::testing::python();
     let code = "import os,socket,sys\ntry:\n s=socket.socket(socket.AF_UNIX)\n s.connect(os.environ[\"SOCK\"])\nexcept OSError as e:\n print(\"refused\", e.errno); sys.exit(7)\nprint(\"connected\")";
     format!(
         "SOCK={} {} -c '{code}'",
@@ -985,7 +989,7 @@ fn run_services(p: &mut Probe, command: &str, decision: Decision) -> (String, Ve
             Event::PermissionRequest {
                 req, action, tool, ..
             } => {
-                let service = tool == runeengine::session::SERVICE_TOOL;
+                let service = tool == abyssalengine::session::SERVICE_TOOL;
                 if service {
                     asked.push(action);
                 }
@@ -1007,11 +1011,11 @@ fn run_services(p: &mut Probe, command: &str, decision: Decision) -> (String, Ve
     }
 }
 
-/// Where a connection is put to the person as it happens: Linux, where Rune
+/// Where a connection is put to the person as it happens: Linux, where Abyssal
 /// supervises it. Elsewhere the confinement refuses another program's
 /// socket outright (macOS) or never sees one (Windows).
 fn supervised(p: &Probe) -> bool {
-    if !p.enforced || runeengine::platform::OS != runeengine::platform::Os::Linux {
+    if !p.enforced || abyssalengine::platform::OS != abyssalengine::platform::Os::Linux {
         eprintln!("note: no supervised Unix-socket confinement here");
         return false;
     }
@@ -1089,14 +1093,14 @@ fn a_commands_own_sockets_are_reached_with_no_question() {
     if !supervised(&p) {
         return;
     }
-    let python = runeengine::testing::python();
+    let python = abyssalengine::testing::python();
     let script = format!(
         r#"import os,socket,sys,threading
 def serve(address):
     s=socket.socket(socket.AF_UNIX); s.bind(address); s.listen()
     threading.Thread(target=lambda: s.accept(), daemon=True).start()
     c=socket.socket(socket.AF_UNIX); c.connect(address); c.close()
-for address in ["inside.sock", "\0rune-test-{pid}"]:
+for address in ["inside.sock", "\0abyssal-test-{pid}"]:
     try:
         serve(address)
     except OSError as e:
@@ -1122,13 +1126,13 @@ print("all own")"#,
 /// keeps a program of the person's out of reach — Seatbelt opens no Unix
 /// socket beyond the command's own folders (macOS), and a pipe of the user's
 /// alone admits neither the sandbox account nor a restricted token's SIDs
-/// (Windows; Rune's own session pipes are made so). The address is hidden from
+/// (Windows; Abyssal's own session pipes are made so). The address is hidden from
 /// the gate, as text steered by an injection would hide it, so the refusal
 /// measured is the kernel's; the same command run in Full is the control.
 #[test]
 fn a_service_of_the_persons_is_out_of_a_confined_commands_reach_off_linux() {
     let mut p = probe("sv8");
-    if !p.enforced || runeengine::platform::OS == runeengine::platform::Os::Linux {
+    if !p.enforced || abyssalengine::platform::OS == abyssalengine::platform::Os::Linux {
         eprintln!("note: the supervised tests above hold this on Linux");
         return;
     }
@@ -1156,7 +1160,7 @@ fn a_service_of_the_persons_is_out_of_a_confined_commands_reach_off_linux() {
         let code = "import os,socket,sys\ntry:\n s=socket.socket(socket.AF_UNIX)\n s.connect(os.environ[\"SOCK\"])\nexcept OSError as e:\n print(\"refused:\", os.strerror(e.errno)); sys.exit(7)\nprint(\"connected\")";
         format!(
             "SOCK=\"$(printf '{hidden}')\" {} -c '{code}'",
-            in_shell(&runeengine::testing::python())
+            in_shell(&abyssalengine::testing::python())
         )
     };
 
@@ -1243,9 +1247,9 @@ while True:
 "#,
     )
     .unwrap();
-    let name = format!("rune-gap-{}", std::process::id());
+    let name = format!("abyss-gap-{}", std::process::id());
     let errors = dir.join("server-errors.txt");
-    let mut service = std::process::Command::new(runeengine::testing::python())
+    let mut service = std::process::Command::new(abyssalengine::testing::python())
         .arg(&server)
         .arg(format!(r"\\.\pipe\{name}"))
         .arg(&marker)
@@ -1349,7 +1353,7 @@ fn datagram_service(p: &Probe) -> DatagramService {
     let _ = std::fs::remove_file(&socket);
     let _ = std::fs::remove_file(&ready);
     let code = "import socket,sys\ns=socket.socket(socket.AF_UNIX,socket.SOCK_DGRAM)\ns.bind(sys.argv[1])\nopen(sys.argv[3],\"w\").close()\nwhile True:\n s.recv(65536)\n open(sys.argv[2],\"a\").write(\"served\\n\")";
-    let child = std::process::Command::new(runeengine::testing::python())
+    let child = std::process::Command::new(abyssalengine::testing::python())
         .args(["-c", code])
         .arg(&socket)
         .arg(&marker)
@@ -1404,7 +1408,7 @@ fn send(p: &Probe, service: &DatagramService, how: &str) -> String {
     format!(
         "SOCK={} {} send.py {how}",
         in_shell(&service.socket),
-        in_shell(&runeengine::testing::python())
+        in_shell(&abyssalengine::testing::python())
     )
 }
 
@@ -1467,7 +1471,7 @@ fn messages_the_person_allows_arrive_and_a_batch_asks_once() {
 }
 
 /// What programs send among their own sockets goes on unasked and unchanged
-/// now that Rune sends it: a descriptor passed over a pair of sockets is the
+/// now that Abyssal sends it: a descriptor passed over a pair of sockets is the
 /// same open file on the other side, and a message on a connected socket
 /// arrives as written.
 #[test]
@@ -1491,7 +1495,7 @@ print("all own")"#;
     std::fs::write(p.project.join("own.py"), script).unwrap();
     let (out, asked) = run_services(
         &mut p,
-        &format!("{} own.py", in_shell(&runeengine::testing::python())),
+        &format!("{} own.py", in_shell(&abyssalengine::testing::python())),
         Decision::Deny,
     );
     assert!(
@@ -1513,7 +1517,7 @@ fn a_shell_the_sandbox_cannot_hold_is_asked_in_auto_and_runs_with_full_access_on
         eprintln!("note: no kernel sandbox on this machine");
         return;
     }
-    if windows() && runeengine::platform::fixture::posix_shell().is_none() {
+    if windows() && abyssalengine::platform::fixture::posix_shell().is_none() {
         eprintln!("note: no Git Bash on this machine");
         return;
     }

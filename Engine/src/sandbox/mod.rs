@@ -57,7 +57,7 @@ pub struct Policy {
     /// is confined.
     pub local_services: bool,
     /// Where the confinement records each entry it leaves on disk before
-    /// writing it — Windows's access entries — so `rune -sandbox reset` can
+    /// writing it — Windows's access entries — so `abyss -sandbox reset` can
     /// take every one back ([`grants_ledger`]). `None`: nothing may be left
     /// on disk, and where the OS would have to (Windows), nothing starts
     /// confined. A probe, which starts nothing, needs none.
@@ -81,9 +81,9 @@ impl std::fmt::Debug for AskService {
 use crate::platform::Os;
 
 /// Where the access entries a confinement leaves on disk are recorded —
-/// Windows's, on the folders it grants — in Rune's `home`, which no confined
+/// Windows's, on the folders it grants — in Abyssal's `home`, which no confined
 /// command reaches: one file for every session and MCP server, so
-/// `rune -sandbox reset` takes every one back.
+/// `abyss -sandbox reset` takes every one back.
 pub fn grants_ledger(home: &Path) -> PathBuf {
     home.join("sandbox-grants.txt")
 }
@@ -163,7 +163,7 @@ fn known_escapes() -> Vec<Escape> {
                  cannot see it happen."
             ),
             fix: "Run the engine as a user that is not in the docker/podman group, or stop the \
-                  daemon while using Rune. The gate asks about the obvious shapes, but it is a \
+                  daemon while using Abyssal. The gate asks about the obvious shapes, but it is a \
                   tripwire, not a boundary."
                 .into(),
         })
@@ -176,10 +176,10 @@ fn known_escapes() -> Vec<Escape> {
         escapes.push(Escape {
             id: "elevated".into(),
             detail: format!(
-                "Rune runs {who}: a command it runs unconfined — in Full mode, or wherever \
+                "Abyssal runs {who}: a command it runs unconfined — in Full mode, or wherever \
                  the sandbox is off — has the machine's highest rights."
             ),
-            fix: "Start Rune from a terminal that is not elevated (not root, not \"Run as \
+            fix: "Start Abyssal from a terminal that is not elevated (not root, not \"Run as \
                   administrator\")."
                 .into(),
         });
@@ -630,15 +630,15 @@ pub struct Sandbox {
 }
 
 /// Whether an MCP server's root collides — either way — with what no root may
-/// hold: the system's own folders (`denylist::protected_prefixes`) and Rune's
+/// hold: the system's own folders (`denylist::protected_prefixes`) and Abyssal's
 /// home, whose `run/` keys drive a session host. No other folder is special
 /// (owner, 2026-10-17).
-fn mcp_root_refused(root: &Path, rune_home: &Path) -> bool {
+fn mcp_root_refused(root: &Path, abyssal_home: &Path) -> bool {
     let os = crate::platform::OS;
     crate::perm::denylist::protected_prefixes(os)
         .iter()
         .map(PathBuf::as_path)
-        .chain([rune_home])
+        .chain([abyssal_home])
         .any(|held| {
             crate::jail::starts_with_folded(root, held, os)
                 || crate::jail::starts_with_folded(held, root, os)
@@ -663,7 +663,7 @@ impl Sandbox {
         }
         if home.starts_with(project) {
             return Err(crate::Error::Denied(
-                "MCP workspace contains Rune's protected state".into(),
+                "MCP workspace contains Abyssal's protected state".into(),
             ));
         }
         let mut policy = Policy::for_project(scratch, scratch).recorded_in(grants_ledger(home));
@@ -818,7 +818,7 @@ mod tests {
     /// store is granted only where the machine has one.
     #[test]
     fn package_stores_are_granted_only_where_they_exist() {
-        let base = std::env::temp_dir().join(format!("rune-stores-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("abyss-stores-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         std::fs::create_dir_all(base.join("nix/store")).unwrap();
         let there = base.join("nix/store");
@@ -839,7 +839,7 @@ mod tests {
     /// confinement would not let it run from.
     #[test]
     fn an_mcp_search_path_keeps_only_folders_the_server_may_run_from() {
-        let base = std::env::temp_dir().join(format!("rune-mcp-path-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("abyss-mcp-path-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&base);
         let store = base.join("store/abc-system/bin");
         std::fs::create_dir_all(&store).unwrap();
@@ -864,7 +864,7 @@ mod tests {
     }
 
     fn policy(project: &str) -> Policy {
-        Policy::for_project(Path::new(project), Path::new("/tmp/rune-test/scratch"))
+        Policy::for_project(Path::new(project), Path::new("/tmp/abyssal-test/scratch"))
     }
 
     #[test]
@@ -874,7 +874,7 @@ mod tests {
         assert!(p
             .writes
             .iter()
-            .any(|w| w == Path::new("/tmp/rune-test/scratch")));
+            .any(|w| w == Path::new("/tmp/abyssal-test/scratch")));
         assert!(
             !p.writes.iter().any(|w| w == Path::new("/tmp")),
             "shared /tmp must not be granted"
@@ -969,7 +969,7 @@ mod tests {
         let dir = std::env::temp_dir();
         let s = Sandbox::prepare(&Policy::for_project(
             &dir,
-            Path::new("/tmp/rune-test/scratch"),
+            Path::new("/tmp/abyssal-test/scratch"),
         ));
         let daemons = reachable_daemons();
         let escapes: Vec<_> = s
@@ -1024,7 +1024,7 @@ mod tests {
         let dir = std::env::temp_dir();
         let s = Sandbox::prepare(&Policy::for_project(
             &dir,
-            Path::new("/tmp/rune-test/scratch"),
+            Path::new("/tmp/abyssal-test/scratch"),
         ));
         let r = s.report();
         if r.enforced {
@@ -1049,8 +1049,8 @@ mod tests {
     #[test]
     fn missing_project_directory_disables_enforcement_loudly() {
         let s = Sandbox::prepare(&Policy::for_project(
-            Path::new("/nonexistent-rune-project"),
-            Path::new("/tmp/rune-test/scratch"),
+            Path::new("/nonexistent-abyssal-project"),
+            Path::new("/tmp/abyssal-test/scratch"),
         ));
         assert!(!s.enforced());
         assert!(s.report().reason.is_some());

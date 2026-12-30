@@ -6,7 +6,7 @@ use super::{
     App, Awaiting, Panel,
 };
 use crate::driver::Driver;
-use runeengine::Command;
+use abyssalengine::Command;
 use std::ops::Range;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -72,7 +72,7 @@ pub fn regions(line: &str, row: u16) -> Vec<Link> {
 }
 
 /// Keep native terminal links only for validated web URLs. Path links remain
-/// in Rune's frame hit map, but can never launch a file association by a native
+/// in Abyssal's frame hit map, but can never launch a file association by a native
 /// terminal modifier-click.
 pub fn web_only(line: &str) -> String {
     let mut out = String::with_capacity(line.len());
@@ -93,7 +93,7 @@ pub fn web_only(line: &str) -> String {
             }
             web = false;
         } else {
-            web = runeengine::platform::BrowserUrl::parse(url).is_ok();
+            web = abyssalengine::platform::BrowserUrl::parse(url).is_ok();
             if web {
                 out.push_str(&line[start..stop]);
             }
@@ -121,7 +121,7 @@ pub fn render(app: &App, width: usize) -> Sink {
         out.content("  ", &format!("{TEXT}{line}{RESET}"), "", Hit::None);
     }
     out.push(String::new());
-    if runeengine::platform::BrowserUrl::parse(url).is_ok() {
+    if abyssalengine::platform::BrowserUrl::parse(url).is_ok() {
         out.content(
             "  ",
             &format!("{ACCENT}Open in browser{RESET}"),
@@ -132,7 +132,7 @@ pub fn render(app: &App, width: usize) -> Sink {
             "  {MUTED}Alt+O opens this URL using your system browser; plain typing stays in the composer.{RESET}"
         ));
     } else {
-        out.push(format!("  {MUTED}Path or unsupported link: copy only. Rune does not open or execute files.{RESET}"));
+        out.push(format!("  {MUTED}Path or unsupported link: copy only. Abyssal does not open or execute files.{RESET}"));
     }
     out.content(
         "  ",
@@ -150,7 +150,7 @@ pub fn open(app: &mut App, driver: &mut Driver) {
     let Some(url) = app.link_target.clone() else {
         return;
     };
-    if let Err(error) = runeengine::platform::BrowserUrl::parse(&url) {
+    if let Err(error) = abyssalengine::platform::BrowserUrl::parse(&url) {
         app.note(error.to_string());
         return;
     }

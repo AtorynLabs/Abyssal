@@ -57,7 +57,7 @@ pub(crate) fn documents(rows: &[&Message], config: &Configuration) -> Vec<Docume
                     }) {
                         continue;
                     }
-                    "RUNE"
+                    "ABYSSAL"
                 }
             }
         };
@@ -316,7 +316,7 @@ mod tests {
     fn documents_include_attached_text_content_and_collect_media_deduplicates_binary() {
         let config = Configuration::default();
         let tmp = std::env::temp_dir().join(format!(
-            "rune-compact-input-att-{}.md",
+            "abyss-compact-input-att-{}.md",
             crate::store::now_ms()
         ));
         std::fs::write(
@@ -390,7 +390,7 @@ mod tests {
         assert!(
             !docs
                 .iter()
-                .any(|d| d.label.starts_with("RUNE") || d.body.contains("FULL SKILL PROMPT")),
+                .any(|d| d.label.starts_with("ABYSSAL") || d.body.contains("FULL SKILL PROMPT")),
             "skill prompt must stay out of the compaction model: {:?}",
             docs.iter().map(|d| (&d.label, &d.body)).collect::<Vec<_>>()
         );

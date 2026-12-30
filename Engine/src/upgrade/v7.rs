@@ -1,4 +1,4 @@
-//! Format 6 → 7 (Rune 0.3.8).
+//! Format 6 → 7 (Abyssal 0.3.8).
 //!
 //! Redo (owner, 2026-10-09): the session's file ledger keeps what the last
 //! undo of each file overwrote, so the database schema moves to 22. The

@@ -227,7 +227,7 @@ mod tests {
 
     #[test]
     fn a_tree_is_stopped_whole_even_what_left_its_group() {
-        let dir = std::env::temp_dir().join(format!("rune-tree-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("abyss-tree-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let escaped_file = dir.join("escaped");
         let alive = |pid: i32| {

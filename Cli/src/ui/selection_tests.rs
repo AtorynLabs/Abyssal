@@ -63,7 +63,7 @@ fn point(frame: &[String], needle: &str) -> Point {
 fn tool(name: &str, text: &str) -> Block {
     let mut tool = Tool::new("copy-tool".into(), name.into(), "copy fixture".into());
     if name == "terminal_use" {
-        tool.shell = Some(runeengine::shell::ShellInfo::new(std::path::Path::new(
+        tool.shell = Some(abyssalengine::shell::ShellInfo::new(std::path::Path::new(
             "/bin/bash",
         )));
     }
@@ -475,7 +475,7 @@ fn sub_agent_markdown_copy_excludes_code_box_borders() {
     let mut app = App::for_test();
     app.panel = Panel::SubAgents;
     app.sub_agent_open = Some("sa_1".into());
-    app.sub_agents.push(runeengine::proto::SubAgentSummary {
+    app.sub_agents.push(abyssalengine::proto::SubAgentSummary {
         id: "sa_1".into(),
         name: "worker".into(),
         task: "```rust\nlet x = 1;\nlet y = 2;\n```".into(),

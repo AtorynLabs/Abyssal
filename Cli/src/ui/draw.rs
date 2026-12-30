@@ -16,7 +16,7 @@
 //! # The shape of a frame
 //!
 //! ```text
-//!   RuneAgent                     ┆ context ▉▉▁▁▁▁  content
+//!   Abyssal                     ┆ context ▉▉▁▁▁▁  content
 //!                           0.1.0 ┆ out · cache · spend
 //!   ─────────────────────────────┆
 //!   ─── you ─────────────────────┆   a rule, a question, a rule
@@ -2781,11 +2781,11 @@ fn draw_block(
             let text_wrap = inner.saturating_sub(4).max(8);
             let hit = Hit::Block(at);
             sink.chrome(rule_system_notification(time.as_deref(), inner), hit);
-            // Rune's own line with its tag shown, then the output the task
+            // Abyssal's own line with its tag shown, then the output the task
             // left under its own heading (owner, 2026-11-08). The tag stays on
-            // screen so a person can see which words are Rune's; the output's
+            // screen so a person can see which words are Abyssal's; the output's
             // `<process_output>` envelope becomes a heading instead, because a
-            // second tag inside the same box read as noise. Rune's line is
+            // second tag inside the same box read as noise. Abyssal's line is
             // folded at the same hard limit a message has — how long it happens
             // to be never buys it rows (owner, 2026-11-03).
             let (line, body) = super::blocks::notification_parts(text);
@@ -2904,7 +2904,7 @@ fn draw_block(
     }
 }
 
-fn format_tokens(n: u64) -> String {
+pub(super) fn format_tokens(n: u64) -> String {
     if n < 1_000 {
         format!("{n}")
     } else if n < 999_950 {
@@ -2928,7 +2928,7 @@ fn format_tokens(n: u64) -> String {
 }
 
 /// The one metrics row under a finished turn: `✾ Worked for …` in the main
-/// screen, `✾ Response for …` under a one-shot answer (`rune -p`). The verb is
+/// screen, `✾ Response for …` under a one-shot answer (`abyss -p`). The verb is
 /// the only difference: the same duration shape, the same token shape, the same
 /// stamp.
 #[allow(clippy::too_many_arguments)]
@@ -2958,11 +2958,11 @@ pub(crate) fn render_turn_metrics(
     );
 
     let completed_secs = completed_at_ms / 1000;
-    let comp_time = runeengine::platform::local_time(completed_secs);
+    let comp_time = abyssalengine::platform::local_time(completed_secs);
     let now_secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64);
-    let now_time = runeengine::platform::local_time(now_secs);
+    let now_time = abyssalengine::platform::local_time(now_secs);
 
     let time_str = match (comp_time, now_time) {
         (Some(c), Some(n)) if c.year == n.year && c.month == n.month && c.day == n.day => {
@@ -3854,8 +3854,8 @@ fn draw_step(app: &App, at: usize, tool: &Tool, is_last: bool, inner: usize, sin
                     draw_sub_agent_tool_preview(tool, content, open, &spine, inner, sink, at);
                 } else {
                     let mcp_unwrapped = mcp_text_or_raw(content);
-                    let parsed = runeengine::tools::notice::split(&mcp_unwrapped);
-                    // Where Rune's notices sit: under the results of a search or
+                    let parsed = abyssalengine::tools::notice::split(&mcp_unwrapped);
+                    // Where Abyssal's notices sit: under the results of a search or
                     // a read (a cut is read after what was found), above the
                     // report of a process (the state comes first).
                     let below = matches!(
@@ -4055,7 +4055,7 @@ fn draw_tasks(
     };
     for task in rendered_tasks {
         let text = task.get("text").and_then(|v| v.as_str()).unwrap_or("");
-        let status = runeengine::tools::field_given_str(task, "status").unwrap_or("todo");
+        let status = abyssalengine::tools::field_given_str(task, "status").unwrap_or("todo");
         let (glyph, colour, text_style) = match status {
             "done" => ("●", TEXT, FAINT),
             "doing" => ("◐", TEXT, TEXT),
@@ -4089,12 +4089,12 @@ fn draw_questions_preview(
     let spine = spine(is_last);
 
     let mut q_lines: Vec<(String, String)> = Vec::new();
-    let parsed_reply: Option<runeengine::tools::questions::Reply> =
+    let parsed_reply: Option<abyssalengine::tools::questions::Reply> =
         serde_json::from_str(&tool.content)
             .ok()
             .or_else(|| {
                 let text = tool.content.as_str();
-                let after_notice = runeengine::tools::notice::split(text).rest;
+                let after_notice = abyssalengine::tools::notice::split(text).rest;
                 let json_part = if after_notice.len() < text.len() {
                     after_notice
                 } else {
@@ -4111,13 +4111,13 @@ fn draw_questions_preview(
     let dismissed = matches!(
         parsed_reply,
         Some(
-            runeengine::tools::questions::Reply::Dismissed { .. }
-                | runeengine::tools::questions::Reply::Cancelled
+            abyssalengine::tools::questions::Reply::Dismissed { .. }
+                | abyssalengine::tools::questions::Reply::Cancelled
         )
     ) || tool.state == ToolState::Stopped;
     if let Some(
-        runeengine::tools::questions::Reply::Answered { answers }
-        | runeengine::tools::questions::Reply::Dismissed { answers },
+        abyssalengine::tools::questions::Reply::Answered { answers }
+        | abyssalengine::tools::questions::Reply::Dismissed { answers },
     ) = parsed_reply
     {
         // The form on this call is the model's raw arguments: the model is
@@ -4127,17 +4127,17 @@ fn draw_questions_preview(
         // exactly those names. Naming the form the same way once more is what
         // lets an answer find its question, so the transcript reads the words
         // the user answered instead of the system's ids.
-        let named: Vec<runeengine::tools::questions::Question> = tool
+        let named: Vec<abyssalengine::tools::questions::Question> = tool
             .args
             .as_ref()
             .and_then(|args| {
-                serde_json::from_value::<Vec<runeengine::tools::questions::Question>>(
+                serde_json::from_value::<Vec<abyssalengine::tools::questions::Question>>(
                     args["questions"].clone(),
                 )
                 .ok()
             })
             .map(|mut questions| {
-                runeengine::tools::questions::prepare(&mut questions);
+                abyssalengine::tools::questions::prepare(&mut questions);
                 questions
             })
             .unwrap_or_default();
@@ -4310,7 +4310,7 @@ pub(super) fn file_body_lines<'a>(body: &steps::Body, path: &'a str) -> (&'a str
         }
         steps::Body::Patch { before, after } => {
             let mut lines = Vec::new();
-            let hunks = runeengine::checkpoint::diff::hunks(
+            let hunks = abyssalengine::checkpoint::diff::hunks(
                 before,
                 after,
                 super::runtime_configuration().number("checkpoint.diff.max_cells") as usize,
@@ -4322,9 +4322,9 @@ pub(super) fn file_body_lines<'a>(body: &steps::Body, path: &'a str) -> (&'a str
             for hunk in hunks {
                 for line in hunk.lines {
                     let mark = match line.op {
-                        runeengine::checkpoint::diff::Op::Same => ' ',
-                        runeengine::checkpoint::diff::Op::Del => '-',
-                        runeengine::checkpoint::diff::Op::Add => '+',
+                        abyssalengine::checkpoint::diff::Op::Same => ' ',
+                        abyssalengine::checkpoint::diff::Op::Del => '-',
+                        abyssalengine::checkpoint::diff::Op::Add => '+',
                     };
                     lines.push(format!("{mark}{}", line.text));
                 }
@@ -4571,8 +4571,8 @@ fn classify_output_row(line: &str) -> OutputRow {
         "<preview_tail",
         "</preview_tail>",
     ];
-    // The only envelope Rune writes into a tool's output (see
-    // `runeengine::tools::notice`); everything else in it is the tool's own.
+    // The only envelope Abyssal writes into a tool's output (see
+    // `abyssalengine::tools::notice`); everything else in it is the tool's own.
     const NOTICES: [&str; 2] = ["<tool_notice>", "</tool_notice>"];
     let t = line.trim();
     if DIVIDERS.iter().any(|d| t.starts_with(d) && t.ends_with(d))
@@ -4601,8 +4601,8 @@ fn classify_output_row(line: &str) -> OutputRow {
 /// Everything a tool printed is therefore one neutral ink. What is left to
 /// separate the envelope from the words is **weight**, which costs no hue: the
 /// `<=== … ===>` and `========` rules are bold, and a notice is not. The box
-/// around the whole step is still `RULE` — that is Rune's furniture, drawn by
-/// Rune, and not a word the tool said.
+/// around the whole step is still `RULE` — that is Abyssal's furniture, drawn by
+/// Abyssal, and not a word the tool said.
 fn output_prefix(row: OutputRow) -> String {
     match row {
         OutputRow::Divider => format!("{MUTED}{BOLD}"),
@@ -4631,7 +4631,7 @@ fn spine(is_last: bool) -> String {
 /// report it belonged to (owner, 2026-11-03): a task's state and output arrive
 /// in its `<system_notification>`, so no result carries a field block any more.
 fn notice_rows(notices: &[&str], width: usize) -> Vec<String> {
-    use runeengine::tools::notice::{CLOSE, OPEN};
+    use abyssalengine::tools::notice::{CLOSE, OPEN};
     let mut rows = Vec::new();
     for body in notices {
         rows.extend(ansi::wrap(&format!("{OPEN}{body}{CLOSE}"), width));
@@ -4687,14 +4687,14 @@ fn draw_terminal(tool: &Tool, open: bool, is_last: bool, inner: usize, sink: &mu
         &tool.summary
     };
 
-    // The notices at the head of the result are Rune's word about the call —
+    // The notices at the head of the result are Abyssal's word about the call —
     // an exit code, how the command was stopped, a cut — and they are drawn as
     // they were sent, tags and all, first in the output part of the box: the
-    // reader sees what the model was told, and which words are Rune's and which
-    // the command's. Rune writes none for a command that succeeded and printed
+    // reader sees what the model was told, and which words are Abyssal's and which
+    // the command's. Abyssal writes none for a command that succeeded and printed
     // its result, so there is nothing to hide: the output is what is folded and
     // tidied, never the notices.
-    let parsed = runeengine::tools::notice::split(body);
+    let parsed = abyssalengine::tools::notice::split(body);
     let body = parsed.rest;
 
     // A bottom cut marker always describes an unseen SUFFIX. The live parser
@@ -5473,7 +5473,7 @@ pub(super) fn file_change_counts(c: &serde_json::Value) -> String {
 /// displays it, absolute when the file lives outside the project, truncated
 /// the way the transcript truncates a path: the filename survives whole, the
 /// middle of the directory chain becomes `…`, and only a filename too long on
-/// its own is cut in the middle. A suffix cut (`28-RuneAsk…`) would hide the
+/// its own is cut in the middle. A suffix cut (`28-AbyssalAsk…`) would hide the
 /// one part that names the change. A deleted file needs no extra word: its
 /// all-minus counts (`−N`) already say everything.
 fn file_change_path(c: &serde_json::Value, path_w: usize) -> String {
@@ -5547,7 +5547,7 @@ pub fn format_time_hhmm(ms: i64) -> String {
         return "-".to_string();
     }
     let secs = ms / 1000;
-    if let Some(t) = runeengine::platform::local_time(secs) {
+    if let Some(t) = abyssalengine::platform::local_time(secs) {
         return format!("{:02}:{:02}", t.hour, t.minute);
     }
     let day_secs = (secs % 86400 + 86400) % 86400;
@@ -5726,7 +5726,7 @@ fn composer(app: &mut App, cols: usize, max_rows: usize) -> (Sink, Option<(usize
     // [`App::composer_width`] and [`keys::cursor_up`].
     app.composer_width = text_w;
 
-    let manual_shell = runeengine::session::manual_shell::command(&app.input).is_some();
+    let manual_shell = abyssalengine::session::manual_shell::command(&app.input).is_some();
     let shell_skip = if manual_shell {
         if app.input.starts_with("! ") && app.input.len() > 2 {
             2
@@ -5877,7 +5877,7 @@ fn composer(app: &mut App, cols: usize, max_rows: usize) -> (Sink, Option<(usize
 pub(super) const ATTACHMENT_WIDTH: usize = 22;
 fn attachment_boxes(
     prefix: &str,
-    files: &[runeengine::media::Attachment],
+    files: &[abyssalengine::media::Attachment],
     width: usize,
     draft: bool,
 ) -> (Vec<String>, usize, usize, usize) {
@@ -6290,8 +6290,8 @@ fn state_line(app: &App, cols: usize) -> String {
     } else {
         20
     };
-    let full_local = format!("{FAINT}{}{}", runeengine::DISPLAY_VERSION, ansi::RESET);
-    let compact_local = format!("{FAINT}{}{}", runeengine::VERSION, ansi::RESET);
+    let full_local = format!("{FAINT}{}{}", abyssalengine::DISPLAY_VERSION, ansi::RESET);
+    let compact_local = format!("{FAINT}{}{}", abyssalengine::VERSION, ansi::RESET);
     let mut version_candidates: Vec<String> = Vec::with_capacity(4);
     if let Some(avail) = app
         .available_update
@@ -6301,11 +6301,11 @@ fn state_line(app: &App, cols: usize) -> String {
     {
         version_candidates.push(format!(
             "{FAINT}{}{RESET} {RULE}·{RESET} {ACCENT}Available {avail}{RESET}",
-            runeengine::DISPLAY_VERSION
+            abyssalengine::DISPLAY_VERSION
         ));
         version_candidates.push(format!(
             "{FAINT}{}{RESET} {RULE}·{RESET} {ACCENT}Available {avail}{RESET}",
-            runeengine::VERSION
+            abyssalengine::VERSION
         ));
     }
     version_candidates.push(full_local);
@@ -6369,7 +6369,7 @@ fn state_line(app: &App, cols: usize) -> String {
 /// `/home/someone/Project/App` → `~/Project/App`. The prefix is the same on
 /// every line a person has ever read and carries nothing.
 pub(super) fn home(path: &str) -> String {
-    match runeengine::platform::home_dir()
+    match abyssalengine::platform::home_dir()
         .as_deref()
         .and_then(std::path::Path::to_str)
     {
@@ -6451,7 +6451,7 @@ fn draw_borderless_preview(
     draw_folded_preview(content, &[], open, spine, inner, false, sink, at);
 }
 
-/// [`draw_borderless_preview`] with Rune's notice rows (already laid out,
+/// [`draw_borderless_preview`] with Abyssal's notice rows (already laid out,
 /// [`notice_rows`]) as the content's last rows: one budget, one fold, and the
 /// fold marker after all of it.
 #[allow(clippy::too_many_arguments)]
@@ -6472,8 +6472,8 @@ fn draw_folded_preview(
     // wrapped rows. The transcript cache only does this when the result changes.
     for line in content.lines() {
         // Only the harness's own markup is dropped; a content line that
-        // mentions a tag — a search hit in Rune's own source — is content (U6).
-        if runeengine::tools::notice::is_markup(line) {
+        // mentions a tag — a search hit in Abyssal's own source — is content (U6).
+        if abyssalengine::tools::notice::is_markup(line) {
             continue;
         }
         let tamed = ansi::tame(line.trim_end_matches('\r'));
@@ -6651,7 +6651,7 @@ fn draw_capabilities_preview(
             _ => ("•", MUTED),
         };
         let source_badge = match source {
-            "rune-builtin" => format!(" {FAINT}[builtin]{RESET}"),
+            "abyssal-builtin" => format!(" {FAINT}[builtin]{RESET}"),
             "mcp" => format!(" {ACCENT}[mcp]{RESET}"),
             "project" => format!(" {OK}[project]{RESET}"),
             // A badge is a marker, not code, and `Role::Code` now means one
@@ -6701,7 +6701,7 @@ fn draw_computer_use_preview(
         .unwrap_or("");
     let max_entries = super::viewport::preview_rows(open);
     let room = (inner + 2).saturating_sub(ansi::width(spine));
-    let parsed = runeengine::tools::notice::split(content);
+    let parsed = abyssalengine::tools::notice::split(content);
     let notice_lines = notice_rows(&parsed.notices, inner.saturating_sub(6).max(20));
 
     let emit_rows = |rows: &[String], empty_msg: Option<&str>, sink: &mut Sink| {
@@ -7280,7 +7280,7 @@ mod tests {
     fn tool(name: &str, state: ToolState) -> Tool {
         let mut t = Tool::new("c1".into(), name.into(), "do the thing".into());
         if name == "terminal_use" {
-            t.shell = Some(runeengine::shell::ShellInfo::new(std::path::Path::new(
+            t.shell = Some(abyssalengine::shell::ShellInfo::new(std::path::Path::new(
                 "/bin/bash",
             )));
         }
@@ -7299,7 +7299,7 @@ mod tests {
         ] {
             let mut terminal = tool("terminal_use", ToolState::Ok);
             terminal.shell = program
-                .map(|program| runeengine::shell::ShellInfo::new(std::path::Path::new(program)));
+                .map(|program| abyssalengine::shell::ShellInfo::new(std::path::Path::new(program)));
             terminal.settle(&json!({"action":"run", "command":"echo test"}));
             let mut sink = Sink::default();
             draw_terminal(&terminal, true, true, 100, &mut sink, 0);
@@ -7325,7 +7325,7 @@ mod tests {
             let mut app = test_app();
             app.session = Some(1);
             app.busy = true;
-            let shell = runeengine::shell::ShellInfo::new(std::path::Path::new(program));
+            let shell = abyssalengine::shell::ShellInfo::new(std::path::Path::new(program));
             let check = |app: &App| {
                 let terminal = app
                     .blocks
@@ -7348,7 +7348,7 @@ mod tests {
                 "{\"action\":\"Run command\",\"command\":\"echo",
                 " test\\necho next\",\"shell\":{\"program\":\"fake.exe\"}}",
             ] {
-                app.on_event(runeengine::Event::ToolArgs {
+                app.on_event(abyssalengine::Event::ToolArgs {
                     session: 1,
                     id: "streamed".into(),
                     index: 0,
@@ -7358,7 +7358,7 @@ mod tests {
                 });
                 check(&app);
             }
-            app.on_event(runeengine::Event::ToolCall {
+            app.on_event(abyssalengine::Event::ToolCall {
                 session: 1,
                 id: "streamed".into(),
                 name: "terminal_use".into(),
@@ -7367,13 +7367,13 @@ mod tests {
                 at: 0,
             });
             check(&app);
-            app.on_event(runeengine::Event::ToolShell {
+            app.on_event(abyssalengine::Event::ToolShell {
                 session: 1,
                 id: "streamed".into(),
                 shell: shell.clone(),
             });
             check(&app);
-            app.on_event(runeengine::Event::ToolResult {
+            app.on_event(abyssalengine::Event::ToolResult {
                 session: 1,
                 id: "streamed".into(),
                 ok: true,
@@ -7993,7 +7993,7 @@ mod tests {
     #[test]
     fn attachment_cards_survive_palette_and_small_terminals_and_precede_the_message() {
         let mut app = test_app();
-        let file = runeengine::media::Attachment {
+        let file = abyssalengine::media::Attachment {
             name: "A photograph with a long name 日本語.png".into(),
             mime: "image/png".into(),
             path: "/tmp/photo.png".into(),
@@ -8065,7 +8065,7 @@ mod tests {
         assert_eq!(shown, 2);
         assert!(ansi::plain(&boxes[0]).contains("+6 more"));
         assert!(boxes.iter().all(|line| ansi::width(line) <= 70));
-        let centered = runeengine::media::Attachment {
+        let centered = abyssalengine::media::Attachment {
             name: "photo.png".into(),
             ..file
         };
@@ -8363,7 +8363,7 @@ mod tests {
         let mut app = test_app();
         app.sidebar = true;
         let mut tool = Tool::new("t1".into(), "terminal_use".into(), "run test".into());
-        tool.shell = Some(runeengine::shell::ShellInfo::new(std::path::Path::new(
+        tool.shell = Some(abyssalengine::shell::ShellInfo::new(std::path::Path::new(
             "/bin/bash",
         )));
         let multiline_cmd = "python3 -c '\nimport os, sys\n\nrows, cols = os.get_terminal_size()\nprint(f\"size: {rows}x{cols}\")\n'";
@@ -8418,7 +8418,7 @@ mod tests {
         assert!(plain.starts_with('│') && plain.ends_with('│'));
     }
 
-    /// A terminal in miniature, answering one question: after the bytes Rune
+    /// A terminal in miniature, answering one question: after the bytes Abyssal
     /// sends, is the screen the frame the renderer meant to draw?
     ///
     /// It models exactly the two behaviours the painter leans on — `EL 0`
@@ -8589,7 +8589,7 @@ mod tests {
         app.busy = true;
 
         let mut tool = Tool::new("t1".into(), "terminal_use".into(), "run the build".into());
-        tool.args = Some(json!({"commands": [{"command": "cargo build --release -p runecli"}]}));
+        tool.args = Some(json!({"commands": [{"command": "cargo build --release -p abyssalcli"}]}));
         tool.state = ToolState::Running;
         app.blocks.push(Block::user("build it please"));
         app.blocks.push(Block::of(tool));
@@ -8618,7 +8618,7 @@ mod tests {
         for n in 0..36 {
             if let Some(t) = app.blocks.last_mut().and_then(|b| b.tool_mut()) {
                 t.output
-                    .push_str(&format!("   Compiling runeengine v0.1.0 ({n})\n"));
+                    .push_str(&format!("   Compiling abyssalengine v0.1.0 ({n})\n"));
             }
             app.tok_in += 1_523;
             app.tok_out += 411;
@@ -9670,7 +9670,7 @@ mod tests {
             .all(|line| ansi::width(line) == 120));
     }
 
-    /// A notification is Rune's, drawn in a closed box under its own header —
+    /// A notification is Abyssal's, drawn in a closed box under its own header —
     /// the line a person reads, with the tag that marks whose words they are
     /// (owner, 2026-11-08).
     #[test]
@@ -9697,7 +9697,7 @@ mod tests {
         assert!(
             rows.iter().any(|line| line
                 .contains("<system_notification>bg_12345: Completed; PID 99; finished in 2s; /work/bg_12345.txt")),
-            "Rune's row is drawn with its tag: {rows:?}"
+            "Abyssal's row is drawn with its tag: {rows:?}"
         );
         let bottom = rows
             .iter()
@@ -9707,9 +9707,9 @@ mod tests {
         assert!(bottom > 0);
     }
 
-    /// The wake carries the report: Rune's line first, then the output the task
+    /// The wake carries the report: Abyssal's line first, then the output the task
     /// left. A person sees the four rows a message gets and no more, the rest
-    /// behind a cut marker; opening it shows every row, and how long Rune's own
+    /// behind a cut marker; opening it shows every row, and how long Abyssal's own
     /// line happens to be never buys it a row (owner, 2026-11-03).
     #[test]
     fn a_notification_folds_its_output_at_the_same_hard_limit_a_message_has() {
@@ -9765,9 +9765,9 @@ mod tests {
     }
 
     /// Today's notification carries its output in a `<process_output>` block,
-    /// the model's envelope for the process's words. Rune's own tag is shown
+    /// the model's envelope for the process's words. Abyssal's own tag is shown
     /// (owner, 2026-11-08) and the output's envelope is drawn as a heading
-    /// instead, so a person sees which words are Rune's and which are the
+    /// instead, so a person sees which words are Abyssal's and which are the
     /// process's.
     #[test]
     fn a_notifications_tag_stays_and_its_output_block_gets_a_heading() {
@@ -9792,7 +9792,7 @@ mod tests {
             body[0].contains("<system_notification>")
                 && body[0].contains("</system_notification>")
                 && body[0].contains("bg_1a2b: Completed; PID 4321"),
-            "Rune's tag and words are on screen: {drawn:?}"
+            "Abyssal's tag and words are on screen: {drawn:?}"
         );
         assert!(body[2].contains("Task_Output"), "{drawn:?}");
         assert!(
@@ -10181,11 +10181,11 @@ mod tests {
         let mut app = test_app();
         app.busy = true;
         let mut t = Tool::new("c1".into(), "terminal_use".into(), "build it".into());
-        t.shell = Some(runeengine::shell::ShellInfo::new(std::path::Path::new(
+        t.shell = Some(abyssalengine::shell::ShellInfo::new(std::path::Path::new(
             "/bin/bash",
         )));
         t.settle(&json!({ "command": "cargo build" }));
-        t.output = "Compiling runecli\nFinished in 3s".into();
+        t.output = "Compiling abyssalcli\nFinished in 3s".into();
         t.state = ToolState::Ok;
         app.blocks.push(Block::of(t));
 
@@ -10270,7 +10270,7 @@ mod tests {
 
     #[test]
     fn a_non_terminal_refusal_is_rendered_once_not_as_content_and_summary() {
-        use runeengine::tools::notice::{self, status};
+        use abyssalengine::tools::notice::{self, status};
         let app = test_app();
         let mut tool = Tool::new("c1".into(), "find_files".into(), "find file".into());
         tool.settle(&json!({ "path": "mockup.html" }));
@@ -10302,11 +10302,11 @@ mod tests {
     }
 
     /// A create that failed wrote nothing: `+0` beside a red bullet, no word
-    /// "failed", no box, none of Rune's tags, no code it never wrote; opened,
+    /// "failed", no box, none of Abyssal's tags, no code it never wrote; opened,
     /// why — in the words the model was told (owner, 2026-10-08).
     #[test]
     fn a_failed_create_says_so_by_its_bullet_and_count_and_why_only_when_opened() {
-        use runeengine::tools::notice::{self, status};
+        use abyssalengine::tools::notice::{self, status};
         let app = test_app();
         let mut create = Tool::new("c1".into(), "create_file".into(), "create script".into());
         create.settle(
@@ -10366,11 +10366,11 @@ mod tests {
         typing.settle(&json!({ "process_id": "bg_1", "do": "type", "text": "y" }));
         typing.state = ToolState::Ok;
         typing.summary = "typed into bg_1".into();
-        typing.content = runeengine::tools::notice::typed(
+        typing.content = abyssalengine::tools::notice::typed(
             "bg_1",
             true,
             true,
-            runeengine::platform::InputWaitDetection::Every,
+            abyssalengine::platform::InputWaitDetection::Every,
         );
         let mut sink = Sink::default();
         draw_step(&app, 0, &typing, true, 120, &mut sink);
@@ -10439,7 +10439,7 @@ mod tests {
     /// reason, dim, without tags.
     #[test]
     fn a_failed_patch_shows_what_it_tried_without_failed_tags_or_box() {
-        use runeengine::tools::notice::{self, status};
+        use abyssalengine::tools::notice::{self, status};
         let app = test_app();
         let mut patch = Tool::new("p1".into(), "patch_file".into(), "edit kopi.html".into());
         patch.settle(&json!({
@@ -10509,14 +10509,14 @@ mod tests {
         }));
         ask.state = ToolState::Ok;
         ask.open = true;
-        ask.content = serde_json::to_string(&runeengine::tools::questions::Reply::Answered {
+        ask.content = serde_json::to_string(&abyssalengine::tools::questions::Reply::Answered {
             answers: vec![
-                runeengine::tools::questions::UserAnswer {
+                abyssalengine::tools::questions::UserAnswer {
                     id: "q0".into(),
                     selected: vec!["q0o0".into()],
                     custom: String::new(),
                 },
-                runeengine::tools::questions::UserAnswer {
+                abyssalengine::tools::questions::UserAnswer {
                     id: "q1".into(),
                     selected: vec!["q1o0".into()],
                     custom: String::new(),
@@ -10966,7 +10966,7 @@ mod tests {
     fn terminal_box_renders_with_borders_and_command_prompt() {
         let app = test_app();
         let mut terminal = Tool::new("c1".into(), "terminal_use".into(), "build project".into());
-        terminal.shell = Some(runeengine::shell::ShellInfo::new(std::path::Path::new(
+        terminal.shell = Some(abyssalengine::shell::ShellInfo::new(std::path::Path::new(
             "/bin/bash",
         )));
         terminal.settle(&json!({ "command": "cargo build --release" }));
@@ -11060,7 +11060,7 @@ mod tests {
         let first = screen(&mut app, 24, 100);
         assert!(first.contains("⠋"));
         app.session = Some(1);
-        app.on_event(runeengine::Event::ToolOutput {
+        app.on_event(abyssalengine::Event::ToolOutput {
             session: 1,
             id: "spinner".into(),
             chunk: "\x08⠙".into(),
@@ -11132,7 +11132,7 @@ mod tests {
         full.session = Some(1);
         full.busy = true;
         full.mode = "full".into();
-        let call = runeengine::Event::ToolCall {
+        let call = abyssalengine::Event::ToolCall {
             session: 1,
             id: "same".into(),
             name: "terminal_use".into(),
@@ -11142,7 +11142,7 @@ mod tests {
         };
         ask.on_event(call.clone());
         full.on_event(call);
-        ask.on_event(runeengine::Event::PermissionRequest {
+        ask.on_event(abyssalengine::Event::PermissionRequest {
             session: 1,
             req: "p".into(),
             tool: "terminal_use".into(),
@@ -11154,10 +11154,10 @@ mod tests {
             full_access: false,
             reason: None,
         });
-        ask.on_event(runeengine::Event::PermissionResolved {
+        ask.on_event(abyssalengine::Event::PermissionResolved {
             session: 1,
             req: "p".into(),
-            decision: runeengine::proto::Decision::AllowOnce,
+            decision: abyssalengine::proto::Decision::AllowOnce,
         });
         let preview = |app: &App| {
             let tool = app
@@ -11179,7 +11179,7 @@ mod tests {
             "without output the box is one command row between its borders; the command's own `…` is the only cut mark"
         );
         for chunk in ["one", "\r\x1b[2K", "1\r\n2\r\n3\r\n4\r\n5\r\n6\r\n"] {
-            let event = runeengine::Event::ToolOutput {
+            let event = abyssalengine::Event::ToolOutput {
                 session: 1,
                 id: "same".into(),
                 chunk: chunk.into(),
@@ -11207,7 +11207,7 @@ mod tests {
                 "long notice ".repeat(100)
             ),
         ] {
-            let event = runeengine::Event::ToolResult {
+            let event = abyssalengine::Event::ToolResult {
                 session: 1,
                 id: "same".into(),
                 ok: true,
@@ -12324,18 +12324,18 @@ mod tests {
         }
     }
 
-    /// The contract between the screen and the model: what Rune said to the
+    /// The contract between the screen and the model: what Abyssal said to the
     /// model about a call is on the screen in the same words. The screen may
     /// add its own chrome (timers, titles, counts) and may fold the body of a
-    /// long result, but a notice — the one place Rune speaks to the model — is
+    /// long result, but a notice — the one place Abyssal speaks to the model — is
     /// never shown differently or left out.
     ///
     /// Every notice sentence the engine can write is built here by the engine's
     /// own constructors, so a new sentence that the screen does not carry fails
     /// this test rather than a reader's trust.
     #[test]
-    fn what_rune_told_the_model_about_a_call_is_on_the_screen_in_the_same_words() {
-        use runeengine::tools::notice::{self, status};
+    fn what_abyssal_told_the_model_about_a_call_is_on_the_screen_in_the_same_words() {
+        use abyssalengine::tools::notice::{self, status};
         let log = std::path::Path::new("/tmp/session/tools_result/bg_1.log");
         // (tool, state, arguments, what the model was given)
         let cases: Vec<(&str, ToolState, serde_json::Value, String)> = vec![
@@ -12359,7 +12359,7 @@ mod tests {
                     "bg_1",
                     4242,
                     log,
-                    runeengine::platform::InputWaitDetection::Every,
+                    abyssalengine::platform::InputWaitDetection::Every,
                 ),
             ),
             (
@@ -12752,7 +12752,7 @@ mod tests {
                 .collect::<Vec<_>>()
                 .join("\n")
         };
-        app.on_event(runeengine::Event::Spend {
+        app.on_event(abyssalengine::Event::Spend {
             session: 1,
             spend: 0.0,
             priced: 0,
@@ -12774,7 +12774,7 @@ mod tests {
 
         // Another model, priced: its requests count, the others are said once,
         // each on its own numbered row in the value column above, with aligned bullets.
-        app.on_event(runeengine::Event::Spend {
+        app.on_event(abyssalengine::Event::Spend {
             session: 1,
             spend: 0.0123,
             priced: 1,
@@ -12823,7 +12823,7 @@ mod tests {
         );
 
         // The first model's price filled in: every request has one.
-        app.on_event(runeengine::Event::Spend {
+        app.on_event(abyssalengine::Event::Spend {
             session: 1,
             spend: 0.0456,
             priced: 3,
@@ -12837,7 +12837,7 @@ mod tests {
         assert!(!text.contains("Not Priced:"), "{text}");
 
         // A request's own usage never adds to it: the engine's total does.
-        app.on_event(runeengine::Event::Usage {
+        app.on_event(abyssalengine::Event::Usage {
             session: 1,
             input: 10,
             output: 2,
@@ -12847,7 +12847,7 @@ mod tests {
         });
         assert!(shown(&mut app).contains("$0.0456"));
         for width in [24usize, 40] {
-            app.on_event(runeengine::Event::Spend {
+            app.on_event(abyssalengine::Event::Spend {
                 session: 1,
                 spend: 0.5,
                 priced: 1,
@@ -12878,13 +12878,13 @@ mod tests {
         let mut app = test_app();
         app.session = Some(1);
         app.busy = true;
-        let usage = |reasoning: Option<u64>| runeengine::Event::Usage {
+        let usage = |reasoning: Option<u64>| abyssalengine::Event::Usage {
             session: 1,
             input: 100,
             output: 50,
             cached: 0,
             cost: None,
-            details: Box::new(runeengine::provider::UsageDetails {
+            details: Box::new(abyssalengine::provider::UsageDetails {
                 reasoning,
                 ..Default::default()
             }),
@@ -12897,16 +12897,16 @@ mod tests {
                 .filter(|l| l.contains("Think") || l.contains("Thought"))
                 .collect::<Vec<_>>()
         };
-        let thinking = |delta: &str| runeengine::Event::Thinking {
+        let thinking = |delta: &str| abyssalengine::Event::Thinking {
             session: 1,
             delta: delta.into(),
         };
-        let count = |tokens: u64, billed: bool| runeengine::Event::ThinkingTokens {
+        let count = |tokens: u64, billed: bool| abyssalengine::Event::ThinkingTokens {
             session: 1,
             tokens,
             billed,
         };
-        let text = |delta: &str| runeengine::Event::Text {
+        let text = |delta: &str| abyssalengine::Event::Text {
             session: 1,
             delta: delta.into(),
         };
@@ -13028,7 +13028,7 @@ mod tests {
         for i in 0..30 {
             app.push_block(Block::user(format!("old {i}")));
         }
-        app.on_event(runeengine::Event::Usage {
+        app.on_event(abyssalengine::Event::Usage {
             session: 1,
             input: 1,
             output: 1,
@@ -13041,11 +13041,11 @@ mod tests {
         app.push_block(Block::user("is anything stuck?"));
         let mut now = Instant::now();
         for (call, running, billed) in [("t1", 50u64, 69u64), ("t2", 120, 165), ("t3", 250, 305)] {
-            app.on_event(runeengine::Event::Thinking {
+            app.on_event(abyssalengine::Event::Thinking {
                 session: 1,
                 delta: String::new(),
             });
-            app.on_event(runeengine::Event::ThinkingTokens {
+            app.on_event(abyssalengine::Event::ThinkingTokens {
                 session: 1,
                 tokens: running,
                 billed: false,
@@ -13054,17 +13054,17 @@ mod tests {
                 now += Duration::from_millis(50);
                 app.chase_thinking(now);
             }
-            app.on_event(runeengine::Event::ToolArgs {
+            app.on_event(abyssalengine::Event::ToolArgs {
                 session: 1,
                 id: call.into(),
                 index: 0,
                 name: "terminal_use".into(),
                 delta: "{\"command\":\"ps\"}".into(),
-                shell: Some(runeengine::shell::ShellInfo::new(std::path::Path::new(
+                shell: Some(abyssalengine::shell::ShellInfo::new(std::path::Path::new(
                     "/bin/bash",
                 ))),
             });
-            app.on_event(runeengine::Event::ThinkingTokens {
+            app.on_event(abyssalengine::Event::ThinkingTokens {
                 session: 1,
                 tokens: billed,
                 billed: true,
@@ -13072,7 +13072,7 @@ mod tests {
             // Ended: the billed count is there within a quarter of a second.
             now += Duration::from_millis(250);
             app.chase_thinking(now);
-            app.on_event(runeengine::Event::Usage {
+            app.on_event(abyssalengine::Event::Usage {
                 session: 1,
                 input: 10,
                 output: 10,
@@ -13123,7 +13123,7 @@ mod tests {
         let mut app = test_app();
         app.busy = true;
         let events = [
-            runeengine::Event::TurnStart {
+            abyssalengine::Event::TurnStart {
                 session: 1,
                 turn: 1,
                 text: Some("go".into()),
@@ -13131,11 +13131,11 @@ mod tests {
                 media: Vec::new(),
                 at: 0,
             },
-            runeengine::Event::Thinking {
+            abyssalengine::Event::Thinking {
                 session: 1,
                 delta: String::new(),
             },
-            runeengine::Event::ThinkingTokens {
+            abyssalengine::Event::ThinkingTokens {
                 session: 1,
                 tokens: 750,
                 billed: false,
@@ -13169,19 +13169,19 @@ mod tests {
     fn interleaved_stream_thinking_and_text_coalesce_within_the_same_round() {
         let mut app = test_app();
         app.push_block(Block::user("tanya"));
-        app.on_event(runeengine::Event::Thinking {
+        app.on_event(abyssalengine::Event::Thinking {
             session: 1,
             delta: "The user wants me to continue. Let me look".into(),
         });
-        app.on_event(runeengine::Event::Text {
+        app.on_event(abyssalengine::Event::Text {
             session: 1,
             delta: "S".into(),
         });
-        app.on_event(runeengine::Event::Thinking {
+        app.on_event(abyssalengine::Event::Thinking {
             session: 1,
             delta: ".".into(),
         });
-        app.on_event(runeengine::Event::Text {
+        app.on_event(abyssalengine::Event::Text {
             session: 1,
             delta: "aya cari transkrip".into(),
         });
@@ -13222,7 +13222,7 @@ mod tests {
     fn sidebar_rows_fit_within_panel_width() {
         let mut app = App::for_test_with(json!({ "context": 1_000 }));
         app.input_tokens = 500;
-        app.title = Some("Rune UI & Architecture".into());
+        app.title = Some("Abyssal UI & Architecture".into());
         app.steps = 18;
         app.turns = 3;
         for width in [24usize, 40, 60] {
@@ -13363,7 +13363,7 @@ mod tests {
     fn the_version_stands_in_the_far_corner_of_the_last_line() {
         let app = test_app();
         let cols = 100;
-        let version = runeengine::DISPLAY_VERSION;
+        let version = abyssalengine::DISPLAY_VERSION;
         let line = state_line(&app, cols);
         let plain = ansi::plain(&line);
         assert!(
@@ -13397,7 +13397,7 @@ mod tests {
         let mut app = test_app();
         app.available_update = Some("0.13.1".into());
         let wide = ansi::plain(&state_line(&app, 120));
-        let want_wide = format!("{} · Available 0.13.1", runeengine::DISPLAY_VERSION);
+        let want_wide = format!("{} · Available 0.13.1", abyssalengine::DISPLAY_VERSION);
         assert!(
             wide.trim_end().ends_with(&want_wide),
             "expected {want_wide:?} at right corner: {wide:?}"
@@ -13405,7 +13405,7 @@ mod tests {
         // On error / no update, shows local version only.
         app.available_update = None;
         let offline = ansi::plain(&state_line(&app, 120));
-        assert!(offline.trim_end().ends_with(runeengine::DISPLAY_VERSION));
+        assert!(offline.trim_end().ends_with(abyssalengine::DISPLAY_VERSION));
         assert!(!offline.contains("Available"));
     }
 
@@ -13548,12 +13548,12 @@ mod tests {
             "enabled": true, "policy": false, "active": false, "reason": "Disabled in Ask mode"
         });
         // Another window switches to Full; the engine says so, with the facts.
-        app.on_event(runeengine::Event::Session {
+        app.on_event(abyssalengine::Event::Session {
             session: app.session.unwrap(),
             project: "/p".into(),
             mode: "full".into(),
             confined: false,
-            sandbox: runeengine::proto::SandboxReport {
+            sandbox: abyssalengine::proto::SandboxReport {
                 kind: "none".into(),
                 abi: 0,
                 enforced: false,
@@ -13575,12 +13575,12 @@ mod tests {
             "{footer}"
         );
         // And with a policy, the same window says it is supervised.
-        app.on_event(runeengine::Event::Session {
+        app.on_event(abyssalengine::Event::Session {
             session: app.session.unwrap(),
             project: "/p".into(),
             mode: "full".into(),
             confined: false,
-            sandbox: runeengine::proto::SandboxReport {
+            sandbox: abyssalengine::proto::SandboxReport {
                 kind: "none".into(),
                 abi: 0,
                 enforced: false,
@@ -13654,7 +13654,7 @@ mod tests {
         app.stop_armed = true;
         app.stop_armed_at = Some(std::time::Instant::now());
         for seconds in [9, 8, 7] {
-            app.on_event(runeengine::proto::Event::Retrying {
+            app.on_event(abyssalengine::proto::Event::Retrying {
                 session: app.session.unwrap(),
                 attempt: 1,
                 of: 3,
@@ -13760,7 +13760,7 @@ mod tests {
         app.host_version = "9.9.9".into();
         let line = ansi::plain(&state_line(&app, 160));
         assert!(
-            line.trim_end().ends_with(runeengine::DISPLAY_VERSION),
+            line.trim_end().ends_with(abyssalengine::DISPLAY_VERSION),
             "{line}"
         );
         assert!(!line.contains("9.9.9"), "{line}");
@@ -14257,7 +14257,7 @@ mod tests {
     fn last_step_terminal_tool_has_no_vertical_spine() {
         let mut app = test_app();
         let mut terminal = Tool::new("c1".into(), "terminal_use".into(), "run command".into());
-        terminal.shell = Some(runeengine::shell::ShellInfo::new(std::path::Path::new(
+        terminal.shell = Some(abyssalengine::shell::ShellInfo::new(std::path::Path::new(
             "/bin/bash",
         )));
         terminal.settle(&json!({ "command": "ls ~/Documents" }));
@@ -14304,7 +14304,7 @@ mod tests {
     fn non_last_step_terminal_tool_has_vertical_spine() {
         let mut app = test_app();
         let mut terminal = Tool::new("c1".into(), "terminal_use".into(), "run command".into());
-        terminal.shell = Some(runeengine::shell::ShellInfo::new(std::path::Path::new(
+        terminal.shell = Some(abyssalengine::shell::ShellInfo::new(std::path::Path::new(
             "/bin/bash",
         )));
         terminal.settle(&json!({ "command": "ls ~/Documents" }));
@@ -14338,7 +14338,7 @@ mod tests {
             "terminal_use".into(),
             "List contents of ~/Documents directory".into(),
         );
-        terminal.shell = Some(runeengine::shell::ShellInfo::new(std::path::Path::new(
+        terminal.shell = Some(abyssalengine::shell::ShellInfo::new(std::path::Path::new(
             "/bin/bash",
         )));
         terminal.settle(&json!({ "command": "ls ~/Documents" }));
@@ -14653,7 +14653,7 @@ mod tests {
         app.tok_out = 320;
         app.cache_in = 0;
         app.cost = 0.0042;
-        app.title = Some("Rune UI & Architecture".into());
+        app.title = Some("Abyssal UI & Architecture".into());
         app.steps = 18;
         app.turns = 3;
 
@@ -14664,7 +14664,7 @@ mod tests {
             .join("\n");
         assert!(text.contains("SESSIONS"), "{text}");
         assert!(
-            text.contains("Title") && text.contains("Rune UI & Architecture"),
+            text.contains("Title") && text.contains("Abyssal UI & Architecture"),
             "{text}"
         );
         assert!(text.contains("Started"), "{text}");
@@ -14729,7 +14729,7 @@ mod tests {
             "page": 1,
             "pages": 1,
             "entries": [
-                {"id": "t1", "name": "find_files", "kind": "tool", "source": "rune-builtin", "description": "Find files by pattern. More info here."},
+                {"id": "t1", "name": "find_files", "kind": "tool", "source": "abyssal-builtin", "description": "Find files by pattern. More info here."},
                 {"id": "s1", "name": "backend-dev", "kind": "skill", "source": "project", "description": "Node.js backend guidelines."},
                 {"id": "r1", "name": "db_schema", "kind": "resource", "source": "mcp", "description": "Database schema."}
             ],
@@ -14773,11 +14773,11 @@ mod tests {
 
     #[test]
     fn truncate_path_middle_truncates_directory_keeping_root_parent_and_filename() {
-        let long_path = "docs/Current/Studio/Complete/2026-09/12-RuneTerminalBoxBorderGlitchAndViewportTruncationFix.md";
-        // With 75 columns, filename (54 chars) fits completely, directory is shortened in the middle
-        let truncated = truncate_path(long_path, 75);
+        let long_path = "docs/Current/Studio/Complete/2026-09/12-AbyssalTerminalBoxBorderGlitchAndViewportTruncationFix.md";
+        // With 78 columns, filename (57 chars) fits completely, directory is shortened in the middle
+        let truncated = truncate_path(long_path, 78);
         assert!(
-            truncated.contains("12-RuneTerminalBoxBorderGlitchAndViewportTruncationFix.md"),
+            truncated.contains("12-AbyssalTerminalBoxBorderGlitchAndViewportTruncationFix.md"),
             "filename must be preserved: {truncated}"
         );
         assert!(
@@ -14801,7 +14801,7 @@ mod tests {
 
     #[test]
     fn truncate_path_allocates_bounded_directory_quota_when_filename_is_very_long() {
-        let long_path = "docs/Current/Studio/Complete/2026-09/12-RuneTerminalBoxBorderGlitchAndViewportTruncationFix.md";
+        let long_path = "docs/Current/Studio/Complete/2026-09/12-AbyssalTerminalBoxBorderGlitchAndViewportTruncationFix.md";
         // With 45 columns, neither can fit in full. Dir must retain bounded quota (not just "…")
         let truncated = truncate_path(long_path, 45);
         assert!(
@@ -14879,7 +14879,7 @@ mod tests {
     fn format_bullet_row_immune_to_line_counter_truncation() {
         let bullet = steps::Bullet::new(
             "Write",
-            "docs/Current/Studio/Complete/2026-09/12-RuneTerminalBoxBorderGlitchAndViewportTruncationFix.md",
+            "docs/Current/Studio/Complete/2026-09/12-AbyssalTerminalBoxBorderGlitchAndViewportTruncationFix.md",
         )
         .with_note("+180")
         .linked();
@@ -15017,15 +15017,18 @@ mod tests {
     }
 
     /// A command stopped at the timeout (one that could not be moved to the
-    /// background) shows Rune's sentence as it was sent — tags and all, the
+    /// background) shows Abyssal's sentence as it was sent — tags and all, the
     /// first row of the output part — and what it printed; the command once.
     #[test]
     fn a_command_stopped_at_the_timeout_shows_the_notice_as_sent_and_what_it_printed() {
         let mut tool = Tool::new("t1".into(), "terminal_use".into(), "run".into());
         let cmd = "python3 server.py";
         tool.settle(&json!({ "command": cmd }));
-        tool.content = runeengine::tools::notice::prepend(
-            &[runeengine::tools::notice::command_timed_out(3, "disk full")],
+        tool.content = abyssalengine::tools::notice::prepend(
+            &[abyssalengine::tools::notice::command_timed_out(
+                3,
+                "disk full",
+            )],
             "Starting server on port 8080",
         );
         tool.state = ToolState::Failed;
@@ -15044,7 +15047,7 @@ mod tests {
         let printed_at = output.find("Starting server on port 8080").unwrap();
         assert!(
             notice_at < printed_at,
-            "Rune's word comes first, as the model read it:\n{output}"
+            "Abyssal's word comes first, as the model read it:\n{output}"
         );
         assert_eq!(
             output.matches("Starting server on port 8080").count(),
@@ -15075,7 +15078,7 @@ mod tests {
                 Some("<tool_notice>Exit code 0</tool_notice>"),
                 None,
             ),
-            // Cut: Rune's sentence, then the two ends of the output.
+            // Cut: Abyssal's sentence, then the two ends of the output.
             (
                 "<tool_notice>The output is 45000 characters, over the 30000 limit; the middle is left out (1.5 KB shown from the start, 1.5 KB from the end). The full output is saved at /p/log.txt.</tool_notice>\n\n<preview_head size=\"1.5 KB\">\nrunning 100 tests\n</preview_head>\n\n<preview_tail size=\"1.5 KB\">\ntest result: ok\n</preview_tail>",
                 Some("The full output is saved at /p/log.txt.</tool_notice>"),
@@ -15103,13 +15106,13 @@ mod tests {
     fn a_background_launch_is_drawn_as_the_one_line_the_model_was_sent() {
         let mut tool = Tool::new("t3".into(), "terminal_use".into(), "build".into());
         tool.settle(&json!({ "command": "cargo build --release", "run_in_background": true }));
-        tool.content = runeengine::tools::notice::background_started(
+        tool.content = abyssalengine::tools::notice::background_started(
             "bg_pEdiPAS1",
             1139359,
             std::path::Path::new(
-                "/home/user/.rune/projects/p/sessions/537/tools_result/terminal_use/bg_pEdiPAS1.txt",
+                "/home/user/.abyssal/projects/p/sessions/537/tools_result/terminal_use/bg_pEdiPAS1.txt",
             ),
-            runeengine::platform::InputWaitDetection::Every,
+            abyssalengine::platform::InputWaitDetection::Every,
         );
         tool.state = ToolState::Backgrounded;
         let mut sink = Sink::default();
@@ -15142,8 +15145,8 @@ mod tests {
     fn a_command_moved_to_the_background_shows_the_notice_and_what_it_printed() {
         let mut tool = Tool::new("t4".into(), "terminal_use".into(), "build".into());
         tool.settle(&json!({ "command": "./gradlew assembleDebug" }));
-        tool.content = runeengine::tools::notice::prepend(
-            &[runeengine::tools::notice::waiting_for_input(
+        tool.content = abyssalengine::tools::notice::prepend(
+            &[abyssalengine::tools::notice::waiting_for_input(
                 "bg_x1",
                 7,
                 std::path::Path::new("/tmp/bg_x1.txt"),
@@ -15687,10 +15690,10 @@ mod tests {
     #[test]
     fn turn_metrics_lifecycle_on_done_and_reset_across_turns() {
         let mut app = test_app();
-        let now_ms = runeengine::store::now_ms();
+        let now_ms = abyssalengine::store::now_ms();
 
         // Turn 1 starts
-        app.on_event(runeengine::Event::TurnStart {
+        app.on_event(abyssalengine::Event::TurnStart {
             session: 1,
             turn: 1,
             text: Some("prompt 1".into()),
@@ -15702,19 +15705,19 @@ mod tests {
         assert_eq!(app.turn_tok_out, 0);
 
         // Turn 1 receives usage
-        app.on_event(runeengine::Event::Usage {
+        app.on_event(abyssalengine::Event::Usage {
             session: 1,
             input: 1_200,
             output: 450,
             cached: 0,
             cost: None,
-            details: Box::new(runeengine::provider::UsageDetails::default()),
+            details: Box::new(abyssalengine::provider::UsageDetails::default()),
         });
         assert_eq!(app.turn_tok_in, 1_200);
         assert_eq!(app.turn_tok_out, 450);
 
         // Mid-turn steer preserves turn metrics accumulation
-        app.on_event(runeengine::Event::TurnStart {
+        app.on_event(abyssalengine::Event::TurnStart {
             session: 1,
             turn: 1,
             text: Some("steer prompt".into()),
@@ -15726,10 +15729,10 @@ mod tests {
         assert_eq!(app.turn_tok_out, 450, "steer must not reset out tokens");
 
         // Turn 1 completes
-        app.on_event(runeengine::Event::Done {
+        app.on_event(abyssalengine::Event::Done {
             session: 1,
             turn: 1,
-            stop: runeengine::proto::StopReason::End,
+            stop: abyssalengine::proto::StopReason::End,
         });
 
         // Verify Block::TurnMetrics was created
@@ -15753,7 +15756,7 @@ mod tests {
         assert_eq!(app.turn_tok_out, 0);
 
         // Turn 2 starts afresh
-        app.on_event(runeengine::Event::TurnStart {
+        app.on_event(abyssalengine::Event::TurnStart {
             session: 1,
             turn: 2,
             text: Some("prompt 2".into()),
@@ -15761,13 +15764,13 @@ mod tests {
             media: Vec::new(),
             at: now_ms + 5000,
         });
-        app.on_event(runeengine::Event::Usage {
+        app.on_event(abyssalengine::Event::Usage {
             session: 1,
             input: 500,
             output: 100,
             cached: 0,
             cost: None,
-            details: Box::new(runeengine::provider::UsageDetails::default()),
+            details: Box::new(abyssalengine::provider::UsageDetails::default()),
         });
         assert_eq!(app.turn_tok_in, 500);
         assert_eq!(app.turn_tok_out, 100);
@@ -15830,7 +15833,7 @@ mod tests {
             completed_at_ms: 1_700_000_010_000,
         });
 
-        app.on_event(runeengine::Event::BackgroundTasks {
+        app.on_event(abyssalengine::Event::BackgroundTasks {
             session: 1,
             running: 2,
             tasks: vec![],
@@ -15855,7 +15858,7 @@ mod tests {
             metric_lines[1]
         );
 
-        app.on_event(runeengine::Event::BackgroundTasks {
+        app.on_event(abyssalengine::Event::BackgroundTasks {
             session: 1,
             running: 0,
             tasks: vec![],
@@ -15878,7 +15881,7 @@ mod tests {
     fn cancelling_before_api_or_step_emits_no_turn_metrics_and_never_duplicates_previous() {
         let mut app = test_app();
         // Turn 1 finishes normally with usage
-        app.on_event(runeengine::Event::TurnStart {
+        app.on_event(abyssalengine::Event::TurnStart {
             session: 1,
             turn: 1,
             text: Some("first".into()),
@@ -15886,7 +15889,7 @@ mod tests {
             media: Vec::new(),
             at: 1000,
         });
-        app.on_event(runeengine::Event::Usage {
+        app.on_event(abyssalengine::Event::Usage {
             session: 1,
             input: 3770,
             output: 270,
@@ -15894,10 +15897,10 @@ mod tests {
             cost: None,
             details: Default::default(),
         });
-        app.on_event(runeengine::Event::Done {
+        app.on_event(abyssalengine::Event::Done {
             session: 1,
             turn: 1,
-            stop: runeengine::proto::StopReason::End,
+            stop: abyssalengine::proto::StopReason::End,
         });
         let metrics_after_turn1 = app
             .blocks
@@ -15912,7 +15915,7 @@ mod tests {
             None,
             Vec::new(),
         ));
-        app.on_event(runeengine::Event::TurnStart {
+        app.on_event(abyssalengine::Event::TurnStart {
             session: 1,
             turn: 2,
             text: Some("dasdas /sett".into()),
@@ -15920,10 +15923,10 @@ mod tests {
             media: Vec::new(),
             at: 2000,
         });
-        app.on_event(runeengine::Event::Done {
+        app.on_event(abyssalengine::Event::Done {
             session: 1,
             turn: 2,
-            stop: runeengine::proto::StopReason::Cancelled,
+            stop: abyssalengine::proto::StopReason::Cancelled,
         });
 
         let metrics_after_cancel = app
@@ -15940,7 +15943,7 @@ mod tests {
         );
 
         // Turn 3: ! manual shell step (steps > 0, usage == 0) completes -> NO TurnMetrics emitted
-        app.on_event(runeengine::Event::TurnStart {
+        app.on_event(abyssalengine::Event::TurnStart {
             session: 1,
             turn: 3,
             text: Some("!ls".into()),
@@ -15948,7 +15951,7 @@ mod tests {
             media: Vec::new(),
             at: 3000,
         });
-        app.on_event(runeengine::Event::ToolCall {
+        app.on_event(abyssalengine::Event::ToolCall {
             session: 1,
             id: "manual-3-1".into(),
             name: "terminal_use".into(),
@@ -15956,7 +15959,7 @@ mod tests {
             args: serde_json::json!({"command": "ls"}),
             at: 3001,
         });
-        app.on_event(runeengine::Event::ToolResult {
+        app.on_event(abyssalengine::Event::ToolResult {
             session: 1,
             id: "manual-3-1".into(),
             ok: true,
@@ -15965,10 +15968,10 @@ mod tests {
             detail: Some(serde_json::json!({"manual_shell": true})),
             at: 3010,
         });
-        app.on_event(runeengine::Event::Done {
+        app.on_event(abyssalengine::Event::Done {
             session: 1,
             turn: 3,
-            stop: runeengine::proto::StopReason::End,
+            stop: abyssalengine::proto::StopReason::End,
         });
         let metrics_after_manual = app
             .blocks
@@ -16036,7 +16039,7 @@ mod tests {
             "backend": "linux_wayland_kde",
             "windows": [{
                 "handle": "{abc}",
-                "title": "Rune — Konsole",
+                "title": "Abyssal — Konsole",
                 "app": "org.kde.konsole",
                 "x": 4,
                 "y": 4,
@@ -16689,7 +16692,7 @@ mod tests {
             "loading frame must contain the centered label: {plain:?}"
         );
         assert!(
-            !plain.contains(runeengine::DISPLAY_VERSION),
+            !plain.contains(abyssalengine::DISPLAY_VERSION),
             "loading frame must not render the version footer: {plain:?}"
         );
         assert!(
@@ -16701,7 +16704,7 @@ mod tests {
     #[test]
     fn streaming_patch_and_create_are_visible_immediately_during_tool_args() {
         let mut app = App::for_test();
-        app.on_event(runeengine::Event::ToolArgs {
+        app.on_event(abyssalengine::Event::ToolArgs {
             session: 1,
             id: "pf1".into(),
             index: 0,
@@ -16894,7 +16897,7 @@ mod tests {
 
     #[test]
     fn queued_manual_tool_renders_calm_bullet_without_timer_and_freezes_frame_stamp() {
-        let shell = runeengine::shell::ShellInfo::new(std::path::Path::new("/bin/bash"));
+        let shell = abyssalengine::shell::ShellInfo::new(std::path::Path::new("/bin/bash"));
         let mut t = Tool::queued_manual("git status", Some(shell));
         assert!(t.is_manual_shell());
         assert_eq!(t.state, ToolState::Queued);
@@ -16945,7 +16948,7 @@ mod tests {
         );
 
         t.settle(&json!({
-            "action": runeengine::session::manual_shell::USER_COMMAND_ACTION,
+            "action": abyssalengine::session::manual_shell::USER_COMMAND_ACTION,
             "command": "git status"
         }));
         assert_eq!(t.state, ToolState::Running);
@@ -17175,7 +17178,7 @@ mod tests {
         );
         let mode_pos = plain.find("[Ask]").unwrap();
         let fast_pos = plain.find("[Fast scroll]").unwrap();
-        let ver_pos = plain.rfind(runeengine::DISPLAY_VERSION).unwrap();
+        let ver_pos = plain.rfind(abyssalengine::DISPLAY_VERSION).unwrap();
         assert!(mode_pos < fast_pos && fast_pos < ver_pos, "{plain}");
 
         // Remains visible even when a notice replaces mode_pill + mode_desc (is_notice == true).
@@ -17191,7 +17194,7 @@ mod tests {
         assert!(
             notice_plain
                 .trim_end()
-                .ends_with(runeengine::DISPLAY_VERSION),
+                .ends_with(abyssalengine::DISPLAY_VERSION),
             "{notice_plain}"
         );
     }
@@ -17265,7 +17268,7 @@ mod tests {
         let mut app = test_app();
         let session = app.session.unwrap();
         app.busy = true;
-        app.on_event(runeengine::proto::Event::ToolArgs {
+        app.on_event(abyssalengine::proto::Event::ToolArgs {
             session,
             id: "term_stream_1".into(),
             name: "terminal_use".into(),
@@ -17285,7 +17288,7 @@ mod tests {
         );
 
         // Streaming the command reveals the step while keeping streaming active.
-        app.on_event(runeengine::proto::Event::ToolArgs {
+        app.on_event(abyssalengine::proto::Event::ToolArgs {
             session,
             id: "term_stream_1".into(),
             name: "terminal_use".into(),
@@ -17356,10 +17359,10 @@ mod tests {
     fn a_full_screen_transition_wins_over_settings_and_the_session_picker() {
         let mut app = test_app();
         app.panel = super::Panel::Settings;
-        app.begin_transition("Updating Rune", std::time::Duration::ZERO);
+        app.begin_transition("Updating Abyssal", std::time::Duration::ZERO);
         let text = frame_text(&mut app, 24, 80);
         assert!(
-            text.contains("Updating Rune"),
+            text.contains("Updating Abyssal"),
             "the overlay is shown over Settings: {text}"
         );
         assert!(
@@ -17384,10 +17387,10 @@ mod tests {
             branches: Vec::new(),
         }];
         app.session_picker = Some(super::super::picker::SessionPicker::new(items, None));
-        app.begin_transition("Updating Rune", std::time::Duration::ZERO);
+        app.begin_transition("Updating Abyssal", std::time::Duration::ZERO);
         let text = frame_text(&mut app, 24, 80);
         assert!(
-            text.contains("Updating Rune"),
+            text.contains("Updating Abyssal"),
             "the overlay is shown over the session picker: {text}"
         );
         assert!(app.cursor_terminal.is_none());
@@ -17550,11 +17553,11 @@ mod tests {
 
         // 3. Full-screen loading overlay
         let mut app = test_app();
-        app.begin_transition("Updating Rune", std::time::Duration::ZERO);
+        app.begin_transition("Updating Abyssal", std::time::Duration::ZERO);
         arm(&mut app);
         let overlay = frame_text(&mut app, 24, 80);
         assert!(
-            overlay.contains("Updating Rune") && overlay.contains("press ctrl+c again to leave"),
+            overlay.contains("Updating Abyssal") && overlay.contains("press ctrl+c again to leave"),
             "Full-screen loading overlay must display Ctrl+C confirmation: {overlay}"
         );
 
@@ -17567,7 +17570,7 @@ mod tests {
         arm(&mut app);
         let sa_line = ansi::plain(&state_line(&app, 120));
         assert!(
-            sa_line.contains("press ctrl+c again to leave Rune · esc to return"),
+            sa_line.contains("press ctrl+c again to leave Abyssal · esc to return"),
             "Sub-agent view must show Ctrl+C confirmation over parent alert and say esc to return: {sa_line}"
         );
     }

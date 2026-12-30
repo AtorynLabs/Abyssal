@@ -26,7 +26,7 @@ class GitPolicyTests(unittest.TestCase):
         for name in (
             ".gitignore", ".gitattributes", ".editorconfig", "rust-toolchain.toml",
             "README.md", "AGENTS.md", "CLAUDE.md",
-            "docs/git.md", "docs/architecture.md", ".github/workflows/rune-ci.yml",
+            "docs/git.md", "docs/architecture.md", ".github/workflows/abyssal-ci.yml",
             "scripts/check_git_policy.py", "scripts/test_git_policy.py",
             "Cargo.toml", "Cargo.lock", ".cargo/config.toml",
             "Engine/Cargo.toml", "Engine/Schema.sql", "Engine/src/lib.rs",
@@ -56,7 +56,7 @@ class GitPolicyTests(unittest.TestCase):
     def test_build_output_must_be_ignored(self):
         path = self.repo / ".gitignore"
         path.write_text(path.read_text().replace("\ntarget/\n", "\n"))
-        self.check(False, "local/private file is not ignored: target/debug/rune")
+        self.check(False, "local/private file is not ignored: target/debug/abyss")
 
     def test_tmp_rule_must_be_relative_to_studio_repo(self):
         path = self.repo / ".gitignore"

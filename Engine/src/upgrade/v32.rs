@@ -17,7 +17,7 @@ pub(super) fn apply(settings: &Path, backup: &Path, plan: &mut Plan) -> Result<(
 pub(super) fn config(text: &str) -> Result<String> {
     let mut document: toml_edit::DocumentMut = text
         .parse()
-        .map_err(|e| Error::invalid(format!("rune.toml: {e}")))?;
+        .map_err(|e| Error::invalid(format!("abyssal.toml: {e}")))?;
     let Some(projects) = document
         .get_mut("capabilities")
         .and_then(toml_edit::Item::as_table_like_mut)
@@ -84,7 +84,7 @@ mod tests {
         let home = super::super::tests::temp("disabled-skills-v32");
         super::super::write_marker(&home, 31).unwrap();
         std::fs::write(
-            home.join("rune.toml"),
+            home.join("abyssal.toml"),
             "[capabilities.projects.a]\nroot = \"/work/a\"\ndisabled_skills = [\"team-style:0123\"]\n",
         )
         .unwrap();
@@ -93,7 +93,7 @@ mod tests {
             super::super::marked(&home).unwrap(),
             Some(super::super::VERSION)
         );
-        let text = std::fs::read_to_string(home.join("rune.toml")).unwrap();
+        let text = std::fs::read_to_string(home.join("abyssal.toml")).unwrap();
         assert!(!text.contains("disabled_skills") && text.contains("root = \"/work/a\""));
         let configuration = crate::settings::configuration::Configuration::load(&home).unwrap();
         let settings = crate::capabilities::config::Settings::from_config(&configuration).unwrap();

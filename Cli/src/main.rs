@@ -1,4 +1,4 @@
-//! `rune` — a local coding agent.
+//! `abyss` — a local coding agent.
 //!
 //! One binary, several faces: the interactive screen ([`ui`]), a one-shot prompt
 //! for scripts, the line-delimited JSON host a GUI speaks to ([`host`]), and the
@@ -15,11 +15,11 @@ mod report;
 pub mod session_ipc;
 mod ui;
 
+use abyssalengine::Command;
 use args::{Cmd, Model, Provider, SettingsCmd};
-use runeengine::Command;
 
 fn main() {
-    runeengine::platform::at_start();
+    abyssalengine::platform::at_start();
 
     let argv: Vec<String> = std::env::args().skip(1).collect();
     let parsed = match args::parse(&argv) {
@@ -64,6 +64,20 @@ fn run(args: args::Args) -> Result<bool, String> {
             build::check(args.db.as_deref())?;
             return Ok(true);
         }
+        Cmd::Migrate {
+            ref from,
+            check,
+            dry_run,
+            yes,
+            reset,
+            discard,
+        } => {
+            if ui::cli_ui::is_rich() {
+                ui::theme::init();
+            }
+            report::migrate(from.clone(), check, dry_run, yes, reset, discard, args.json)?;
+            return Ok(true);
+        }
         Cmd::Version { check_update } => {
             if ui::cli_ui::is_rich() {
                 ui::theme::init();
@@ -72,19 +86,34 @@ fn run(args: args::Args) -> Result<bool, String> {
             return Ok(true);
         }
         Cmd::SandboxRunner { ref pipe } => {
-            runeengine::platform::run_sandbox_runner(std::ffi::OsStr::new(pipe))?;
+            abyssalengine::platform::run_sandbox_runner(std::ffi::OsStr::new(pipe))?;
             return Ok(true);
         }
         Cmd::Sandbox(args::SandboxCmd::AccountSetup { ref path }) => {
-            runeengine::platform::setup_sandbox_account(path)?;
+            abyssalengine::platform::setup_sandbox_account(path)?;
             return Ok(true);
         }
         _ => {}
     }
 
+    let migrate_term = if matches!(args.cmd, Cmd::Ui)
+        && args.db.is_none()
+        && args.script.is_none()
+        && !args.json
+        && std::env::var_os("ABYSSAL_HANDOVER").is_none()
+        && ui::term::is_tty()
+        && std::io::IsTerminal::is_terminal(&std::io::stdin())
+    {
+        match maybe_prompt_legacy_migration(args.project.as_deref()) {
+            Some(term_opt) => term_opt,
+            None => return Ok(true),
+        }
+    } else {
+        None
+    };
     if matches!(args.cmd, Cmd::Ui | Cmd::Resume { .. }) {
-        runeengine::platform::reap_exited();
-        runeengine::platform::prepare_sandbox_account();
+        abyssalengine::platform::reap_exited();
+        abyssalengine::platform::prepare_sandbox_account();
     }
     build::adopt(args.db.as_deref())?;
     ui::theme::init();
@@ -107,25 +136,26 @@ fn run(args: args::Args) -> Result<bool, String> {
         ref words,
     } = args.cmd
     {
-        let home = runeengine::store::Db::home_dir().map_err(|e| e.to_string())?;
-        let project = runeengine::platform::canonical(&std::path::PathBuf::from(
+        let home = abyssalengine::store::Db::home_dir().map_err(|e| e.to_string())?;
+        let project = abyssalengine::platform::canonical(&std::path::PathBuf::from(
             driver::workspace(args.project.clone())?,
         ))
         .map_err(|e| e.to_string())?;
-        let config = runeengine::settings::configuration::Configuration::load(&home)
+        let config = abyssalengine::settings::configuration::Configuration::load(&home)
             .map_err(|e| e.to_string())?;
         let limits = std::sync::Arc::new(
-            runeengine::limits::Limits::load(&home).map_err(|e| e.to_string())?,
+            abyssalengine::limits::Limits::load(&home).map_err(|e| e.to_string())?,
         );
-        let registry = runeengine::tools::Registry::new(
+        let registry = abyssalengine::tools::Registry::new(
             limits,
             std::sync::Arc::new(std::sync::Mutex::new(
-                runeengine::settings::Settings::empty(),
+                abyssalengine::settings::Settings::empty(),
             )),
         );
-        let runtime = runeengine::capabilities::mcp::Runtime::new().map_err(|e| e.to_string())?;
-        let folder = runeengine::project::open(&home, &project).map_err(|e| e.to_string())?;
-        let cap = runeengine::capabilities::Capabilities::open(
+        let runtime =
+            abyssalengine::capabilities::mcp::Runtime::new().map_err(|e| e.to_string())?;
+        let folder = abyssalengine::project::open(&home, &project).map_err(|e| e.to_string())?;
+        let cap = abyssalengine::capabilities::Capabilities::open(
             &config,
             &project,
             0,
@@ -134,7 +164,7 @@ fn run(args: args::Args) -> Result<bool, String> {
             None,
         )
         .map_err(|e| e.to_string())?;
-        let mut request = runeengine::capabilities::manage::Request {
+        let mut request = abyssalengine::capabilities::manage::Request {
             group: group.clone(),
             operation: words.first().cloned().unwrap_or("list".into()),
             arguments: words.iter().skip(1).cloned().collect(),
@@ -150,7 +180,7 @@ fn run(args: args::Args) -> Result<bool, String> {
                 .map_err(|e| e.to_string())?;
             request.arguments.push(token.trim_end().into());
         }
-        let result = runeengine::capabilities::manage::execute(
+        let result = abyssalengine::capabilities::manage::execute(
             &cap,
             &registry,
             &request,
@@ -162,9 +192,9 @@ fn run(args: args::Args) -> Result<bool, String> {
             Err(e) => {
                 let msg = e.to_string();
                 let ops = if group == "skills" {
-                    runeengine::capabilities::manage::SKILLS_OPS
+                    abyssalengine::capabilities::manage::SKILLS_OPS
                 } else {
-                    runeengine::capabilities::manage::MCP_OPS
+                    abyssalengine::capabilities::manage::MCP_OPS
                 };
                 if msg.contains("Unknown skills operation") || msg.contains("Unknown MCP operation")
                 {
@@ -172,7 +202,7 @@ fn run(args: args::Args) -> Result<bool, String> {
                         && ui::ansi::depth() != ui::ansi::Depth::None;
                     let dym = ui::cli_ui::suggest(&request.operation, ops, 3);
                     let valid = ops.join(" ");
-                    let more = format!("rune -{group} -h");
+                    let more = format!("abyss -{group} -h");
                     eprint!(
                         "{}",
                         ui::cli_ui::error_block(
@@ -247,6 +277,7 @@ fn run(args: args::Args) -> Result<bool, String> {
     } else {
         (driver::Driver::start(options)?, None)
     };
+    let early_term = early_term.or(migrate_term);
     if let Some(window) = &handed.window {
         d.adopt_children(&window.children);
     }
@@ -254,21 +285,33 @@ fn run(args: args::Args) -> Result<bool, String> {
     let tasks = if matches!(args.cmd, Cmd::Detached { .. } | Cmd::Host) {
         tasks
     } else {
+        let rich = ui::cli_ui::is_rich();
         for error in d.engine.adopt_tasks(tasks) {
-            eprintln!("rune: {error}");
+            if rich {
+                eprintln!(
+                    "{}",
+                    ui::cli_ui::notice(ui::cli_ui::Badge::Warn, &error, true)
+                );
+            } else {
+                eprintln!("abyss: {error}");
+            }
         }
         Vec::new()
     };
 
     match args.cmd {
-        Cmd::Help { .. } | Cmd::Version { .. } | Cmd::UpgradeCheck | Cmd::SandboxRunner { .. } => {
+        Cmd::Help { .. }
+        | Cmd::Version { .. }
+        | Cmd::Migrate { .. }
+        | Cmd::UpgradeCheck
+        | Cmd::SandboxRunner { .. } => {
             unreachable!("answered above")
         }
 
         Cmd::Host => {
             let project = args.project.map(|p| p.to_string_lossy().into_owned());
             if let Some(why) = &refused {
-                eprintln!("rune: the previous host's handover was not read: {why}");
+                eprintln!("abyss: the previous host's handover was not read: {why}");
             }
             host::run(d, project, handed.sessions, tasks, handed.input)?;
             Ok(true)
@@ -277,7 +320,7 @@ fn run(args: args::Args) -> Result<bool, String> {
         Cmd::Detached { session } => {
             let project = driver::workspace(args.project)?;
             if let Some(why) = &refused {
-                eprintln!("rune: the previous host's handover was not read: {why}");
+                eprintln!("abyss: the previous host's handover was not read: {why}");
             }
             host::detached(d, project, session, handed.sessions, tasks, handed.owners)?;
             Ok(true)
@@ -290,6 +333,100 @@ fn run(args: args::Args) -> Result<bool, String> {
         }
 
         Cmd::Resume { session, branch } => {
+            let session_exists_in_abyssal =
+                matches!(ui::picker::session_project(&mut d, session), Ok(Some(_)));
+            if !session_exists_in_abyssal {
+                if let Some(legacy_home) = abyssalengine::store::identity::legacy_rune_home() {
+                    if let Some(found) =
+                        abyssalengine::store::identity::find_legacy_session(&legacy_home, session)
+                    {
+                        let tail = abyssalengine::store::identity::load_legacy_transcript_tail(
+                            &legacy_home,
+                            &found,
+                            12,
+                        );
+                        let rich = ui::cli_ui::is_rich();
+                        let width = ui::cli_ui::cols();
+                        if rich {
+                            eprint!(
+                                "{}",
+                                ui::cli_ui::header(
+                                    &format!("Session #{session}"),
+                                    Some("read-only legacy Rune"),
+                                    width,
+                                    true,
+                                )
+                            );
+                            eprintln!(
+                                "{}",
+                                ui::cli_ui::kv(
+                                    "Source",
+                                    &legacy_home.display().to_string(),
+                                    10,
+                                    true
+                                )
+                            );
+                            eprintln!(
+                                "{}",
+                                ui::cli_ui::kv(
+                                    "Title",
+                                    if found.title.is_empty() {
+                                        "(untitled)"
+                                    } else {
+                                        &found.title
+                                    },
+                                    10,
+                                    true,
+                                )
+                            );
+                            eprintln!("{}", ui::cli_ui::kv("Project", &found.project, 10, true));
+                            if !tail.is_empty() {
+                                eprintln!(
+                                    "{}",
+                                    ui::cli_ui::section("Recent messages", width, true)
+                                );
+                                for line in tail {
+                                    eprintln!("  {line}");
+                                }
+                            }
+                            eprintln!(
+                                "\n{}",
+                                ui::cli_ui::notice(
+                                    ui::cli_ui::Badge::Info,
+                                    &format!(
+                                        "Nothing was copied. Run `abyss -migrate` to copy Rune data before resuming session #{session}."
+                                    ),
+                                    true,
+                                )
+                            );
+                        } else {
+                            eprintln!(
+                                "Session #{session} was not found in Abyssal's store, but was found (read-only) in legacy Rune storage ({}):",
+                                legacy_home.display()
+                            );
+                            eprintln!(
+                                "  Title:   {}",
+                                if found.title.is_empty() {
+                                    "(untitled)"
+                                } else {
+                                    &found.title
+                                }
+                            );
+                            eprintln!("  Project: {}", found.project);
+                            if !tail.is_empty() {
+                                eprintln!("  Recent messages (read-only preview):");
+                                for line in tail {
+                                    eprintln!("    {line}");
+                                }
+                            }
+                            eprintln!(
+                                "Nothing was copied or modified. Run `abyss -migrate` to copy your Rune data non-destructively into Abyssal before resuming session #{session}."
+                            );
+                        }
+                        return Ok(false);
+                    }
+                }
+            }
             let project = match driver::workspace(args.project) {
                 Ok(project) => project,
                 Err(err) => match ui::picker::session_project(&mut d, session) {
@@ -448,10 +585,10 @@ fn run(args: args::Args) -> Result<bool, String> {
                 }
                 Provider::NewStore { confirmed: false } => {
                     return Err(
-                        "this sets Rune's credential store and its master.key aside into the \
+                        "this sets Abyssal's credential store and its master.key aside into the \
                          backups folder and starts with no keys — every key must be added again. \
                          Restoring the matching master.key or secrets.vault from a backup keeps \
-                         them instead. To go ahead: rune -provider new-store --yes"
+                         them instead. To go ahead: abyss -provider new-store --yes"
                             .into(),
                     );
                 }
@@ -531,7 +668,7 @@ fn run(args: args::Args) -> Result<bool, String> {
                     project: project.clone(),
                     token: None,
                 })?;
-                let mut draft: runeengine::store::drafts::Draft =
+                let mut draft: abyssalengine::store::drafts::Draft =
                     serde_json::from_value(opened["draft"].clone())
                         .map_err(|error| error.to_string())?;
                 let prev = update.as_ref().map(|(k, _)| {
@@ -635,7 +772,7 @@ fn save_model(
             project: project.into(),
             token: None,
         })?;
-        let mut draft: runeengine::store::drafts::Draft =
+        let mut draft: abyssalengine::store::drafts::Draft =
             serde_json::from_value(opened["draft"].clone()).map_err(|e| e.to_string())?;
         let out = d.call(|id| Command::DraftSettings {
             id,
@@ -655,6 +792,70 @@ fn save_model(
             draft: Box::new(draft),
         })?;
         Ok(out)
+    }
+}
+
+/// Returns `Some(optional_term)` to continue launching Abyssal (reusing the
+/// wizard's `Term` so there is never a blank screen or stdin probe race), or
+/// `None` if the user pressed `Esc` to exit.
+fn maybe_prompt_legacy_migration(
+    project: Option<&std::path::Path>,
+) -> Option<Option<ui::term::Term>> {
+    use abyssalengine::store::{identity, Db};
+    let Some(src) = identity::legacy_rune_home() else {
+        return Some(None);
+    };
+    let Ok(dst) = Db::home_dir() else {
+        return Some(None);
+    };
+    let info = identity::check_migration(&src, &dst);
+    if !info.legacy_valid
+        || info.destination_initialized
+        || info.destination_foreign
+        || info.dismissal_marked
+    {
+        return Some(None);
+    }
+    match ui::migrate_ui::run_interactive(&info, project, true, true) {
+        (ui::migrate_ui::MigrateOutcome::Dismissed, _, kept_term) => {
+            let _ = identity::dismiss_migration(&dst);
+            if kept_term.is_none() {
+                println!(
+                    "{}",
+                    ui::cli_ui::notice(
+                        ui::cli_ui::Badge::Info,
+                        "Starting fresh. Run `abyss -migrate` anytime if you change your mind.",
+                        ui::cli_ui::is_rich(),
+                    )
+                );
+            }
+            Some(kept_term)
+        }
+        (ui::migrate_ui::MigrateOutcome::Skipped, _, kept_term) => {
+            if kept_term.is_none() {
+                println!(
+                    "{}",
+                    ui::cli_ui::notice(
+                        ui::cli_ui::Badge::Info,
+                        "Skipped for now. Run `abyss -migrate` anytime to copy your Rune data.",
+                        ui::cli_ui::is_rich(),
+                    )
+                );
+            }
+            Some(kept_term)
+        }
+        (
+            ui::migrate_ui::MigrateOutcome::Migrated | ui::migrate_ui::MigrateOutcome::Failed,
+            _,
+            kept_term,
+        ) => Some(kept_term),
+        (
+            ui::migrate_ui::MigrateOutcome::Paused
+            | ui::migrate_ui::MigrateOutcome::Discarded
+            | ui::migrate_ui::MigrateOutcome::Exit,
+            _,
+            _,
+        ) => None,
     }
 }
 

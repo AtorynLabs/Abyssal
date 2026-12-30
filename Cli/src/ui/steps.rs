@@ -301,7 +301,7 @@ fn payload_counts(tool: &Tool) -> Option<String> {
     if !tool.state.finished() || tool.content.is_empty() {
         return None;
     }
-    let body = runeengine::tools::notice::split(&tool.content).rest;
+    let body = abyssalengine::tools::notice::split(&tool.content).rest;
     let header = body.lines().next()?.trim();
     let inner = header.strip_prefix("=== ")?.strip_suffix(" ===")?;
     match tool.name.as_str() {
@@ -349,7 +349,7 @@ fn with_counts(note: String, tool: &Tool) -> String {
 /// tags and all, so the box and the model's text are the same words; the tool's
 /// summary only when there is no notice.
 pub fn failure_text(tool: &Tool) -> String {
-    use runeengine::tools::notice::{split, CLOSE, OPEN};
+    use abyssalengine::tools::notice::{split, CLOSE, OPEN};
     let parsed = split(&tool.content);
     if !parsed.notices.is_empty() {
         return parsed
@@ -1328,7 +1328,7 @@ mod tests {
             ("discover_capabilities", json!({ "query": "*" }), "Discover"),
             (
                 "read_mcp_resource",
-                json!({ "uri": "rune-test://res" }),
+                json!({ "uri": "abyssal-test://res" }),
                 "Read",
             ),
             (

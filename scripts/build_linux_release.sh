@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build the Linux release of rune for every Linux, not only the one it is
+# Build the Linux release of abyss for every Linux, not only the one it is
 # built on:
 #
 #   scripts/build_linux_release.sh [gnu|musl]
@@ -19,7 +19,7 @@
 #
 # Builds for the machine's own architecture (x86_64 or aarch64); CI runs it
 # once per architecture. Needs Docker. Output:
-#   target/linux-release/<libc>-<arch>/release/rune
+#   target/linux-release/<libc>-<arch>/release/abyss
 set -eu
 libc=${1:-gnu}
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -67,7 +67,7 @@ docker run --rm \
   -e CARGO_HOME="/work/$cache/cargo" \
   -e RUSTUP_HOME="/work/$cache/rustup" \
   -e CARGO_TARGET_DIR="/work/$out" \
-  -e RUNE_GIT_COMMIT="$commit" \
+  -e ABYSSAL_GIT_COMMIT="$commit" \
   -e HOST_UID="$(id -u)" -e HOST_GID="$(id -g)" \
   "$image" sh -euc "
     $prepare
@@ -80,18 +80,18 @@ docker run --rm \
     # the target beside it.
     rustup toolchain install >/dev/null
     rustup target add $triple >/dev/null
-    cargo build --release --locked -p runecli --target $triple
+    cargo build --release --locked -p abyssalcli --target $triple
     mkdir -p /work/$out/release
-    cp /work/$out/$triple/release/rune /work/$out/release/rune
+    cp /work/$out/$triple/release/abyss /work/$out/release/abyss
     chown -R \"\$HOST_UID:\$HOST_GID\" /work/$out /work/$cache
   "
 
-python3 -I "$root/scripts/check_linux_binary.py" "$root/$out/release/rune" --libc "$libc"
+python3 -I "$root/scripts/check_linux_binary.py" "$root/$out/release/abyss" --libc "$libc"
 if [ -n "$commit" ]; then
-  got=$("$root/$out/release/rune" --version | head -n 1 || true)
+  got=$("$root/$out/release/abyss" --version | head -n 1 || true)
   case "$got" in
     *"$commit"*) ;;
     *) echo "build_linux_release: version line lacks commit $commit: $got" >&2; exit 1 ;;
   esac
 fi
-echo "$out/release/rune"
+echo "$out/release/abyss"

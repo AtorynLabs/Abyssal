@@ -24,7 +24,7 @@ pub(super) fn apply(settings: &Path, backup: &Path, plan: &mut Plan) -> Result<(
 pub(super) fn config(text: &str) -> Result<String> {
     let mut document: toml_edit::DocumentMut = text
         .parse()
-        .map_err(|e| Error::invalid(format!("rune.toml: {e}")))?;
+        .map_err(|e| Error::invalid(format!("abyssal.toml: {e}")))?;
     // Damaged — not a table — it is left exactly where and as it was, for the
     // configuration's own check to say what is wrong with it; the lists below
     // are still renamed, since one damaged item never stops the rest of a step.

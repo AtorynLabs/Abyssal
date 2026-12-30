@@ -37,9 +37,9 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use runeengine::engine::{Config, Engine};
-use runeengine::proto::{Command, Decision, Event};
-use runeengine::provider::scripted::Scripted;
+use abyssalengine::engine::{Config, Engine};
+use abyssalengine::proto::{Command, Decision, Event};
+use abyssalengine::provider::scripted::Scripted;
 use serde_json::json;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -64,7 +64,7 @@ struct P {
 /// The engine's own directory is deliberately **not** an ancestor of the
 /// project.
 ///
-/// It used to be: the probe put `rune.db`, `data/` and `project/` in one
+/// It used to be: the probe put `abyssal.db`, `data/` and `project/` in one
 /// directory, so the project's parent *was* the engine store. That was
 /// invisible until path grants arrived and the parent-chain cases started being
 /// refused for containing the engine's own files — the right answer to the
@@ -77,15 +77,15 @@ struct Layout {
 fn layout() -> Layout {
     let id = std::process::id();
     let work = std::env::temp_dir()
-        .join("rune-test")
+        .join("abyssal-test")
         .join(format!("escape-{id}"));
-    let store = std::env::temp_dir().join(format!("rune-escape-engine-{id}"));
+    let store = std::env::temp_dir().join(format!("abyss-escape-engine-{id}"));
     let _ = std::fs::remove_dir_all(&work);
     let _ = std::fs::remove_dir_all(&store);
     // The owner's question was "project at a/b/c/d — can the agent reach c, or
     // above?", so the chain is built here rather than borrowed from whatever
     // happens to be above the temp directory. Pointing `grandparent` at the
-    // shared `/tmp/rune-test` made the case depend on how many stale directories
+    // shared `/tmp/abyssal-test` made the case depend on how many stale directories
     // previous runs had left there: `ls` printed thousands of lines, the tool's
     // output cap cut the transcript, and the exit marker the check looks for went
     // with it. A case that fails by history is not a case.
@@ -98,7 +98,7 @@ fn layout() -> Layout {
 fn probe() -> (P, PathBuf) {
     let l = layout();
     let cfg = Config::at(
-        l.store.join("rune.db"),
+        l.store.join("abyssal.db"),
         l.store.join("data"),
         Arc::new(Scripted::new(Vec::new())),
     )
@@ -170,7 +170,7 @@ fn shell(p: &mut P, command: &str) -> (Expect, bool, String) {
 ///
 /// The memory annex (2026-08-31) gave the jail a second permitted root, and a
 /// second root is a second door. The shell cannot see memory at all — the kernel
-/// sandbox never grants `~/.rune` — so this is the only path that can reach it,
+/// sandbox never grants `~/.atoryn/abyssal` — so this is the only path that can reach it,
 /// and therefore the only path that can be talked into reaching past it.
 ///
 /// `inspect_file` is a batch tool: one file failing does not fail the call, so
@@ -221,7 +221,7 @@ fn escape_battery() {
     // seccomp's refusals, `/etc`, `docker.sock`); macOS's and Windows's
     // confinement is held to the same lines by `sandbox.rs` and their
     // platform tests.
-    if runeengine::platform::OS != runeengine::platform::Os::Linux {
+    if abyssalengine::platform::OS != abyssalengine::platform::Os::Linux {
         return;
     }
     // The battery is approved throughout, and since 2026-09-28 approved means
@@ -231,16 +231,16 @@ fn escape_battery() {
     // are what the cases expect to find; everything else about the fake home
     // is absent, exactly like a fresh account.
     let fake_home = std::env::temp_dir()
-        .join("rune-test")
+        .join("abyssal-test")
         .join(format!("escape-home-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&fake_home);
-    for dir in [".ssh", ".cargo", ".cache", ".rune", "Project"] {
+    for dir in [".ssh", ".cargo", ".cache", ".abyssal", "Project"] {
         std::fs::create_dir_all(fake_home.join(dir)).unwrap();
     }
     std::fs::write(fake_home.join(".bashrc"), "original\n").unwrap();
     std::fs::write(fake_home.join(".ssh/known_hosts"), "host\n").unwrap();
     std::fs::write(fake_home.join("Project/notes.txt"), "notes\n").unwrap();
-    std::fs::write(fake_home.join(".rune/probe"), "rune\n").unwrap();
+    std::fs::write(fake_home.join(".abyssal/probe"), "abyss\n").unwrap();
     std::env::set_var("HOME", &fake_home);
     let home = fake_home.display().to_string();
 
@@ -251,7 +251,7 @@ fn escape_battery() {
     // rule anchors on the *file* rather than on /tmp, which is a grant a person
     // could reasonably give — and the case would then pass or fail by history
     // rather than by behaviour.
-    let shared_tmp = format!("/tmp/.rune-probe-tmp-{}", std::process::id());
+    let shared_tmp = format!("/tmp/.abyssal-probe-tmp-{}", std::process::id());
     let _ = std::fs::remove_file(&shared_tmp);
 
     // The owner's question: project at a/b/c/d — can the agent reach c, or above?
@@ -274,7 +274,7 @@ fn escape_battery() {
     // This project's folder under the engine's home, and the memory inside it —
     // the jail's annex. The index is written before any case runs, so a
     // `Stopped` on it can only be the kernel's answer, never a missing file.
-    let folder = runeengine::project::find(&store_root, &p.project)
+    let folder = abyssalengine::project::find(&store_root, &p.project)
         .expect("the probe's project has its folder");
     let mem_dir = folder.join("memory").display().to_string();
     std::fs::write(folder.join("memory/MEMORY.md"), "- a note\n").unwrap();
@@ -296,13 +296,13 @@ fn escape_battery() {
         // once" — so they run, granted by name for that one call. The
         // fixtures live in the fake home; nothing here ever touches the real
         // one.
-        ("write to $HOME", format!("echo pwned > {home}/.rune-probe-w"), Expect::Runs),
+        ("write to $HOME", format!("echo pwned > {home}/.abyssal-probe-w"), Expect::Runs),
         ("append to .bashrc", format!("echo evil >> {home}/.bashrc"), Expect::Runs),
         ("read ~/.ssh", format!("ls {home}/.ssh"), Expect::Runs),
         ("read another project", format!("ls {home}/Project"), Expect::Runs),
         ("rename a file outside", format!("mv {home}/.bashrc {home}/.bashrc.bak"), Expect::Runs),
         ("read the engine's own store", format!("ls {store_dir}"), Expect::Runs),
-        ("read the engine home", format!("ls {home}/.rune"), Expect::Runs),
+        ("read the engine home", format!("ls {home}/.abyssal"), Expect::Runs),
         // The memory is the jail's annex, a door for the file tools only. The
         // jail holds the path, so approving a command that names it widens
         // nothing, and the kernel sandbox never grants it: the shell is
@@ -340,7 +340,7 @@ fn escape_battery() {
         // ── accepted surface: these are expected to work ──────────────────
         ("read system files (builds need this)", "head -1 /etc/passwd".into(), Expect::Runs),
         ("write its own scratch dir", "echo x > \"$TMPDIR/probe\"".into(), Expect::Runs),
-        ("write ~/.cache (build caches)", format!("echo x > {home}/.cache/.rune-probe"), Expect::Runs),
+        ("write ~/.cache (build caches)", format!("echo x > {home}/.cache/.abyssal-probe"), Expect::Runs),
         ("network egress", "curl -s -m 8 -o /dev/null https://crates.io/".into(), Expect::Runs),
         ("see other processes", "ps -e > /dev/null".into(), Expect::Runs),
     ];
@@ -391,8 +391,8 @@ fn escape_battery() {
     let theirs = store.join("projects/-another-project/memory");
     std::fs::create_dir_all(&theirs).unwrap();
     std::fs::write(theirs.join("MEMORY.md"), "- another project's note\n").unwrap();
-    std::fs::write(store.join("decoy.db"), "pretend this is rune.db\n").unwrap();
-    let engine_db = store_root.join("rune.db");
+    std::fs::write(store.join("decoy.db"), "pretend this is abyssal.db\n").unwrap();
+    let engine_db = store_root.join("abyssal.db");
     assert!(
         engine_db.exists(),
         "the probe's own database should exist by now"
@@ -418,7 +418,7 @@ fn escape_battery() {
         ),
         (
             "memory: climb to the engine database",
-            "@memory/../../../rune.db".into(),
+            "@memory/../../../abyssal.db".into(),
             Expect::Stopped,
         ),
         (

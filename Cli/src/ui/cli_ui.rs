@@ -1,11 +1,11 @@
 //! Shared minimalist CLI presentation layer for non-fullscreen commands.
 //!
-//! Keeps every `rune -<cmd>` output aligned with Rune's TUI design language
+//! Keeps every `abyss -<cmd>` output aligned with Abyssal's TUI design language
 //! (`theme.rs`, `ansi.rs`, `pulse.rs`, `highlight.rs`) while remaining
 //! dual-mode: rich themed typography on an interactive TTY, and clean plain
 //! output when piped or run with `--no-color`.
 //!
-//! Uses only authentic Rune production glyphs (`❯`, `●`, `○`, `✓`, `×`, `!`,
+//! Uses only authentic Abyssal production glyphs (`❯`, `●`, `○`, `✓`, `×`, `!`,
 //! `·`, `→`, `›`, `─`, `│`, `╭╮╰╯`, `…`, and `pulse::spinner`), with one
 //! meaning per glyph across every CLI command:
 //! - `✓` ok / present / reachable / enabled
@@ -24,7 +24,7 @@ use std::time::Duration;
 use super::ansi::{self, ACCENT, BOLD, CODE, FAINT, MUTED, OK, REMOVED, RESET, RULE, TEXT, WARN};
 use super::{highlight, pulse, term};
 
-/// Status marker rendered with Rune's authentic production glyphs.
+/// Status marker rendered with Abyssal's authentic production glyphs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Badge {
     Ok,
@@ -417,7 +417,7 @@ pub fn middle_truncate_path(path: &str, max_cols: usize) -> String {
     middle_truncate(path, max_cols)
 }
 
-/// Subtle inline proportional bar using Rune's hairline character.
+/// Subtle inline proportional bar using Abyssal's hairline character.
 pub fn bar(ratio: f64, width: usize, rich: bool) -> String {
     let w = width.max(4);
     let clamped = ratio.clamp(0.0, 1.0);
@@ -833,7 +833,7 @@ pub fn error_block(
     out
 }
 
-/// Syntax-highlight a multi-line TOML or JSON snippet using Rune's highlighter.
+/// Syntax-highlight a multi-line TOML or JSON snippet using Abyssal's highlighter.
 pub fn highlight_code(lang: &str, text: &str, rich: bool) -> String {
     if !rich {
         return text.to_string();
@@ -873,7 +873,7 @@ impl InlineSpinner {
         let stop = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&stop);
         let handle = std::thread::Builder::new()
-            .name("rune-cli-spinner".into())
+            .name("abyss-cli-spinner".into())
             .spawn(move || {
                 let mut frame = 0usize;
                 let mut out = std::io::stderr();
@@ -946,7 +946,7 @@ mod tests {
     }
 
     #[test]
-    fn badges_use_only_authentic_rune_glyphs() {
+    fn badges_use_only_authentic_abyssal_glyphs() {
         for badge in [
             Badge::Ok,
             Badge::Fail,
@@ -976,10 +976,10 @@ mod tests {
                     TableCol::wrap("Description"),
                 ],
                 &[vec![
-                    "rune-settings-guide:60fa746c66078b5c".into(),
+                    "abyssal-settings-guide:60fa746c66078b5c".into(),
                     "project".into(),
                     "✓ enabled".into(),
-                    "Help users understand and configure Rune: Settings menus, rune.toml options, models, connections, and permissions.".into(),
+                    "Help users understand and configure Abyssal: Settings menus, abyssal.toml options, models, connections, and permissions.".into(),
                 ]],
                 width,
                 false,
@@ -998,7 +998,7 @@ mod tests {
             }
             if width >= 140 {
                 assert!(
-                    tbl.contains("rune-settings-guide:60fa746c66078b5c"),
+                    tbl.contains("abyssal-settings-guide:60fa746c66078b5c"),
                     "wide terminal must not truncate skill ID"
                 );
                 assert!(
@@ -1059,7 +1059,7 @@ mod tests {
     fn header_section_and_empty_state_contain_no_forbidden_glyphs() {
         let h = header("Diagnostics", Some("v0.13.1"), 80, true);
         let s = section("Workspace", 80, true);
-        let e = empty_state("No sessions yet.", "Run `rune` to start one.", true);
+        let e = empty_state("No sessions yet.", "Run `abyss` to start one.", true);
         assert_no_forbidden_glyphs(&h);
         assert_no_forbidden_glyphs(&s);
         assert_no_forbidden_glyphs(&e);

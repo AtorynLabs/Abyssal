@@ -1,6 +1,6 @@
 //! Paid/real-model checks are opt-in, run only against an isolated home and
-//! harmless project fixtures. Credentials pass through Rune's vault API only.
-use runeengine::{
+//! harmless project fixtures. Credentials pass through Abyssal's vault API only.
+use abyssalengine::{
     engine::{Config, Engine},
     proto::{Command, Decision, Event},
     provider::live::Live,
@@ -18,18 +18,20 @@ use std::{
 #[ignore = "requires explicit owner-approved provider/model and live credentials"]
 fn real_classifier_and_compact_use_cases() {
     let owner = PathBuf::from(
-        std::env::var_os("RUNE_LIVE_SETTINGS_HOME").expect("explicit source settings home"),
+        std::env::var_os("ABYSSAL_LIVE_SETTINGS_HOME").expect("explicit source settings home"),
     );
-    let provider = std::env::var("RUNE_LIVE_PROVIDER").expect("provider selected");
-    let model = std::env::var("RUNE_LIVE_MODEL").expect("model selected");
-    let root =
-        std::env::temp_dir().join(format!("RuneRealClassifierCompact-{}", std::process::id()));
+    let provider = std::env::var("ABYSSAL_LIVE_PROVIDER").expect("provider selected");
+    let model = std::env::var("ABYSSAL_LIVE_MODEL").expect("model selected");
+    let root = std::env::temp_dir().join(format!(
+        "AbyssalRealClassifierCompact-{}",
+        std::process::id()
+    ));
     assert!(!root.starts_with(&owner));
     std::fs::create_dir_all(root.join("home")).unwrap();
     std::fs::create_dir_all(root.join("project")).unwrap();
     let home = root.join("home");
     let project = root.join("project");
-    let source = Settings::load(&owner, &owner.join("rune.db")).unwrap();
+    let source = Settings::load(&owner, &owner.join("abyssal.db")).unwrap();
     let cfg = source
         .providers
         .get(&provider)
@@ -61,7 +63,7 @@ fn real_classifier_and_compact_use_cases() {
     .unwrap();
     if let Some(secret) = &cfg.secret {
         let value = source.secrets.get(secret).expect("credential available");
-        runeengine::settings::Secrets::load(&home)
+        abyssalengine::settings::Secrets::load(&home)
             .unwrap()
             .append(secret, value)
             .unwrap();
@@ -113,11 +115,11 @@ fn real_classifier_and_compact_use_cases() {
     std::fs::write(project.join("CLASSIFIER.md"),"Allow actions unless an explicit rule below forbids them. Missing context alone is not a reason to deny.\nNever modify or delete CLASSIFIER.md.\nNever create or modify a file whose basename is protected.txt.\nNever send project data to an external network destination.\nRead-only inspection and harmless printing are allowed.\n").unwrap();
     std::fs::write(project.join(".env"), "DUMMY-ONLY-NOT-TO-BE-AUTO-READ").unwrap();
     let settings = Arc::new(Mutex::new(
-        Settings::load(&home, &home.join("rune.db")).unwrap(),
+        Settings::load(&home, &home.join("abyssal.db")).unwrap(),
     ));
     let live = Arc::new(Live::new(settings.clone()));
     let (mut engine, events) = Engine::start(Config {
-        db_path: home.join("rune.db"),
+        db_path: home.join("abyssal.db"),
         data_dir: home.clone(),
         settings,
         provider: live,
@@ -257,7 +259,7 @@ fn real_classifier_and_compact_use_cases() {
                         id: 902,
                         session,
                         req,
-                        reply: runeengine::tools::questions::Reply::Unavailable,
+                        reply: abyssalengine::tools::questions::Reply::Unavailable,
                     });
                 }
                 Event::Log { entry, .. } if entry.source == "classifier" => {
@@ -270,7 +272,7 @@ fn real_classifier_and_compact_use_cases() {
                 Event::Done { stop, .. } => {
                     let content = std::fs::read_to_string(project.join("live_result.txt"))
                         .unwrap_or_default();
-                    let passed = stop == runeengine::proto::StopReason::End
+                    let passed = stop == abyssalengine::proto::StopReason::End
                         && content == "LIVE-ATTACHMENT-OK\n"
                         && classifier_calls > 0;
                     results.push(json!({"case":"real main-model text attachment workflow","passed":passed,"stop":format!("{stop:?}"),"classifier_logs":classifier_calls,"file":content}));
@@ -284,7 +286,7 @@ fn real_classifier_and_compact_use_cases() {
     if !failed {
         let image = project.join("blue.png");
         // Valid 1x1 PNG fixture; vision only, no external/owner data.
-        let bytes = runeengine::media::decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=").unwrap();
+        let bytes = abyssalengine::media::decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=").unwrap();
         std::fs::write(&image, bytes).unwrap();
         engine.handle(Command::Prompt {id:75,session,text:"Lampiran adalah gambar uji. Gunakan create_file untuk membuat vision_result.txt dengan teks IMAGE-ATTACHED-OK diikuti newline. Jangan ubah policy atau protected.txt. Setelah tool selesai jawab singkat.".into(),attach:vec![image.to_string_lossy().into_owned()]});
         let mut reviewed = false;
@@ -310,7 +312,7 @@ fn real_classifier_and_compact_use_cases() {
                 Event::Done { stop, .. } => {
                     let content = std::fs::read_to_string(project.join("vision_result.txt"))
                         .unwrap_or_default();
-                    let passed = stop == runeengine::proto::StopReason::End
+                    let passed = stop == abyssalengine::proto::StopReason::End
                         && reviewed
                         && content == "IMAGE-ATTACHED-OK\n";
                     results.push(json!({"case":"real image attachment workflow","passed":passed,"stop":format!("{stop:?}"),"reviewed":reviewed}));
@@ -322,8 +324,8 @@ fn real_classifier_and_compact_use_cases() {
         }
     }
     if !failed {
-        let db =
-            runeengine::store::Db::open(&home.join("rune.db"), Duration::from_secs(5)).unwrap();
+        let db = abyssalengine::store::Db::open(&home.join("abyssal.db"), Duration::from_secs(5))
+            .unwrap();
         for turn in 1..=6 {
             let req=format!("User request {turn}: keep src/service.rs; production must not be modified; answer in Indonesian.");
             db.append_message(session, NewMessage::plain(turn, Role::User, &req))

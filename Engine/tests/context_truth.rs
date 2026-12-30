@@ -1,7 +1,7 @@
 //! Source size and native/display thinking are not provider token counts.
 //! The remote endpoint alone is replaced; admission, store, media and compaction
 //! still run through the real engine.
-use runeengine::{
+use abyssalengine::{
     engine::{Config, Engine},
     proto::{Command, Event, StopReason},
     provider::{Chunk, Continuation, Flow, Provider, Request},
@@ -22,14 +22,14 @@ impl Provider for Endpoint {
         &self,
         request: &Request,
         sink: &mut dyn FnMut(Chunk) -> Flow,
-    ) -> runeengine::Result<()> {
+    ) -> abyssalengine::Result<()> {
         let mut sent = self.requests.lock().unwrap();
         let main = sent.iter().filter(|r| r.control.role.is_none()).count();
         sent.push(request.clone());
         if request.control.role == Some("compact") {
             sink(Chunk::Text("summary from original sources".into()));
         } else if self.reject_main && main > 0 {
-            return Err(runeengine::Error::ContextOverflow(
+            return Err(abyssalengine::Error::ContextOverflow(
                 "fixture provider context rejection".into(),
             ));
         } else if main == 0 {
@@ -53,7 +53,7 @@ impl Provider for Endpoint {
                 input: 1234,
                 output: 12,
                 cached: 1000,
-                details: runeengine::provider::UsageDetails {
+                details: abyssalengine::provider::UsageDetails {
                     measured: true,
                     input_known: true,
                     output_known: true,
@@ -88,13 +88,13 @@ fn drive(
             engine.handle(Command::PermissionReply {
                 id: 9,
                 req: req.clone(),
-                decision: runeengine::proto::Decision::AllowOnce,
+                decision: abyssalengine::proto::Decision::AllowOnce,
             });
         }
         if let Event::QuestionsRequest { req, questions, .. } = &event {
             let answers = questions
                 .iter()
-                .map(|q| runeengine::tools::questions::UserAnswer {
+                .map(|q| abyssalengine::tools::questions::UserAnswer {
                     id: q.id.clone(),
                     selected: vec![q.options[0].id.clone()],
                     custom: String::new(),
@@ -104,7 +104,7 @@ fn drive(
                 id: 10,
                 session: id,
                 req: req.clone(),
-                reply: runeengine::tools::questions::Reply::Answered { answers },
+                reply: abyssalengine::tools::questions::Reply::Answered { answers },
             });
         }
         let done = matches!(event, Event::Done { .. });
@@ -124,22 +124,23 @@ fn identical_native_and_display_reasoning_never_invents_context_with_or_without_
         let home = root.join("home");
         std::fs::create_dir_all(&home).unwrap();
         std::fs::write(
-            home.join("rune.toml"),
+            home.join("abyssal.toml"),
             "[compact]\nfallback_context_tokens=10000\n",
         )
         .unwrap();
-        let mut connection = runeengine::settings::providers::preset("9router")
+        let mut connection = abyssalengine::settings::providers::preset("9router")
             .unwrap()
             .build("");
         connection.secret = None;
-        let mut model = runeengine::settings::providers::ModelInfo::named("vision-fixture", false);
+        let mut model =
+            abyssalengine::settings::providers::ModelInfo::named("vision-fixture", false);
         model.context = Some(10_000);
         model.max_output = Some(1024);
         model.modalities = vec!["text".into(), "image".into()];
         let mut other = model.clone();
         other.id = "other-fixture".into();
         connection.models = vec![model, other];
-        runeengine::settings::configuration::Configuration::edit(
+        abyssalengine::settings::configuration::Configuration::edit(
             &home,
             Some("providers"),
             Some(json!({"default":connection.name,"list":[connection]})),
@@ -152,7 +153,7 @@ fn identical_native_and_display_reasoning_never_invents_context_with_or_without_
             reject_main: false,
         });
         let (mut engine, events) = Engine::start(
-            Config::at(home.join("rune.db"), home.clone(), provider.clone()).unwrap(),
+            Config::at(home.join("abyssal.db"), home.clone(), provider.clone()).unwrap(),
         )
         .unwrap();
         let session = engine
@@ -228,8 +229,8 @@ fn identical_native_and_display_reasoning_never_invents_context_with_or_without_
             .native(&last.settings.provider, &last.settings.model)
             .is_none()));
         drop(sent);
-        let db =
-            runeengine::store::Db::open(&home.join("rune.db"), Duration::from_secs(5)).unwrap();
+        let db = abyssalengine::store::Db::open(&home.join("abyssal.db"), Duration::from_secs(5))
+            .unwrap();
         let usage = db.session_usage(session, &Default::default()).unwrap();
         assert_eq!(
             usage.used, 1234,
@@ -251,7 +252,8 @@ fn actual_overflow_compacts_once_then_returns_the_original_provider_failure() {
         reject_main: true,
     });
     let (mut engine, events) =
-        Engine::start(Config::at(home.join("rune.db"), home, provider.clone()).unwrap()).unwrap();
+        Engine::start(Config::at(home.join("abyssal.db"), home, provider.clone()).unwrap())
+            .unwrap();
     let session = engine
         .open(root.join("project").to_str().unwrap())
         .unwrap()

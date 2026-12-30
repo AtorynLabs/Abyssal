@@ -1,16 +1,16 @@
 //! Format 10 → 11: five limits retired, four made the person's (owner,
 //! 2026-10-11).
 //!
-//! Retired, so a `rune.toml` that names them would be refused (a retired key
+//! Retired, so a `abyssal.toml` that names them would be refused (a retired key
 //! is an unknown key): `tools.max_parallel` (one response's calls are bounded
 //! by `tools.max_actions_per_response` alone), `scan.respect_ignore` and
-//! `scan.hidden` (a search is shown every file, save `.git` and `.rune`),
+//! `scan.hidden` (a search is shown every file, save `.git` and `.abyssal`),
 //! `checkpoint.keep_turns` (undo history is never trimmed) and
 //! `attachments.snapshot_max_size` (an attachment is read from its path and
 //! copied only once it changes). Whatever value the person had set for them
 //! is dropped: the behaviour they chose between is gone.
 //!
-//! Made user-facing — shown in Settings and written to `rune.toml` with their
+//! Made user-facing — shown in Settings and written to `abyssal.toml` with their
 //! defaults: `terminal.max_background_log_size`, `scan.max_entries`,
 //! `scan.max_depth` and `scan.regex_steps`.
 //!

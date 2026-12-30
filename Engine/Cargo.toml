@@ -1,11 +1,11 @@
 [package]
-name    = "runeengine"
+name    = "abyssalengine"
 version.workspace = true
 edition.workspace = true
-description = "Rune — local agentic coding engine (loop, tools, jail, permissions, checkpoints)."
+description = "Abyssal — local agentic coding engine (loop, tools, jail, permissions, checkpoints)."
 
 [lib]
-name = "runeengine"
+name = "abyssalengine"
 path = "src/lib.rs"
 
 [dependencies]
@@ -47,4 +47,4 @@ test-support = []
 [dev-dependencies]
 # The integration tests in `tests/` link this crate as any user would; they
 # reach the fixtures through the feature.
-runeengine = { path = ".", features = ["test-support"] }
+abyssalengine = { path = ".", features = ["test-support"] }

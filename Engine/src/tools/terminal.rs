@@ -112,7 +112,7 @@ impl Tool for TerminalUse {
         if let Some(cmd) = field_opt_str(args, "command") {
             if cmd.contains("@memory/") || cmd.trim() == "@memory" {
                 return Err(Error::invalid(
-                    "`@memory/` is a virtual alias resolved only by Rune's file tools (inspect_file, create_file, patch_file, find_files, search_text), not a shell path in terminal_use.",
+                    "`@memory/` is a virtual alias resolved only by Abyssal's file tools (inspect_file, create_file, patch_file, find_files, search_text), not a shell path in terminal_use.",
                 ));
             }
         }
@@ -140,7 +140,7 @@ impl Tool for TerminalUse {
                 json!({
                     "command": {
                         "type": "string",
-                        "description": "Complete shell script to execute in the shell named in <status>, preserving original newlines and indentation. Each invocation starts in the project directory (cd does not carry over). Do not pass `@memory/` aliases here (those work only in file tools). A leading ! here is plain shell syntax: the manual shell is started only by the person in Rune's composer, so ! does not request it."
+                        "description": "Complete shell script to execute in the shell named in <status>, preserving original newlines and indentation. Each invocation starts in the project directory (cd does not carry over). Do not pass `@memory/` aliases here (those work only in file tools). A leading ! here is plain shell syntax: the manual shell is started only by the person in Abyssal's composer, so ! does not request it."
                     },
                     "run_in_background": {
                         "type": "boolean",
@@ -329,7 +329,7 @@ impl Tool for TerminalUse {
             transcript.push('\n');
         }
         let empty = transcript.trim().is_empty();
-        // Rune speaks only when it has something to say: how the command was
+        // Abyssal speaks only when it has something to say: how the command was
         // stopped or where it went on, or its exit code when the output cannot
         // say it — it is empty, or the command failed. A command that succeeded
         // and printed its result needs no notice (the model reads the result).
@@ -468,7 +468,7 @@ fn execute(
 
     if let Some((task_id, out_file, file)) = log {
         // Watched by pid from here on, never through this handle: a task
-        // outlives the program that started it when Rune upgrades in place.
+        // outlives the program that started it when Abyssal upgrades in place.
         child.into_pid();
         let task = to_background(
             ctx,
@@ -881,7 +881,7 @@ pub fn strip_ansi(input: &str) -> String {
     out
 }
 
-/// What a command keeps of Rune's environment when it does not inherit all of
+/// What a command keeps of Abyssal's environment when it does not inherit all of
 /// it (`terminal.inherit_environment` off): what finds programs and names the
 /// user, the language and the toolchains — and on Windows what every program
 /// needs to start at all (`SystemRoot`: no network without it) and to find

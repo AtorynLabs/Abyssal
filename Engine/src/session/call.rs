@@ -510,7 +510,7 @@ fn run_as(
     // what the model reads, so the answer still lands in this response.
     if st.registry.is_one_shot() {
         return Err(Error::invalid(
-            "one-shot run (`rune -p`): no tools are offered and none can run. Answer the request directly in text, completely, in this response.",
+            "one-shot run (`abyss -p`): no tools are offered and none can run. Answer the request directly in text, completely, in this response.",
         ));
     }
     if args.to_string().len() > crate::limits::MAX_TOOL_ARG_BYTES {

@@ -38,7 +38,7 @@ pub fn discover(
     project: &Path,
 ) -> Result<(Vec<Skill>, Vec<Value>)> {
     let mut roots: Vec<(PathBuf, &str, &str)> = vec![
-        (project.join(".rune/skills"), "rune", "project"),
+        (project.join(".abyssal/skills"), "abyss", "project"),
         (project.join(".agents/skills"), "portable", "project"),
     ];
     if let Some(p) = settings.project(project) {
@@ -56,19 +56,19 @@ pub fn discover(
             "project",
         ));
     }
-    // An isolated Rune home must not discover the real user's skills by accident.
+    // An isolated Abyssal home must not discover the real user's skills by accident.
     let actual_home = crate::platform::home_dir();
     if let Some(user) = actual_home.as_ref().filter(|user| {
         settings
             .portable_user_skills
-            .unwrap_or_else(|| home == user.join(".rune"))
+            .unwrap_or_else(|| home == user.join(".abyssal"))
     }) {
         roots.push((user.join(".agents/skills"), "portable", "user"));
         if settings.external_skills_compatibility {
             roots.push((user.join(".agents/external_skills"), "external", "user"));
         }
     }
-    roots.push((home.join("skills"), "rune", "user"));
+    roots.push((home.join("skills"), "abyss", "user"));
     roots.extend(
         settings
             .skill_roots
@@ -81,7 +81,7 @@ pub fn discover(
             .product_skill_roots
             .iter()
             .cloned()
-            .map(|p| (p, "rune-product", "product")),
+            .map(|p| (p, "abyssal-product", "product")),
     );
     let mut found = Vec::new();
     let mut diagnostics = Vec::new();
@@ -94,11 +94,11 @@ pub fn discover(
     } else {
         match super::product::ensure(home) {
             Ok(root) => {
-                roots.push((root.clone(), "rune-product", "product"));
+                roots.push((root.clone(), "abyssal-product", "product"));
                 Some(root.join(super::product::NAME))
             }
             Err(error) => {
-                diagnostics.push(json!({"source":"rune-product","scope":"product","error":format!("Rune's official help is unavailable now: {error}")}));
+                diagnostics.push(json!({"source":"abyssal-product","scope":"product","error":format!("Abyssal's official help is unavailable now: {error}")}));
                 None
             }
         }
@@ -438,7 +438,7 @@ pub fn install(
     );
     std::fs::create_dir_all(destination_root)?;
     let destination_root = crate::platform::canonical(destination_root)?;
-    let staging = destination_root.join(format!(".RuneInstall{nonce}"));
+    let staging = destination_root.join(format!(".AbyssalInstall{nonce}"));
     std::fs::create_dir(&staging)?;
     let result = (|| {
         let source = crate::platform::canonical(source)?;
@@ -530,7 +530,7 @@ pub fn install(
         let (meta, _) = metadata(&package.join("SKILL.md"), settings.max_skill_bytes, true)?;
         if meta.name == super::product::NAME {
             return Err(Error::invalid(format!(
-                "{} is the name of Rune's official help, which comes with Rune; give the skill another name",
+                "{} is the name of Abyssal's official help, which comes with Abyssal; give the skill another name",
                 super::product::NAME
             )));
         }
@@ -559,7 +559,7 @@ pub fn install(
             std::fs::create_dir_all(output.parent().expect("package parent"))?;
             crate::settings::secrets::atomic_write(&output, bytes)?;
         }
-        let backup = destination_root.join(format!(".RuneBackup{nonce}"));
+        let backup = destination_root.join(format!(".AbyssalBackup{nonce}"));
         if update {
             std::fs::rename(&target, &backup)?;
         }
@@ -592,8 +592,8 @@ mod mention_tests {
     #[test]
     fn mention_parser_reads_only_complete_at_names() {
         assert_eq!(
-            mentions("@demo please @rune-sub-agents and @demo again"),
-            vec!["demo".to_string(), "rune-sub-agents".to_string()]
+            mentions("@demo please @abyssal-sub-agents and @demo again"),
+            vec!["demo".to_string(), "abyssal-sub-agents".to_string()]
         );
         assert!(mentions("email a@demo.com").is_empty());
         assert!(mentions("@Demo @ @-bad").is_empty());

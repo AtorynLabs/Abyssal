@@ -115,8 +115,8 @@ mod tests {
     use crate::settings::configuration::{Configuration, FILE};
 
     fn home(name: &str, contents: Option<&str>) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join("rune-test").join(format!(
-            "runecfg-{}-{}",
+        let dir = std::env::temp_dir().join("abyssal-test").join(format!(
+            "abyssalcfg-{}-{}",
             std::process::id(),
             name
         ));

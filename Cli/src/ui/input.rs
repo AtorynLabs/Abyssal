@@ -18,7 +18,7 @@
 //! # The mouse, and the trade it costs
 //!
 //! A program that turns on mouse reporting owns button one, so native terminal
-//! selection cannot coexist with clickable steps. Rune replaces the part it
+//! selection cannot coexist with clickable steps. Abyssal replaces the part it
 //! takes: button-held motion updates an in-app selection, release copies it,
 //! and release without motion remains a click. OpenCode uses the same guard — a
 //! selected range prevents the mouse-up action under it from firing.
@@ -177,7 +177,7 @@ pub enum Click {
     Press,
     /// Button one came up. Kept distinct so a press is never counted twice.
     Release,
-    /// Button one is held while the pointer moves. Rune uses it for in-app text
+    /// Button one is held while the pointer moves. Abyssal uses it for in-app text
     /// selection; a release with no Drag remains an ordinary click target.
     Drag,
     WheelUp,
@@ -198,7 +198,7 @@ fn typed_early() -> &'static std::sync::Mutex<Vec<u8>> {
 /// Hand over what was read before the decoder started.
 pub fn feed(bytes: Vec<u8>) {
     if !bytes.is_empty() {
-        runeengine::panic::lock(typed_early()).extend(bytes);
+        abyssalengine::panic::lock(typed_early()).extend(bytes);
     }
 }
 
@@ -236,10 +236,10 @@ pub fn sent() -> u64 {
 /// and hand it first what was held while nobody had the reader. Returns
 /// which taker it is.
 fn take_reader(tx: Sender<Key>) -> u64 {
-    let mut active = runeengine::panic::lock(&ACTIVE_SENDER);
+    let mut active = abyssalengine::panic::lock(&ACTIVE_SENDER);
     let taker = TAKERS.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1;
     SENT.store(0, std::sync::atomic::Ordering::Release);
-    let held = std::mem::take(&mut *runeengine::panic::lock(&HELD));
+    let held = std::mem::take(&mut *abyssalengine::panic::lock(&HELD));
     *active = Some((tx, taker));
     for key in held {
         deliver(&mut active, key);
@@ -251,10 +251,10 @@ fn take_reader(tx: Sender<Key>) -> u64 {
 /// taken out of `rx` yet is held for the next taker, ahead of anything read
 /// after.
 pub fn release(rx: &std::sync::mpsc::Receiver<Key>) {
-    let mut active = runeengine::panic::lock(&ACTIVE_SENDER);
+    let mut active = abyssalengine::panic::lock(&ACTIVE_SENDER);
     *active = None;
     let unread: Vec<Key> = rx.try_iter().collect();
-    let mut held = runeengine::panic::lock(&HELD);
+    let mut held = abyssalengine::panic::lock(&HELD);
     held.splice(0..0, unread);
 }
 
@@ -264,7 +264,7 @@ pub fn release(rx: &std::sync::mpsc::Receiver<Key>) {
 fn deliver(active: &mut Option<(Sender<Key>, u64)>, key: Key) {
     let typed = is_typed(&key);
     let Some((tx, _)) = active.as_ref() else {
-        runeengine::panic::lock(&HELD).push(key);
+        abyssalengine::panic::lock(&HELD).push(key);
         return;
     };
     match tx.send(key) {
@@ -275,7 +275,7 @@ fn deliver(active: &mut Option<(Sender<Key>, u64)>, key: Key) {
         }
         Err(std::sync::mpsc::SendError(key)) => {
             *active = None;
-            runeengine::panic::lock(&HELD).push(key);
+            abyssalengine::panic::lock(&HELD).push(key);
         }
     }
 }
@@ -301,10 +301,10 @@ static GATE: std::sync::Mutex<Gate> = std::sync::Mutex::new(Gate {
 static GATE_MOVED: std::sync::Condvar = std::sync::Condvar::new();
 
 /// What wakes the reader out of its wait for stdin (`platform::InputWaker`).
-fn wake() -> Option<&'static runeengine::platform::InputWaker> {
-    static WAKE: std::sync::OnceLock<Option<runeengine::platform::InputWaker>> =
+fn wake() -> Option<&'static abyssalengine::platform::InputWaker> {
+    static WAKE: std::sync::OnceLock<Option<abyssalengine::platform::InputWaker>> =
         std::sync::OnceLock::new();
-    WAKE.get_or_init(|| runeengine::platform::InputWaker::new().ok())
+    WAKE.get_or_init(|| abyssalengine::platform::InputWaker::new().ok())
         .as_ref()
 }
 
@@ -315,7 +315,7 @@ pub struct Parked(());
 
 impl Drop for Parked {
     fn drop(&mut self) {
-        runeengine::panic::lock(&GATE).park = false;
+        abyssalengine::panic::lock(&GATE).park = false;
         GATE_MOVED.notify_all();
     }
 }
@@ -327,10 +327,10 @@ impl Drop for Parked {
 /// window: compare [`sent`] with what the window applied.
 pub fn park(within: std::time::Duration) -> Option<Parked> {
     let waker = wake()?;
-    runeengine::panic::lock(&GATE).park = true;
+    abyssalengine::panic::lock(&GATE).park = true;
     waker.wake();
     let deadline = std::time::Instant::now() + within;
-    let mut gate = runeengine::panic::lock(&GATE);
+    let mut gate = abyssalengine::panic::lock(&GATE);
     while !gate.parked {
         let left = deadline.saturating_duration_since(std::time::Instant::now());
         if left.is_zero() {
@@ -350,12 +350,12 @@ pub fn park(within: std::time::Duration) -> Option<Parked> {
 /// Wait until stdin has bytes or the window wakes the reader. `true` when
 /// stdin can be read.
 fn wait_for_input() -> bool {
-    runeengine::platform::wait_stdin(None, wake())
+    abyssalengine::platform::wait_stdin(None, wake())
 }
 
 /// Stop here while the window asks, unless half a key is held (`pending`).
 fn honour_gate(pending: &[u8]) {
-    let mut gate = runeengine::panic::lock(&GATE);
+    let mut gate = abyssalengine::panic::lock(&GATE);
     if !gate.park || !pending.is_empty() {
         return;
     }
@@ -370,7 +370,7 @@ fn honour_gate(pending: &[u8]) {
 }
 
 fn send(key: Key) {
-    deliver(&mut runeengine::panic::lock(&ACTIVE_SENDER), key);
+    deliver(&mut abyssalengine::panic::lock(&ACTIVE_SENDER), key);
 }
 
 /// Read stdin forever, decoding as it goes.
@@ -519,12 +519,20 @@ impl PasteBurst {
     }
 }
 
+static READER_STARTED: AtomicBool = AtomicBool::new(false);
+
+pub fn reader_started() -> bool {
+    READER_STARTED.load(Ordering::Acquire)
+}
+
 pub fn spawn(tx: Sender<Key>) {
     take_reader(tx);
     SPAWN_ONCE.call_once(|| {
+        READER_STARTED.store(true, Ordering::Release);
         std::thread::spawn(move || {
             let mut buf = [0u8; 4096];
-            let mut pending: Vec<u8> = std::mem::take(&mut *runeengine::panic::lock(typed_early()));
+            let mut pending: Vec<u8> =
+                std::mem::take(&mut *abyssalengine::panic::lock(typed_early()));
             let mut burst = PasteBurst::default();
             loop {
                 // A lone `ESC` is the start of every arrow key and also a key in
@@ -573,7 +581,7 @@ pub fn spawn(tx: Sender<Key>) {
                 // The window may have asked to stop while this waited.
                 honour_gate(&pending);
                 // Stdin was just reported readable: this read does not wait.
-                match runeengine::platform::read_stdin(&mut buf) {
+                match abyssalengine::platform::read_stdin(&mut buf) {
                     Ok(0) => break,
                     Ok(n) => {
                         let now = std::time::Instant::now();
@@ -645,7 +653,7 @@ pub fn spawn(tx: Sender<Key>) {
 /// stopped talking and whatever is pending is all there is.
 fn waiting(ms: i32) -> bool {
     let ms = u64::try_from(ms).unwrap_or(0);
-    runeengine::platform::wait_stdin(Some(std::time::Duration::from_millis(ms)), None)
+    abyssalengine::platform::wait_stdin(Some(std::time::Duration::from_millis(ms)), None)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -1079,7 +1087,7 @@ fn encoded_key(code: u32, flags: u8) -> Option<Key> {
 /// One SGR mouse report: `<button;col;row` and whether it was a press.
 ///
 /// Only button one and the wheel are returned. Motion with button one held is
-/// Rune's text selection; motion without a held button remains ignored.
+/// Abyssal's text selection; motion without a held button remains ignored.
 fn sgr_mouse(params: &str, press: bool) -> Option<Mouse> {
     let rest = params.strip_prefix('<')?;
     let mut parts = rest.split(';');
@@ -1568,7 +1576,7 @@ mod tests {
         assert!(matches!(decode(b"\x1b[1"), Decoded::Need));
     }
 
-    /// The owner's window opened from `rune -session` never took 0.3.8 over:
+    /// The owner's window opened from `abyss -session` never took 0.3.8 over:
     /// the keys the picker was handed counted toward the window's total, so
     /// "every key read was applied" never held. Each taker counts from zero.
     #[test]

@@ -62,7 +62,7 @@ pub fn render(app: &App, width: usize) -> Sink {
         Panel::Capabilities => {
             out.append(&title(
                 "CAPABILITIES",
-                "Skills and MCP connections available to Rune",
+                "Skills and MCP connections available to Abyssal",
                 width,
             ));
             let data = &app.capability_view;
@@ -417,7 +417,7 @@ fn sub_agents_document(app: &App, width: usize) -> super::panel_view::Document {
                 &format!("{} · {} · {}", sa.model, sa.mode, sa.status),
                 width,
             );
-            let now_ms = runeengine::store::now_ms();
+            let now_ms = abyssalengine::store::now_ms();
             let elapsed_s =
                 ((sa.finished_at.unwrap_or(now_ms) - sa.started_at).max(0) / 1000) as u64;
             let cost_str = sa
@@ -584,7 +584,7 @@ fn sub_agents_document(app: &App, width: usize) -> super::panel_view::Document {
     doc.append_sink("header", out);
 
     let selected = app.panel_row.min(app.sub_agents.len() - 1);
-    let now_ms = runeengine::store::now_ms();
+    let now_ms = abyssalengine::store::now_ms();
     for (i, sa) in app.sub_agents.iter().enumerate() {
         let is_sel = i == selected;
         let mark = if is_sel {
@@ -905,7 +905,7 @@ fn help(app: &App, width: usize) -> Sink {
 /// Give a panel the key, and say whether it wanted it.
 ///
 /// The lines the log panel shows: every line at or above the chosen level.
-fn shown_logs(app: &App) -> Vec<&runeengine::proto::LogEntry> {
+fn shown_logs(app: &App) -> Vec<&abyssalengine::proto::LogEntry> {
     app.logs
         .iter()
         .filter(|entry| entry.level >= app.log_floor)
@@ -913,7 +913,7 @@ fn shown_logs(app: &App) -> Vec<&runeengine::proto::LogEntry> {
 }
 
 /// `/context`: what the model holds beside the conversation — the system prompt,
-/// the tools declared, every message Rune wrote into the session, the summary of
+/// the tools declared, every message Abyssal wrote into the session, the summary of
 /// a compressed past and the values in `<status>` — exactly as the engine says
 /// it was sent, so a person can read what the model reads.
 fn context_document(app: &App, width: usize) -> super::panel_view::Document {
@@ -1002,7 +1002,10 @@ fn context_document(app: &App, width: usize) -> super::panel_view::Document {
     context_section(
         &mut doc,
         "messages",
-        &format!("MESSAGES RUNE WROTE INTO THIS SESSION · {}", messages.len()),
+        &format!(
+            "MESSAGES ABYSSAL WROTE INTO THIS SESSION · {}",
+            messages.len()
+        ),
         width,
     );
     if messages.is_empty() {
@@ -1136,7 +1139,7 @@ fn context_text(doc: &mut super::panel_view::Document, key: &str, text: &str, wi
 /// line is its time to the second, its level, what it is about, and one
 /// sentence; `enter` opens what the sentence was built from.
 fn logs_document(app: &App, width: usize) -> super::panel_view::Document {
-    use runeengine::proto::LogLevel;
+    use abyssalengine::proto::LogLevel;
     // Newest last, and a reader at the end stays at the end: a log that grows
     // under someone reading its tail must carry them with it, not scroll the
     // newest row out from under the chevron (owner, 2026-12-01).
@@ -1253,7 +1256,7 @@ fn logs_document(app: &App, width: usize) -> super::panel_view::Document {
             if let Some(detail) = &entry.detail {
                 if let Some(raw) = detail["raw"].as_str().filter(|s| !s.trim().is_empty()) {
                     // The verbatim upstream body, wire frame, or provider usage
-                    // object. Nothing Rune built is printed as if it came from
+                    // object. Nothing Abyssal built is printed as if it came from
                     // the endpoint (owner, 2026-12-01).
                     for line in raw.lines() {
                         for wrapped in ansi::wrap(&ansi::plain(&ansi::tame(line)), text_width) {
@@ -1349,8 +1352,8 @@ struct ShellEntry {
 
 fn default_shell_meta() -> (String, String) {
     let cfg_shell = super::runtime_configuration().text("terminal.shell");
-    let prog = runeengine::tools::terminal::shell(&cfg_shell);
-    let info = runeengine::shell::ShellInfo::new(&prog);
+    let prog = abyssalengine::tools::terminal::shell(&cfg_shell);
+    let info = abyssalengine::shell::ShellInfo::new(&prog);
     (info.title().to_string(), info.prompt().to_string())
 }
 
@@ -1406,7 +1409,7 @@ fn classify_shell_entry(entry: &ShellEntry) -> (&'static str, String, super::ans
         "completed" => match entry.exit_code {
             Some(0) | None => ("done", "done".to_string(), MUTED),
             Some(code)
-                if runeengine::platform::OS != runeengine::platform::Os::Windows
+                if abyssalengine::platform::OS != abyssalengine::platform::Os::Windows
                     && matches!(code, 129 | 130 | 137 | 143) =>
             {
                 ("killed", "killed".to_string(), WARN)
@@ -1494,7 +1497,7 @@ fn shells_document(app: &App, width: usize) -> super::panel_view::Document {
     }
 
     let selected = app.panel_row.min(entries.len() - 1);
-    let now_ms = runeengine::store::now_ms();
+    let now_ms = abyssalengine::store::now_ms();
 
     let prepared: Vec<(String, super::ansi::Ink, String, String)> = entries
         .iter()
@@ -1576,7 +1579,7 @@ fn shells_document(app: &App, width: usize) -> super::panel_view::Document {
             let prompt_prefix = format!("{} ", entry.prompt);
             let prompt_w = ansi::width(&prompt_prefix);
             let syntax =
-                runeengine::shell::ShellInfo::new(std::path::Path::new(&entry.shell)).syntax();
+                abyssalengine::shell::ShellInfo::new(std::path::Path::new(&entry.shell)).syntax();
 
             let mut max_content_w = ansi::width(&entry.shell) + 6;
             for line in entry.command.lines() {
@@ -2251,13 +2254,15 @@ mod tests {
             text(render(&app, 80).lines)
         };
         let installed = shown(
-            json!({"installed":"/home/me/.rune/skills/team-style","scope":"user","replaced":false}),
+            json!({"installed":"/home/me/.abyssal/skills/team-style","scope":"user","replaced":false}),
         );
-        assert!(installed.contains("Installed for every project: /home/me/.rune/skills/team-style"));
+        assert!(
+            installed.contains("Installed for every project: /home/me/.abyssal/skills/team-style")
+        );
         let updated = shown(
-            json!({"installed":"/work/.rune/skills/team-style","scope":"project","replaced":true}),
+            json!({"installed":"/work/.abyssal/skills/team-style","scope":"project","replaced":true}),
         );
-        assert!(updated.contains("Updated in this project: /work/.rune/skills/team-style"));
+        assert!(updated.contains("Updated in this project: /work/.abyssal/skills/team-style"));
         for skill in [&installed, &updated] {
             assert!(
                 !skill.contains("Approve") && !skill.contains("Saved"),
@@ -2369,11 +2374,11 @@ mod tests {
 
     fn entry(
         at: i64,
-        level: runeengine::proto::LogLevel,
+        level: abyssalengine::proto::LogLevel,
         source: &str,
         message: &str,
-    ) -> runeengine::proto::LogEntry {
-        runeengine::proto::LogEntry {
+    ) -> abyssalengine::proto::LogEntry {
+        abyssalengine::proto::LogEntry {
             at,
             level,
             source: source.into(),
@@ -2390,7 +2395,7 @@ mod tests {
     /// opens under it.
     #[test]
     fn the_log_panel_lists_time_level_source_and_message() {
-        use runeengine::proto::LogLevel;
+        use abyssalengine::proto::LogLevel;
         let mut app = configured();
         app.logs = vec![
             entry(
@@ -2436,11 +2441,11 @@ mod tests {
     }
 
     /// A line built from text — the context the model was given — opens to
-    /// that text as text, line by line; the numbers Rune counted beside it are
+    /// that text as text, line by line; the numbers Abyssal counted beside it are
     /// not a provider payload and are not printed as one.
     #[test]
     fn a_log_line_built_from_text_opens_to_the_text_without_invented_json() {
-        use runeengine::proto::LogLevel;
+        use abyssalengine::proto::LogLevel;
         let mut app = configured();
         let mut line = entry(0, LogLevel::Info, "context", "Opening context sent: 51 B.");
         line.detail = Some(serde_json::json!({
@@ -2464,12 +2469,12 @@ mod tests {
         assert!(!open.contains("\"text\""), "{open}");
     }
 
-    /// Detail with neither `raw` nor `text` is Rune's own numbers. It used to
+    /// Detail with neither `raw` nor `text` is Abyssal's own numbers. It used to
     /// be pretty-printed under the line as a JSON block, which read as if the
     /// endpoint had sent it (owner, 2026-12-01).
     #[test]
-    fn a_log_line_does_not_print_a_rune_made_detail_object() {
-        use runeengine::proto::LogLevel;
+    fn a_log_line_does_not_print_a_abyssal_made_detail_object() {
+        use abyssalengine::proto::LogLevel;
         let mut app = configured();
         let mut line = entry(0, LogLevel::Info, "usage", "agent request: 10 tokens in.");
         line.detail = Some(serde_json::json!({
@@ -2486,14 +2491,14 @@ mod tests {
     }
 
     /// `/context` shows what the model holds: the system prompt, every tool, the
-    /// messages Rune wrote into the session with their kind and turn, the summary
+    /// messages Abyssal wrote into the session with their kind and turn, the summary
     /// of a compressed past, and the status now.
     #[test]
     fn the_context_panel_shows_what_the_model_holds() {
         let mut app = configured();
         app.panel = Panel::Context;
         app.context_view = serde_json::json!({
-            "system": "<instruction>\nYou are Rune.\n</instruction>",
+            "system": "<instruction>\nYou are Abyssal.\n</instruction>",
             "tools": [{
                 "name": "terminal_use",
                 "description": "Run a command.",
@@ -2513,11 +2518,11 @@ mod tests {
         for must in [
             "CONTEXT",
             "SYSTEM PROMPT",
-            "You are Rune.",
+            "You are Abyssal.",
             "TOOLS · 1 declared",
             "terminal_use",
             "arguments: action, command, path?",
-            "MESSAGES RUNE WROTE INTO THIS SESSION · 2",
+            "MESSAGES ABYSSAL WROTE INTO THIS SESSION · 2",
             "session",
             "turn 4",
             "mode: full (was ask)",
@@ -2534,7 +2539,7 @@ mod tests {
 
     #[test]
     fn the_log_panel_can_show_only_warnings_and_errors() {
-        use runeengine::proto::LogLevel;
+        use abyssalengine::proto::LogLevel;
         let mut app = configured();
         app.logs = vec![
             entry(0, LogLevel::Info, "usage", "agent request: 10 tokens in."),
@@ -2565,7 +2570,7 @@ mod tests {
                 "pid": 432,
                 "command": "npm run dev",
                 "out_file": "/tmp/bg_run1.txt",
-                "started_at": runeengine::store::now_ms() - 5000,
+                "started_at": abyssalengine::store::now_ms() - 5000,
                 "finished_at": null,
                 "status": "running",
                 "exit_code": null,
@@ -2958,7 +2963,7 @@ mod tests {
     fn drafts_panel_shows_current_input_char_count_and_no_synced_section() {
         let mut app = configured();
         app.panel = Panel::Drafts;
-        app.input = "hello rune".into();
+        app.input = "hello abyss".into();
         let doc = document(&app, 80);
         let rendered: String = doc
             .sink
@@ -2967,13 +2972,13 @@ mod tests {
             .map(|l| ansi::plain(l))
             .collect::<Vec<_>>()
             .join("\n");
-        assert!(rendered.contains("CURRENT INPUT · 10 CHAR"), "{rendered}");
+        assert!(rendered.contains("CURRENT INPUT · 11 CHAR"), "{rendered}");
         assert!(!rendered.contains("SYNCED WORKSPACE DRAFT"), "{rendered}");
     }
 
     #[test]
     fn logs_collapse_to_one_line_and_open_to_raw_upstream_error_without_synthetic_reason_json() {
-        use runeengine::proto::LogLevel;
+        use abyssalengine::proto::LogLevel;
         let mut app = configured();
         let mut retry_entry = entry(
             1_000,
@@ -3024,7 +3029,7 @@ mod tests {
     /// and lets multiple entries stay open at once (owner, 2026-12-01).
     #[test]
     fn logs_keep_theme_chrome_white_messages_and_allow_multiple_open() {
-        use runeengine::proto::LogLevel;
+        use abyssalengine::proto::LogLevel;
         let mut d = super::super::test_driver("logs-multi-open");
         let mut app = configured();
         app.panel = Panel::Logs;
@@ -3081,7 +3086,7 @@ mod tests {
     /// out from under the chevron. A reader who scrolled up keeps their place.
     #[test]
     fn the_log_panel_follows_the_newest_row_only_while_the_reader_is_at_the_end() {
-        use runeengine::proto::LogLevel;
+        use abyssalengine::proto::LogLevel;
         let mut app = configured();
         app.panel = Panel::Logs;
         app.logs = (0..40)
@@ -3132,7 +3137,7 @@ mod tests {
     /// them walk the selection back to the very bottom before it moved again.
     #[test]
     fn the_logs_follow_the_end_whatever_row_the_selection_sits_on() {
-        use runeengine::proto::LogLevel;
+        use abyssalengine::proto::LogLevel;
         let mut app = configured();
         app.panel = Panel::Logs;
         app.logs = (0..40)
@@ -3176,7 +3181,7 @@ mod tests {
     /// the whole viewport before the view moves at all.
     #[test]
     fn a_wheel_step_in_the_logs_carries_the_view_at_once() {
-        use runeengine::proto::LogLevel;
+        use abyssalengine::proto::LogLevel;
         let mut d = super::super::test_driver("logs-wheel-centre");
         let mut app = configured();
         app.panel = Panel::Logs;
@@ -3207,7 +3212,7 @@ mod tests {
 
     #[test]
     fn logs_collapsed_wheel_up_stops_pulling_down_and_keeps_anchor_across_drain() {
-        use runeengine::proto::LogLevel;
+        use abyssalengine::proto::LogLevel;
         let mut d = super::super::test_driver("logs-wheel-up-pause");
         let mut app = configured();
         app.panel = Panel::Logs;
@@ -3298,7 +3303,7 @@ mod tests {
         assert!(open_shell.follow_tail);
         assert!(open_shell.from_top);
 
-        let dir = std::env::temp_dir().join(format!("rune-sa-doc-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("abyss-sa-doc-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         let log_path = dir.join("worker.log");
         let log_body = (0..30)
@@ -3308,7 +3313,7 @@ mod tests {
         std::fs::write(&log_path, &log_body).unwrap();
 
         app.panel = Panel::SubAgents;
-        app.sub_agents.push(runeengine::proto::SubAgentSummary {
+        app.sub_agents.push(abyssalengine::proto::SubAgentSummary {
             id: "sa_1".into(),
             name: "worker".into(),
             model: "p:m".into(),
@@ -3366,7 +3371,7 @@ mod tests {
         assert_eq!(app.panel_view.scroll, max_scroll - lines);
 
         app.panel = Panel::Link;
-        app.link_target = Some("file:///tmp/rune-link".into());
+        app.link_target = Some("file:///tmp/abyss-link".into());
         assert!(!key(&mut app, &Key::Enter, &mut d));
         assert!(!key(&mut app, &Key::Char('c'), &mut d));
         assert!(key(&mut app, &Key::Alt('o'), &mut d));

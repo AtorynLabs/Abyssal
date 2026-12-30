@@ -1,4 +1,4 @@
-//! Clarification forms occupy the composer, using Rune's existing ink and editor.
+//! Clarification forms occupy the composer, using Abyssal's existing ink and editor.
 use super::{
     ansi::{self, ACCENT, BOLD, FAINT, MUTED, RESET, REVERSE, TEXT, WARN},
     draw::{self, Hit, Sink},
@@ -6,7 +6,7 @@ use super::{
     App,
 };
 use crate::driver::Driver;
-use runeengine::{
+use abyssalengine::{
     tools::questions::{Question, Reply, Selection, UserAnswer, MAX_CUSTOM_CHARS},
     Command,
 };
@@ -1181,7 +1181,7 @@ pub fn render(state: &mut State, cols: usize, height: usize) -> (Sink, Option<(u
 #[cfg(test)]
 mod tests {
     use super::*;
-    use runeengine::perm::broker::Response;
+    use abyssalengine::perm::broker::Response;
     use serde_json::json;
 
     #[test]
@@ -1190,7 +1190,7 @@ mod tests {
             serde_json::from_str(include_str!("../../tests/Questions.json")).unwrap();
         let mut questions: Vec<Question> =
             serde_json::from_value(form["questions"].clone()).unwrap();
-        runeengine::tools::questions::prepare(&mut questions);
+        abyssalengine::tools::questions::prepare(&mut questions);
         let mut state = State::new("copy".into(), questions);
         let custom = state.questions[0].options.len();
         state.drafts[0].chosen[custom] = true;
@@ -1239,8 +1239,8 @@ mod tests {
         app.cursor = app.input.len();
         let mut questions: Vec<Question> =
             serde_json::from_value(form["questions"].clone()).unwrap();
-        runeengine::tools::questions::prepare(&mut questions);
-        app.on_event(runeengine::Event::QuestionsRequest {
+        abyssalengine::tools::questions::prepare(&mut questions);
+        app.on_event(abyssalengine::Event::QuestionsRequest {
             session: app.session.unwrap(),
             id: "tool1".into(),
             req: "p1".into(),
@@ -1282,12 +1282,12 @@ mod tests {
             app.questions.as_ref().unwrap().answer(0).selected,
             vec!["q0o2"]
         );
-        app.on_event(runeengine::Event::QuestionsResolved {
+        app.on_event(abyssalengine::Event::QuestionsResolved {
             session: app.session.unwrap(),
             req: "wrong".into(),
         });
         assert!(app.questions.is_some());
-        app.on_event(runeengine::Event::QuestionsResolved {
+        app.on_event(abyssalengine::Event::QuestionsResolved {
             session: app.session.unwrap(),
             req: "p1".into(),
         });
@@ -1303,7 +1303,7 @@ mod tests {
             serde_json::from_str(include_str!("../../tests/Questions.json")).unwrap();
         let mut questions: Vec<Question> =
             serde_json::from_value(form["questions"].clone()).unwrap();
-        runeengine::tools::questions::prepare(&mut questions);
+        abyssalengine::tools::questions::prepare(&mut questions);
         let mut state = State::new("p1".into(), questions);
         assert!(!state.complete(0));
         state.key(&Key::Char(' '));
@@ -1419,7 +1419,7 @@ mod tests {
             serde_json::from_str(include_str!("../../tests/Questions.json")).unwrap();
         let mut questions: Vec<Question> =
             serde_json::from_value(form["questions"].clone()).unwrap();
-        runeengine::tools::questions::prepare(&mut questions);
+        abyssalengine::tools::questions::prepare(&mut questions);
         let mut state = State::new("p1".into(), questions);
         for _ in 0..4 {
             state.key(&Key::Tab);
@@ -2102,7 +2102,7 @@ mod tests {
             serde_json::from_str(include_str!("../../tests/Questions.json")).unwrap();
         let mut questions: Vec<Question> =
             serde_json::from_value(form["questions"].clone()).unwrap();
-        runeengine::tools::questions::prepare(&mut questions);
+        abyssalengine::tools::questions::prepare(&mut questions);
         let mut state = State::new("title-nav".into(), questions);
 
         state.key(&Key::Up);
