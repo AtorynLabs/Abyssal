@@ -432,17 +432,37 @@ def main():
             )
             assert "os error 2" not in t, f"raw os error 2 leaked:\n{t}"
 
-            # Active idle rename -> auto-switch without wizard
+            # Active idle rename -> stays on ws_two until next API call, then
+            # shows the permission-styled Workspace moved wizard; Enter switches
+            # and immediately continues without any synthetic Continue prompt.
             # On Windows, set_current_dir holds an OS handle lock on the active CWD.
             if not WINDOWS:
                 os.rename(p2, p3)
-                s.wait_for(lambda t: "ws_three" in t, "active idle session auto-switched to ws_three", timeout=10.0)
+                time.sleep(0.7)
+                s.pump()
+                assert "Workspace moved" not in s.screen.text(), (
+                    f"wizard should wait until API call:\n{s.screen.text()}"
+                )
+                s.write(b"after_move\r")
+                wt = s.wait_for(
+                    lambda t: "Workspace moved" in t and "ws_three" in t and "Switch workspace" in t,
+                    "Workspace moved wizard shown before API call",
+                    timeout=10.0,
+                )
+                assert "Nothing has been switched yet." in wt, wt
+                s.write(b"\r")
+                t = s.wait_for(
+                    lambda t: "ws_three" in t and "OK_ACTIVE_IDLE" in t,
+                    "switched to ws_three and answered after Enter",
+                    timeout=10.0,
+                )
+                assert "os error 2" not in t, t
                 active_name = "ws_three"
             else:
                 active_name = "ws_two"
-            s.write(b"after_move\r")
-            t = s.wait_for(lambda t: "OK_ACTIVE_IDLE" in t, "prompt after active idle rename answered")
-            assert "os error 2" not in t, t
+                s.write(b"after_move\r")
+                t = s.wait_for(lambda t: "OK_ACTIVE_IDLE" in t, "prompt after active idle rename answered")
+                assert "os error 2" not in t, t
 
             # 2. Point 3a: Hold legacy Esc in Settings while AI streams -> exits Settings, AI NOT stopped
             server.push(reply_slow_text("HOLD_SURVIVED_LEGACY", delay_s=2.4, steps=8, tag="START_LEGACY"))

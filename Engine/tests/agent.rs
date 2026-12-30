@@ -2345,16 +2345,13 @@ fn auto_asks_before_a_command_that_nothing_would_confine() {
     });
     wait_for_ack(&h.events, 61);
     let ws_req = loop {
-        match h
+        if let Event::WorkspaceRequest { req, issue, .. } = h
             .events
             .recv_timeout(std::time::Duration::from_secs(10))
             .expect("workspace_request expected before API call on deleted project")
         {
-            Event::WorkspaceRequest { req, issue, .. } => {
-                assert_eq!(issue, runeengine::proto::WorkspaceIssue::Missing);
-                break req;
-            }
-            _ => {}
+            assert_eq!(issue, runeengine::proto::WorkspaceIssue::Missing);
+            break req;
         }
     };
     h.engine.handle(Command::WorkspaceReply {
@@ -2591,22 +2588,19 @@ fn workspace_missing_stop_stays_idle_then_rechecks_on_next_prompt() {
         });
         wait_for_ack(&h.events, prompt_id);
         let req = loop {
-            match h
+            if let Event::WorkspaceRequest {
+                req,
+                issue,
+                detected,
+                ..
+            } = h
                 .events
                 .recv_timeout(std::time::Duration::from_secs(10))
                 .expect("expected WorkspaceRequest::Missing before API call")
             {
-                Event::WorkspaceRequest {
-                    req,
-                    issue,
-                    detected,
-                    ..
-                } => {
-                    assert_eq!(issue, runeengine::proto::WorkspaceIssue::Missing);
-                    assert_eq!(detected, None);
-                    break req;
-                }
-                _ => {}
+                assert_eq!(issue, runeengine::proto::WorkspaceIssue::Missing);
+                assert_eq!(detected, None);
+                break req;
             }
         };
         h.engine.handle(Command::WorkspaceReply {
@@ -2617,16 +2611,13 @@ fn workspace_missing_stop_stays_idle_then_rechecks_on_next_prompt() {
         });
         wait_for_ack(&h.events, reply_id);
         loop {
-            match h
+            if let Event::Done { stop, .. } = h
                 .events
                 .recv_timeout(std::time::Duration::from_secs(10))
                 .expect("expected Done::Cancelled after Stop")
             {
-                Event::Done { stop, .. } => {
-                    assert_eq!(stop, runeengine::proto::StopReason::Cancelled);
-                    break;
-                }
-                _ => {}
+                assert_eq!(stop, runeengine::proto::StopReason::Cancelled);
+                break;
             }
         }
         assert_eq!(
