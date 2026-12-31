@@ -70,10 +70,13 @@ pub enum Cmd {
     Doctor {
         verbose: bool,
     },
-    /// Migrate a verified legacy Rune home (`~/.rune`) non-destructively into Abyssal's home.
+    /// Migrate or non-destructively sync a verified legacy home (e.g. `~/.rune`) into Abyssal's home.
     Migrate {
         from: Option<PathBuf>,
         check: bool,
+        sync: bool,
+        replace_newer: bool,
+        sessions: Option<Vec<i64>>,
         dry_run: bool,
         yes: bool,
         reset: bool,
@@ -333,8 +336,8 @@ TOOLS, CONFIG & DIAGNOSTICS
     abyss -config explain <key>         explain an effective setting
     abyss -config format                expand grouped settings without losing values
     abyss -doctor [-v]                  check keys, sandbox and connectivity (-v for all)
-    abyss -migrate [--from <path>] [--check] [--dry-run] [--yes] [--reset] [--discard] [--json]
-                                        copy legacy Rune data into Abyssal without modifying it
+    abyss -migrate [--from <path>] [--check] [--sync] [--replace-newer] [--sessions <ids>] [--dry-run] [--yes] [--reset] [--discard] [--json]
+                                        copy or safely sync legacy Rune data into Abyssal without modifying it
     abyss -host                         line-delimited JSON, for a GUI frontend
     abyss -version [--check-update]     show version, platform, commit (and update status)
     abyss -help [all]                   compact help, -<command> -h, or full reference
@@ -627,14 +630,54 @@ pub fn parse(argv: &[String]) -> Result<Args, Box<ParseError>> {
         Some("migrate") => {
             let mut from: Option<PathBuf> = None;
             let mut check = false;
+            let mut sync = false;
+            let mut replace_newer = false;
+            let mut sessions: Option<Vec<i64>> = None;
             let mut reset = false;
             let mut discard = false;
             let mut wi = 0;
             while wi < words.len() {
                 match words[wi] {
                     "-check" | "--check" => check = true,
+                    "-sync" | "--sync" => sync = true,
+                    "-replace-newer" | "--replace-newer" => replace_newer = true,
                     "-reset" | "--reset" => reset = true,
                     "-discard" | "--discard" => discard = true,
+                    "-sessions" | "--sessions" => {
+                        let raw = words.get(wi + 1).ok_or_else(|| {
+                            ParseError::simple(
+                                "missing value for --sessions",
+                                "--sessions",
+                                Some("abyss -migrate --sync --sessions 956,987"),
+                                None,
+                                nc,
+                            )
+                        })?;
+                        let mut parsed = Vec::new();
+                        for part in raw.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                            let sid = part.parse::<i64>().map_err(|_| {
+                                ParseError::simple(
+                                    "not a session id",
+                                    part,
+                                    Some("abyss -migrate --sync --sessions 956,987"),
+                                    None,
+                                    nc,
+                                )
+                            })?;
+                            parsed.push(sid);
+                        }
+                        if parsed.is_empty() {
+                            return Err(Box::new(ParseError::simple(
+                                "missing session id",
+                                "--sessions",
+                                Some("abyss -migrate --sync --sessions 956,987"),
+                                None,
+                                nc,
+                            )));
+                        }
+                        sessions = Some(parsed);
+                        wi += 1;
+                    }
                     "-from" | "--from" => {
                         if let Some(next) = words.get(wi + 1) {
                             from = Some(PathBuf::from(next));
@@ -643,7 +686,7 @@ pub fn parse(argv: &[String]) -> Result<Args, Box<ParseError>> {
                             return Err(Box::new(ParseError::simple(
                                 "missing value for --from",
                                 "--from",
-                                Some("abyss -migrate --from <path> [--check|--dry-run|--yes|--reset|--discard]"),
+                                Some("abyss -migrate --from <path> [--check|--sync|--dry-run|--yes|--reset|--discard]"),
                                 None,
                                 nc,
                             )));
@@ -653,7 +696,7 @@ pub fn parse(argv: &[String]) -> Result<Args, Box<ParseError>> {
                         return Err(Box::new(ParseError::simple(
                             "unexpected argument",
                             other,
-                            Some("abyss -migrate [--from <path>] [--check] [--dry-run] [--yes] [--reset] [--discard]"),
+                            Some("abyss -migrate [--from <path>] [--check] [--sync] [--replace-newer] [--sessions <ids>] [--dry-run] [--yes] [--reset] [--discard]"),
                             None,
                             nc,
                         )));
@@ -664,6 +707,9 @@ pub fn parse(argv: &[String]) -> Result<Args, Box<ParseError>> {
             Cmd::Migrate {
                 from,
                 check,
+                sync,
+                replace_newer,
+                sessions,
                 dry_run,
                 yes,
                 reset,
@@ -1486,5 +1532,26 @@ mod tests {
                 words: vec!["status".into()],
             }
         );
+    }
+
+    #[test]
+    fn migrate_sync_flags_and_session_ids_parse() {
+        let a = parse_of("-migrate --sync --replace-newer --sessions 956,987 --dry-run --yes");
+        assert_eq!(
+            a.cmd,
+            Cmd::Migrate {
+                from: None,
+                check: false,
+                sync: true,
+                replace_newer: true,
+                sessions: Some(vec![956, 987]),
+                dry_run: true,
+                yes: true,
+                reset: false,
+                discard: false,
+            }
+        );
+        let bad = parse(&["-migrate", "--sessions", "abc"].map(String::from)).unwrap_err();
+        assert!(bad.plain().contains("not a session id"));
     }
 }

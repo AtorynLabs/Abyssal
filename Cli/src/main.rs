@@ -67,6 +67,9 @@ fn run(args: args::Args) -> Result<bool, String> {
         Cmd::Migrate {
             ref from,
             check,
+            sync,
+            replace_newer,
+            ref sessions,
             dry_run,
             yes,
             reset,
@@ -75,8 +78,19 @@ fn run(args: args::Args) -> Result<bool, String> {
             if ui::cli_ui::is_rich() {
                 ui::theme::init();
             }
-            report::migrate(from.clone(), check, dry_run, yes, reset, discard, args.json)?;
-            return Ok(true);
+            let ok = report::migrate(
+                from.clone(),
+                check,
+                sync,
+                replace_newer,
+                sessions.clone(),
+                dry_run,
+                yes,
+                reset,
+                discard,
+                args.json,
+            )?;
+            return Ok(ok);
         }
         Cmd::Version { check_update } => {
             if ui::cli_ui::is_rich() {

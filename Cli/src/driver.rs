@@ -775,9 +775,48 @@ pub fn workspace(project: Option<std::path::PathBuf>) -> Result<String, String> 
     };
     let path = abyssalengine::platform::canonical(&path)
         .map_err(|e| format!("{}: {e}", path.display()))?;
+    if let Ok(home) = abyssalengine::store::Db::home_dir() {
+        let default_home = abyssalengine::store::identity::default_abyssal_home();
+        check_not_data_home(&path, &home, default_home.as_deref())?;
+    }
     path.into_os_string()
         .into_string()
         .map_err(|_| "that path is not valid UTF-8".to_string())
+}
+
+/// Refuse using Abyssal's own data home (or its subdirectories, or the default
+/// vendor parent `~/.atoryn` / `%LOCALAPPDATA%\Atoryn`) as a coding workspace.
+/// Custom `ABYSSAL_HOME` sibling/parent folders remain allowed.
+fn check_not_data_home(
+    workspace: &std::path::Path,
+    data_home: &std::path::Path,
+    default_home: Option<&std::path::Path>,
+) -> Result<(), String> {
+    let ws = abyssalengine::project::canonical(workspace);
+    let home = abyssalengine::project::canonical(data_home);
+    if ws.starts_with(&home) {
+        return Err(format!(
+            "cannot open `{}` as a workspace because it is inside Abyssal's data home (`{}`). \
+             `cd` into a project directory and run `abyss` there.",
+            ws.display(),
+            home.display()
+        ));
+    }
+    if let Some(def) = default_home.map(abyssalengine::project::canonical) {
+        if home == def {
+            if let Some(vendor_parent) = def.parent() {
+                if ws == vendor_parent {
+                    return Err(format!(
+                        "cannot open `{}` as a workspace because it holds Abyssal's data home (`{}`). \
+                         `cd` into a project directory and run `abyss` there.",
+                        ws.display(),
+                        home.display()
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The folder the terminal is in.
@@ -1210,6 +1249,30 @@ mod tests {
         };
         assert!(d.observe(&accepted));
         assert!(d.inflight.is_empty());
+    }
+
+    #[test]
+    fn workspace_guard_refuses_data_home_and_default_vendor_parent() {
+        let base = std::env::temp_dir().join(format!("abyss-ws-guard-{}", std::process::id()));
+        let vendor = base.join(".atoryn");
+        let default_home = vendor.join("abyssal");
+        let nested = default_home.join("skills");
+        let sibling = vendor.join("other-project");
+        let custom_parent = base.join("custom");
+        let custom_home = custom_parent.join("abyssal");
+
+        assert!(check_not_data_home(&default_home, &default_home, Some(&default_home)).is_err());
+        assert!(check_not_data_home(&nested, &default_home, Some(&default_home)).is_err());
+        assert!(check_not_data_home(&vendor, &default_home, Some(&default_home)).is_err());
+        assert!(check_not_data_home(&sibling, &default_home, Some(&default_home)).is_ok());
+
+        // Custom ABYSSAL_HOME protects itself and its subdirs, not its arbitrary parent.
+        assert!(check_not_data_home(&custom_home, &custom_home, Some(&default_home)).is_err());
+        assert!(
+            check_not_data_home(&custom_home.join("sub"), &custom_home, Some(&default_home))
+                .is_err()
+        );
+        assert!(check_not_data_home(&custom_parent, &custom_home, Some(&default_home)).is_ok());
     }
 
     #[test]

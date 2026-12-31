@@ -323,6 +323,27 @@ fn drain_and_release(rx: &mpsc::Receiver<Key>) {
     input::release(rx);
 }
 
+fn drain_stale_keys(rx: &mpsc::Receiver<Key>, settle: Duration) -> bool {
+    // Drain stale keys typed during the copy phase, including a lone ESC still
+    // sitting in the input reader's disambiguation timeout (`ui.escape_timeout`)
+    // or a bare CR held for `CR_DWELL_MS`. Returning false means stdin closed.
+    let until = Instant::now() + settle;
+    loop {
+        while let Ok(key) = rx.try_recv() {
+            let _ = key;
+        }
+        let remaining = until.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return true;
+        }
+        match rx.recv_timeout(remaining) {
+            Ok(_) => {}
+            Err(mpsc::RecvTimeoutError::Timeout) => return true,
+            Err(mpsc::RecvTimeoutError::Disconnected) => return false,
+        }
+    }
+}
+
 fn wait_for_key_on_screen(
     rx: &mpsc::Receiver<Key>,
     term_guard: &term::Term,
@@ -330,10 +351,17 @@ fn wait_for_key_on_screen(
     lines: &[String],
 ) -> bool {
     // Returns true on Enter (continue into Abyssal), false on Esc/Ctrl+C/q.
+    let settle_ms = super::runtime_configuration()
+        .number("ui.escape_timeout")
+        .saturating_add(60)
+        .max(110);
+    // Settle & drain stale copy-phase keys BEFORE revealing "enter open Abyssal"
+    // so both fast automated input and real users never lose a fresh keypress.
+    if !drain_stale_keys(rx, Duration::from_millis(settle_ms)) {
+        return true;
+    }
     let (mut rows, mut cols) = term_guard.size();
     writer.paint_centered(lines, rows as usize, cols as usize);
-    // Flush any stale keys typed during the copy phase.
-    while rx.try_recv().is_ok() {}
     loop {
         match rx.recv_timeout(Duration::from_millis(80)) {
             Ok(Key::Enter) => return true,
@@ -1220,6 +1248,8 @@ impl ProgressModel {
 }
 
 /// Run migration directly with live centered progress (used by `abyss -migrate --yes`).
+/// On `Err((message, already_printed))`, `already_printed == true` means the
+/// themed error block has already been written to stderr.
 pub fn run_with_progress(
     src: &Path,
     dst: &Path,
@@ -1227,7 +1257,7 @@ pub fn run_with_progress(
     dry_run: bool,
     resume: bool,
     force_json: bool,
-) -> Result<MigrationReport, String> {
+) -> Result<MigrationReport, (String, bool)> {
     abyssalengine::platform::install_shutdown_signal();
     if force_json || !cli_ui::is_rich() {
         let cancel = Arc::new(AtomicBool::new(false));
@@ -1239,9 +1269,12 @@ pub fn run_with_progress(
             &cancel,
             &mut |_| {},
         )
-        .map_err(|e| match e {
-            Error::Cancelled => "migration paused safely; re-run to resume".into(),
-            other => other.to_string(),
+        .map_err(|e| {
+            let msg = match e {
+                Error::Cancelled => "migration paused safely; re-run to resume".into(),
+                other => other.to_string(),
+            };
+            (msg, false)
         });
     }
     theme::init();
@@ -1264,10 +1297,10 @@ pub fn run_with_progress(
     if matches!(&result, Err(e) if e == PAUSED_MARKER) {
         let saved = identity::inspect_staging(dst, Some(src));
         print_paused_notice(saved.as_ref());
-        return Err("migration paused safely; re-run to resume".into());
+        return Err(("migration paused safely; re-run to resume".into(), true));
     }
     print_scrollback_receipt(&final_lines, &result, elapsed);
-    result
+    result.map_err(|err| (err, true))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1476,16 +1509,29 @@ fn format_scrollback_receipt(
             out.push('\n');
             out.push_str(&format_receipt(rep, elapsed));
         }
-        Err(_) => {
+        Err(err) => {
+            let lower = err.to_ascii_lowercase();
+            let more = if lower.contains("already contains abyssal data") {
+                Some("Compare or merge safely with: abyss -migrate --check")
+            } else if lower.contains("still active") {
+                Some("Close the active process and retry: abyss -migrate")
+            } else if lower.contains("foreign directory")
+                || lower.contains("does not look like")
+                || lower.contains("must be separate")
+            {
+                None
+            } else {
+                Some("Retry anytime with: abyss -migrate")
+            };
             out.push('\n');
             out.push_str(&cli_ui::error_block(
                 "migration failed",
-                "",
+                err,
                 &[],
                 None,
                 None,
                 Some(("Safety", "Your original Rune folder was not modified.")),
-                Some("Retry anytime with: abyss -migrate"),
+                more,
                 true,
             ));
         }
@@ -1591,6 +1637,7 @@ mod tests {
         let info = MigrationCheck {
             source: PathBuf::from("/home/user/.rune"),
             destination: PathBuf::from("/home/user/.atoryn/abyssal"),
+            legacy_profile: "rune".into(),
             legacy_valid: true,
             destination_initialized: false,
             destination_empty_skeleton: false,
@@ -1600,6 +1647,9 @@ mod tests {
             has_config: true,
             has_vault: true,
             has_browser_profiles: true,
+            source_locks: None,
+            destination_locks: None,
+            diff: None,
             incomplete_migration: None,
         };
         let state = LegacyBannerState {
@@ -1768,5 +1818,50 @@ mod tests {
         let receipt = ansi::plain(&format_receipt(&rep, 5.0));
         assert!(receipt.starts_with("Summary\n"));
         assert!(!receipt.contains("────────"));
+    }
+
+    #[test]
+    fn failure_receipt_shows_real_cause_and_contextual_hint() {
+        let already = ansi::plain(&format_scrollback_receipt(
+            &[],
+            &Err("destination `/home/u/.atoryn/abyssal` already contains Abyssal data".into()),
+            0.2,
+        ));
+        assert!(
+            already.contains("already contains Abyssal data"),
+            "{already}"
+        );
+        assert!(already.contains("abyss -migrate --check"), "{already}");
+        assert!(!already.contains("Retry anytime"), "{already}");
+
+        let foreign = ansi::plain(&format_scrollback_receipt(
+            &[],
+            &Err("refusing to migrate into foreign directory `/tmp/x`".into()),
+            0.1,
+        ));
+        assert!(foreign.contains("foreign directory"), "{foreign}");
+        assert!(!foreign.contains("Retry anytime"), "{foreign}");
+
+        let locked = ansi::plain(&format_scrollback_receipt(
+            &[],
+            &Err("legacy Rune is still active (session #956)".into()),
+            0.1,
+        ));
+        assert!(locked.contains("#956"), "{locked}");
+        assert!(locked.contains("Close the active process"), "{locked}");
+    }
+
+    #[test]
+    fn drain_stale_keys_consumes_late_escape_before_returning() {
+        let (tx, rx) = mpsc::channel();
+        let sender = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(30));
+            let _ = tx.send(Key::Esc);
+            std::thread::sleep(Duration::from_millis(120));
+            let _ = tx.send(Key::Enter);
+        });
+        assert!(drain_stale_keys(&rx, Duration::from_millis(80)));
+        assert_eq!(rx.recv_timeout(Duration::from_millis(200)), Ok(Key::Enter));
+        sender.join().unwrap();
     }
 }

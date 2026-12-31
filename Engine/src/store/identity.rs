@@ -32,7 +32,6 @@ pub const DISMISSED_MARKER_FILE: &str = ".legacy-migration-dismissed";
 pub const STAGING_JOURNAL_FILE: &str = "migration-state.json";
 pub const VENDOR: &str = "com.atoryn.studio";
 pub const PRODUCT: &str = "abyssal";
-pub const LEGACY_PRODUCT: &str = "rune";
 pub const HOME_SCHEMA: &str = "abyssal-home-v1";
 
 /// SQLite `PRAGMA application_id` for `abyssal.db` (`"ABYS"`).
@@ -42,9 +41,50 @@ pub const DB_FILE: &str = "abyssal.db";
 pub const CONFIG_FILE: &str = "abyssal.toml";
 pub const PROJECT_DIR: &str = ".abyssal";
 
-pub const LEGACY_DB_FILE: &str = "rune.db";
-pub const LEGACY_CONFIG_FILE: &str = "rune.toml";
-pub const LEGACY_PROJECT_DIR: &str = ".rune";
+/// Declarative descriptor for a prior product identity.
+///
+/// Adding a future rebrand requires adding one entry to [`LEGACY_PROFILES`]
+/// instead of scattering hardcoded names across migration, lock checks, diffing,
+/// sync, and credential decryption.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LegacyProfile {
+    pub id: &'static str,
+    pub display_name: &'static str,
+    pub home_env: &'static str,
+    pub dot_dir: &'static str,
+    pub db_file: &'static str,
+    pub config_file: &'static str,
+    pub project_dir: &'static str,
+    pub profile_prefix: &'static str,
+    pub vault_aad: &'static [u8],
+    /// Expected SQLite `PRAGMA application_id` (`0` = unstamped legacy builds).
+    pub app_id: i32,
+}
+
+pub const RUNE_PROFILE: LegacyProfile = LegacyProfile {
+    id: "rune",
+    display_name: "Rune",
+    home_env: "RUNE_HOME",
+    dot_dir: ".rune",
+    db_file: "rune.db",
+    config_file: "rune.toml",
+    project_dir: ".rune",
+    profile_prefix: "rune-",
+    vault_aad: b"rune-secret",
+    app_id: 0,
+};
+
+/// Ordered list of known legacy identities (most recent predecessor first).
+pub const LEGACY_PROFILES: &[LegacyProfile] = &[RUNE_PROFILE];
+
+pub fn primary_legacy_profile() -> &'static LegacyProfile {
+    &LEGACY_PROFILES[0]
+}
+
+pub const LEGACY_PRODUCT: &str = RUNE_PROFILE.id;
+pub const LEGACY_DB_FILE: &str = RUNE_PROFILE.db_file;
+pub const LEGACY_CONFIG_FILE: &str = RUNE_PROFILE.config_file;
+pub const LEGACY_PROJECT_DIR: &str = RUNE_PROFILE.project_dir;
 
 const KNOWN_ABYSSAL_ENTRIES: &[&str] = &[
     OWNER_MARKER_FILE,
@@ -138,9 +178,9 @@ pub fn notices_dir() -> Option<PathBuf> {
     }
 }
 
-/// Default legacy Rune home (`$RUNE_HOME` when set, else `~/.rune`).
-pub fn legacy_rune_home() -> Option<PathBuf> {
-    if let Some(val) = std::env::var_os("RUNE_HOME").filter(|v| !v.is_empty()) {
+/// Default legacy home for `profile` (`$<home_env>` when set, else `~/<dot_dir>`).
+pub fn legacy_home_for(profile: &LegacyProfile) -> Option<PathBuf> {
+    if let Some(val) = std::env::var_os(profile.home_env).filter(|v| !v.is_empty()) {
         let p = PathBuf::from(val);
         let abs = if p.is_absolute() {
             p
@@ -149,7 +189,19 @@ pub fn legacy_rune_home() -> Option<PathBuf> {
         };
         return Some(crate::jail::canonical_spelling(&abs));
     }
-    crate::platform::home_dir().map(|h| crate::jail::canonical_spelling(&h.join(".rune")))
+    crate::platform::home_dir().map(|h| crate::jail::canonical_spelling(&h.join(profile.dot_dir)))
+}
+
+/// Default legacy Rune home (`$RUNE_HOME` when set, else `~/.rune`).
+pub fn legacy_rune_home() -> Option<PathBuf> {
+    legacy_home_for(primary_legacy_profile())
+}
+
+/// Match `dir` against [`LEGACY_PROFILES`] using strictly read-only inspection.
+pub fn detect_legacy_profile(dir: &Path) -> Option<&'static LegacyProfile> {
+    LEGACY_PROFILES
+        .iter()
+        .find(|profile| verify_legacy_home(dir, profile))
 }
 
 /// Read `.atoryn-abyssal-owner.json` if present and valid JSON.
@@ -227,14 +279,14 @@ pub fn is_foreign_dir(dir: &Path) -> bool {
     saw_any
 }
 
-/// Strictly read-only fingerprint check verifying `dir` is an Atoryn Studio
-/// Rune home (never an unrelated tool that happens to use `~/.rune`).
-pub fn verify_legacy_rune_home(dir: &Path) -> bool {
+/// Strictly read-only fingerprint check verifying `dir` matches `profile`
+/// (never an unrelated tool that happens to share the dot-directory name).
+pub fn verify_legacy_home(dir: &Path, profile: &LegacyProfile) -> bool {
     if !dir.is_dir() {
         return false;
     }
-    let db_path = dir.join(LEGACY_DB_FILE);
-    if db_path.is_file() && looks_like_rune_sqlite(&db_path) {
+    let db_path = dir.join(profile.db_file);
+    if db_path.is_file() && looks_like_legacy_sqlite(&db_path, profile) {
         return true;
     }
     let marker_path = dir.join("version.json");
@@ -244,7 +296,7 @@ pub fn verify_legacy_rune_home(dir: &Path) -> bool {
             .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
             .is_some_and(|v| v.get("version").and_then(|x| x.as_u64()).is_some());
         if valid_marker
-            && (dir.join(LEGACY_CONFIG_FILE).is_file()
+            && (dir.join(profile.config_file).is_file()
                 || dir.join("secrets.vault").is_file()
                 || dir.join("projects").is_dir()
                 || dir.join("sessions").is_dir())
@@ -255,7 +307,13 @@ pub fn verify_legacy_rune_home(dir: &Path) -> bool {
     false
 }
 
-fn looks_like_rune_sqlite(path: &Path) -> bool {
+/// Strictly read-only fingerprint check verifying `dir` is an Atoryn Studio
+/// Rune home (never an unrelated tool that happens to use `~/.rune`).
+pub fn verify_legacy_rune_home(dir: &Path) -> bool {
+    verify_legacy_home(dir, primary_legacy_profile())
+}
+
+fn looks_like_legacy_sqlite(path: &Path, profile: &LegacyProfile) -> bool {
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     let Ok(conn) = Connection::open_with_flags(path, flags) else {
         return false;
@@ -263,7 +321,7 @@ fn looks_like_rune_sqlite(path: &Path) -> bool {
     let app_id: i32 = conn
         .query_row("PRAGMA application_id", [], |r| r.get(0))
         .unwrap_or(-1);
-    if app_id != 0 && app_id != APP_DB_ID {
+    if app_id != profile.app_id && app_id != 0 && app_id != APP_DB_ID {
         return false;
     }
     let has_sessions: bool = conn
@@ -525,19 +583,39 @@ pub fn load_legacy_transcript_tail(
     session: &LegacySession,
     max_lines: usize,
 ) -> Vec<String> {
-    let key = crate::project::project_key(Path::new(&session.project));
-    let candidates = [
+    let proj_path = Path::new(&session.project);
+    let key = crate::project::project_key(proj_path);
+    let mut candidates = Vec::with_capacity(4);
+    if let Some(folder) = crate::project::find(legacy_home, proj_path) {
+        candidates.push(
+            folder
+                .join("sessions")
+                .join(session.id.to_string())
+                .join("session.jsonl"),
+        );
+    }
+    candidates.push(
+        legacy_home
+            .join("projects")
+            .join(crate::project::folder_name(proj_path))
+            .join("sessions")
+            .join(session.id.to_string())
+            .join("session.jsonl"),
+    );
+    candidates.push(
         legacy_home
             .join("projects")
             .join(&key)
             .join("sessions")
             .join(session.id.to_string())
             .join("session.jsonl"),
+    );
+    candidates.push(
         legacy_home
             .join("sessions")
             .join(session.id.to_string())
             .join("session.jsonl"),
-    ];
+    );
     let Some(path) = candidates.into_iter().find(|p| p.is_file()) else {
         return Vec::new();
     };
@@ -734,10 +812,382 @@ fn sweep_stale_tmps(dir: &Path) {
     }
 }
 
+/// Live OS file locks detected inside a data home's `run/` directory.
+/// Probing never creates `run/` or any lock file, keeping checks strictly read-only.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActiveLocks {
+    pub lifecycle: bool,
+    pub projects: bool,
+    pub drafts: bool,
+    pub schema_migration: bool,
+    pub migration: bool,
+    pub session_ids: Vec<i64>,
+    pub lock_files: Vec<String>,
+}
+
+impl ActiveLocks {
+    pub fn is_busy(&self) -> bool {
+        self.lifecycle
+            || self.projects
+            || self.drafts
+            || self.schema_migration
+            || self.migration
+            || !self.session_ids.is_empty()
+    }
+
+    pub fn has_session(&self, id: i64) -> bool {
+        self.session_ids.binary_search(&id).is_ok()
+    }
+
+    pub fn summary(&self) -> String {
+        let mut parts: Vec<String> = Vec::new();
+        if !self.session_ids.is_empty() {
+            let ids = format_id_list(&self.session_ids, 6);
+            parts.push(if self.session_ids.len() == 1 {
+                format!("session {ids}")
+            } else {
+                format!("sessions {ids}")
+            });
+        }
+        if self.schema_migration {
+            parts.push("schema upgrade".into());
+        }
+        if self.migration {
+            parts.push("migration in progress".into());
+        }
+        if self.lifecycle && self.session_ids.is_empty() {
+            parts.push("active process".into());
+        }
+        if self.projects {
+            parts.push("projects lock".into());
+        }
+        if self.drafts {
+            parts.push("drafts lock".into());
+        }
+        if parts.is_empty() && !self.lock_files.is_empty() {
+            return self.lock_files.join(", ");
+        }
+        parts.join(", ")
+    }
+}
+
+fn format_id_list(ids: &[i64], max_show: usize) -> String {
+    if ids.len() <= max_show {
+        ids.iter()
+            .map(|id| format!("#{id}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    } else {
+        let shown = ids[..max_show]
+            .iter()
+            .map(|id| format!("#{id}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!("{shown} (+{} more)", ids.len() - max_show)
+    }
+}
+
+fn parse_session_lock_id(file_name: &str) -> Option<i64> {
+    let lower = file_name.to_ascii_lowercase();
+    let rest = lower.strip_prefix("session_")?;
+    let stem = rest
+        .strip_suffix(".host.lock")
+        .or_else(|| rest.strip_suffix(".lock"))?;
+    stem.parse::<i64>().ok()
+}
+
+fn is_lock_held_readonly(path: &Path) -> bool {
+    let opened = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)
+        .or_else(|_| std::fs::File::open(path));
+    let Ok(file) = opened else {
+        return false;
+    };
+    matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock))
+}
+
+/// Probe existing OS locks inside `home/run/` without creating or modifying files.
+pub fn detect_active_locks(home: &Path) -> ActiveLocks {
+    let mut out = ActiveLocks::default();
+    let run_dir = home.join("run");
+    let Ok(entries) = std::fs::read_dir(&run_dir) else {
+        return out;
+    };
+    for entry in entries.flatten() {
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if !ft.is_file() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().to_string();
+        if !name.ends_with(".lock") {
+            continue;
+        }
+        if !is_lock_held_readonly(&entry.path()) {
+            continue;
+        }
+        out.lock_files.push(name.clone());
+        match name.as_str() {
+            "SessionLifecycle.lock" => out.lifecycle = true,
+            "Projects.lock" => out.projects = true,
+            "Drafts.lock" => out.drafts = true,
+            "SchemaMigration.lock" => out.schema_migration = true,
+            "Migration.lock" => out.migration = true,
+            _ => {
+                if let Some(sid) = parse_session_lock_id(&name) {
+                    out.session_ids.push(sid);
+                }
+            }
+        }
+    }
+    out.session_ids.sort_unstable();
+    out.session_ids.dedup();
+    out.lock_files.sort();
+    out
+}
+
+/// Per-session divergence entry comparing a legacy source home against Abyssal.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionDiffEntry {
+    pub id: i64,
+    pub project: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_updated_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub destination_updated_at: Option<i64>,
+    #[serde(default)]
+    pub id_collision: bool,
+    #[serde(default)]
+    pub source_active: bool,
+    #[serde(default)]
+    pub destination_active: bool,
+}
+
+/// Read-only divergence summary between a legacy home and an initialized Abyssal home.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MigrationDiff {
+    pub only_in_source: Vec<SessionDiffEntry>,
+    pub only_in_destination: Vec<SessionDiffEntry>,
+    pub newer_in_source: Vec<SessionDiffEntry>,
+    pub newer_in_destination: Vec<SessionDiffEntry>,
+    pub in_sync_count: usize,
+    pub source_locks: ActiveLocks,
+    pub destination_locks: ActiveLocks,
+}
+
+impl MigrationDiff {
+    pub fn has_source_changes(&self) -> bool {
+        !self.only_in_source.is_empty() || !self.newer_in_source.is_empty()
+    }
+}
+
+#[derive(Debug, Clone)]
+struct DbSessionRow {
+    id: i64,
+    project: String,
+    title: String,
+    created_at: i64,
+    updated_at: i64,
+}
+
+fn read_db_sessions(db_path: &Path) -> Result<BTreeMap<i64, DbSessionRow>> {
+    let mut map = BTreeMap::new();
+    if !db_path.is_file() {
+        return Ok(map);
+    }
+    let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let conn = Connection::open_with_flags(db_path, flags)?;
+    let has_sessions: bool = conn
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='sessions'",
+            [],
+            |r| r.get::<_, i64>(0),
+        )
+        .is_ok_and(|c| c > 0);
+    if !has_sessions {
+        return Ok(map);
+    }
+    let mut stmt = conn.prepare(
+        "SELECT id, project, COALESCE(title, ''), created_at, updated_at FROM sessions ORDER BY id ASC",
+    )?;
+    let rows = stmt.query_map([], |r| {
+        Ok(DbSessionRow {
+            id: r.get(0)?,
+            project: r.get(1)?,
+            title: r.get(2)?,
+            created_at: r.get(3)?,
+            updated_at: r.get(4)?,
+        })
+    })?;
+    for row in rows {
+        let r = row?;
+        map.insert(r.id, r);
+    }
+    Ok(map)
+}
+
+/// Strictly read-only diff comparing sessions and live locks between `src` and `dst`.
+pub fn inspect_migration_diff(src: &Path, dst: &Path) -> Result<MigrationDiff> {
+    let profile = detect_legacy_profile(src).unwrap_or_else(primary_legacy_profile);
+    inspect_migration_diff_with_profile(src, dst, profile)
+}
+
+pub fn inspect_migration_diff_with_profile(
+    src: &Path,
+    dst: &Path,
+    profile: &LegacyProfile,
+) -> Result<MigrationDiff> {
+    let src_rows = read_db_sessions(&src.join(profile.db_file))?;
+    let dst_rows = read_db_sessions(&dst.join(DB_FILE))?;
+    let source_locks = detect_active_locks(src);
+    let destination_locks = detect_active_locks(dst);
+
+    let mut diff = MigrationDiff {
+        source_locks: source_locks.clone(),
+        destination_locks: destination_locks.clone(),
+        ..MigrationDiff::default()
+    };
+
+    // Index destination sessions by (project, created_at) so previously remapped
+    // colliding sessions stay idempotent across repeated `--sync` runs.
+    let mut dst_by_origin: BTreeMap<(String, i64), i64> = BTreeMap::new();
+    for (did, d) in &dst_rows {
+        dst_by_origin
+            .entry((d.project.clone(), d.created_at))
+            .or_insert(*did);
+    }
+    let mut matched_dst_ids = std::collections::BTreeSet::new();
+
+    for (id, s) in &src_rows {
+        let src_active = source_locks.has_session(*id);
+        let dst_active = destination_locks.has_session(*id);
+        let logical_match = match dst_rows.get(id) {
+            Some(d) if d.project == s.project && d.created_at == s.created_at => Some((*id, d)),
+            _ => dst_by_origin
+                .get(&(s.project.clone(), s.created_at))
+                .and_then(|did| dst_rows.get(did).map(|d| (*did, d))),
+        };
+        if let Some((did, d)) = logical_match {
+            matched_dst_ids.insert(did);
+            if s.updated_at > d.updated_at {
+                diff.newer_in_source.push(SessionDiffEntry {
+                    id: *id,
+                    project: s.project.clone(),
+                    title: s.title.clone(),
+                    source_updated_at: Some(s.updated_at),
+                    destination_updated_at: Some(d.updated_at),
+                    id_collision: did != *id,
+                    source_active: src_active,
+                    destination_active: destination_locks.has_session(did),
+                });
+            } else if d.updated_at > s.updated_at {
+                diff.newer_in_destination.push(SessionDiffEntry {
+                    id: *id,
+                    project: d.project.clone(),
+                    title: d.title.clone(),
+                    source_updated_at: Some(s.updated_at),
+                    destination_updated_at: Some(d.updated_at),
+                    id_collision: did != *id,
+                    source_active: src_active,
+                    destination_active: destination_locks.has_session(did),
+                });
+            } else {
+                diff.in_sync_count += 1;
+            }
+            continue;
+        }
+        let collides = dst_rows.contains_key(id);
+        diff.only_in_source.push(SessionDiffEntry {
+            id: *id,
+            project: s.project.clone(),
+            title: s.title.clone(),
+            source_updated_at: Some(s.updated_at),
+            destination_updated_at: collides.then(|| dst_rows[id].updated_at),
+            id_collision: collides,
+            source_active: src_active,
+            destination_active: collides && dst_active,
+        });
+    }
+
+    for (id, d) in &dst_rows {
+        if !matched_dst_ids.contains(id) {
+            diff.only_in_destination.push(SessionDiffEntry {
+                id: *id,
+                project: d.project.clone(),
+                title: d.title.clone(),
+                source_updated_at: None,
+                destination_updated_at: Some(d.updated_at),
+                id_collision: src_rows.contains_key(id),
+                source_active: false,
+                destination_active: destination_locks.has_session(*id),
+            });
+        }
+    }
+
+    Ok(diff)
+}
+
+/// Fast read-only 1-line startup notice when legacy storage is still active or
+/// has newer/missing sessions compared to an already-initialized Abyssal home.
+pub fn quick_legacy_notice(src: &Path, dst: &Path) -> Option<String> {
+    let profile = detect_legacy_profile(src)?;
+    let (dst_init, _) = inspect_destination_state(dst);
+    if !dst_init {
+        return None;
+    }
+    let diff = inspect_migration_diff_with_profile(src, dst, profile).ok()?;
+    let active = diff.source_locks.is_busy();
+    let newer_ids: Vec<i64> = diff.newer_in_source.iter().map(|e| e.id).collect();
+    let missing_ids: Vec<i64> = diff.only_in_source.iter().map(|e| e.id).collect();
+    if !active && newer_ids.is_empty() && missing_ids.is_empty() {
+        return None;
+    }
+    let mut parts: Vec<String> = Vec::new();
+    if active {
+        let sum = diff.source_locks.summary();
+        parts.push(format!("is active ({sum})"));
+    }
+    if !newer_ids.is_empty() {
+        let noun = if newer_ids.len() == 1 {
+            "session"
+        } else {
+            "sessions"
+        };
+        parts.push(format!(
+            "has {} newer {noun} ({})",
+            newer_ids.len(),
+            format_id_list(&newer_ids, 3)
+        ));
+    }
+    if !missing_ids.is_empty() {
+        let noun = if missing_ids.len() == 1 {
+            "session"
+        } else {
+            "sessions"
+        };
+        parts.push(format!(
+            "has {} uncopied {noun} ({})",
+            missing_ids.len(),
+            format_id_list(&missing_ids, 3)
+        ));
+    }
+    Some(format!(
+        "Legacy {} {} — run abyss -migrate --check",
+        profile.display_name,
+        parts.join(" and ")
+    ))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MigrationCheck {
     pub source: PathBuf,
     pub destination: PathBuf,
+    #[serde(default)]
+    pub legacy_profile: String,
     pub legacy_valid: bool,
     /// True only when `destination` already holds real Abyssal user data
     /// (sessions, config, or credentials) — NOT merely an empty skeleton
@@ -755,7 +1205,41 @@ pub struct MigrationCheck {
     pub has_vault: bool,
     pub has_browser_profiles: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_locks: Option<ActiveLocks>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub destination_locks: Option<ActiveLocks>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff: Option<MigrationDiff>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub incomplete_migration: Option<StagingInfo>,
+}
+
+/// Options controlling non-destructive per-session sync from a legacy home.
+#[derive(Debug, Clone, Default)]
+pub struct SyncOptions {
+    pub dry_run: bool,
+    /// Optional explicit source session IDs to sync; `None` selects all eligible.
+    pub sessions: Option<Vec<i64>>,
+    /// Allow replacing matching destination sessions when source `updated_at` is newer.
+    pub allow_replace_newer: bool,
+}
+
+/// Outcome report of [`sync_legacy_sessions`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SyncReport {
+    pub source: PathBuf,
+    pub destination: PathBuf,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backup_dir: Option<PathBuf>,
+    pub added_sessions: Vec<(i64, i64)>,
+    pub updated_sessions: Vec<i64>,
+    pub preserved_in_destination: usize,
+    pub skipped_newer_in_dest: Vec<i64>,
+    pub skipped_newer_in_source_unconfirmed: Vec<i64>,
+    pub skipped_locked: Vec<i64>,
+    pub files_copied: usize,
+    pub objects_copied: usize,
+    pub dry_run: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -875,7 +1359,9 @@ fn inspect_destination_state(dst: &Path) -> (bool, bool) {
 }
 
 pub fn check_migration(src: &Path, dst: &Path) -> MigrationCheck {
-    let legacy_valid = verify_legacy_rune_home(src);
+    let detected = detect_legacy_profile(src);
+    let profile = detected.unwrap_or_else(primary_legacy_profile);
+    let legacy_valid = detected.is_some();
     let destination_foreign = is_foreign_dir(dst);
     let (destination_initialized, destination_empty_skeleton) = if destination_foreign {
         (false, false)
@@ -884,23 +1370,44 @@ pub fn check_migration(src: &Path, dst: &Path) -> MigrationCheck {
     };
     let dismissal_marked = is_migration_dismissed(dst);
     let session_count = if legacy_valid {
-        list_legacy_sessions(src).len()
+        read_db_sessions(&src.join(profile.db_file))
+            .map(|m| m.len())
+            .unwrap_or(0)
     } else {
         0
+    };
+    let source_locks = if legacy_valid || src.join("run").is_dir() {
+        Some(detect_active_locks(src))
+    } else {
+        None
+    };
+    let destination_locks = if dst.join("run").is_dir() {
+        Some(detect_active_locks(dst))
+    } else {
+        None
+    };
+    let diff = if legacy_valid && destination_initialized {
+        inspect_migration_diff_with_profile(src, dst, profile).ok()
+    } else {
+        None
     };
     let incomplete_migration = inspect_staging(dst, Some(src));
     MigrationCheck {
         source: src.to_path_buf(),
         destination: dst.to_path_buf(),
+        legacy_profile: profile.id.to_string(),
         legacy_valid,
         destination_initialized,
         destination_empty_skeleton,
         dismissal_marked,
         destination_foreign,
         session_count,
-        has_config: src.join(LEGACY_CONFIG_FILE).is_file(),
+        has_config: src.join(profile.config_file).is_file(),
         has_vault: src.join("secrets.vault").is_file() && src.join("master.key").is_file(),
         has_browser_profiles: src.join("browser-profiles").is_dir(),
+        source_locks,
+        destination_locks,
+        diff,
         incomplete_migration,
     }
 }
@@ -911,13 +1418,13 @@ fn is_same_or_nested(parent: &Path, child: &Path) -> bool {
     c_comps.len() >= p_comps.len() && c_comps[..p_comps.len()] == p_comps[..]
 }
 
-fn should_skip_top_entry(name: &str) -> bool {
+fn should_skip_top_entry(name: &str, profile: &LegacyProfile) -> bool {
     matches!(
         name,
         "run" | "product-skills" | OWNER_MARKER_FILE | DISMISSED_MARKER_FILE | STAGING_JOURNAL_FILE
-    ) || name == LEGACY_DB_FILE
-        || name.starts_with(&format!("{LEGACY_DB_FILE}-"))
-        || name == LEGACY_CONFIG_FILE
+    ) || name == profile.db_file
+        || name.starts_with(&format!("{}-", profile.db_file))
+        || name == profile.config_file
         || name == DB_FILE
         || name.starts_with(&format!("{DB_FILE}-"))
         || name == CONFIG_FILE
@@ -996,7 +1503,7 @@ fn count_tree_files(dir: &Path) -> usize {
     total
 }
 
-fn count_legacy_files_split(src: &Path) -> (usize, usize) {
+fn count_legacy_files_split(src: &Path, profile: &LegacyProfile) -> (usize, usize) {
     let mut non_bp = 0usize;
     let mut bp = 0usize;
     let Ok(entries) = std::fs::read_dir(src) else {
@@ -1005,7 +1512,7 @@ fn count_legacy_files_split(src: &Path) -> (usize, usize) {
     for entry in entries.flatten() {
         let name = entry.file_name();
         let name_str = name.to_string_lossy();
-        if should_skip_top_entry(&name_str) || should_skip_runtime_file(&name_str) {
+        if should_skip_top_entry(&name_str, profile) || should_skip_runtime_file(&name_str) {
             continue;
         }
         let Ok(ft) = entry.file_type() else {
@@ -1110,14 +1617,15 @@ fn copy_tree_resumable(
     Ok(())
 }
 
-fn rewrite_legacy_config_text(text: &str) -> Result<String> {
+fn rewrite_legacy_config_text(text: &str, profile: &LegacyProfile) -> Result<String> {
     // Preserve every comment, key, provider, and user choice verbatim;
-    // update only default `~/.rune` home path references when present.
+    // update only default `~/<dot_dir>` home path references when present.
+    let dot = profile.dot_dir;
     let updated = text
-        .replace("~/.rune/", "~/.atoryn/abyssal/")
-        .replace("\"~/.rune\"", "\"~/.atoryn/abyssal\"")
-        .replace("'~/.rune'", "'~/.atoryn/abyssal'")
-        .replace("$HOME/.rune/", "$HOME/.atoryn/abyssal/");
+        .replace(&format!("~/{dot}/"), "~/.atoryn/abyssal/")
+        .replace(&format!("\"~/{dot}\""), "\"~/.atoryn/abyssal\"")
+        .replace(&format!("'~/{dot}'"), "'~/.atoryn/abyssal'")
+        .replace(&format!("$HOME/{dot}/"), "$HOME/.atoryn/abyssal/");
     // Validate syntax strictly before writing.
     let _: toml_edit::DocumentMut = updated
         .parse()
@@ -1196,11 +1704,13 @@ pub fn migrate_legacy_home_resumable(
     on_progress(MigrationPhase::Scanning);
     let src = crate::jail::canonical_spelling(src);
     let dst = crate::jail::canonical_spelling(dst);
+    let profile = detect_legacy_profile(&src).unwrap_or_else(primary_legacy_profile);
     let check = check_migration(&src, &dst);
     if !check.legacy_valid {
         return Err(Error::invalid(format!(
-            "`{}` does not look like a valid Atoryn Studio Rune data directory",
-            src.display()
+            "`{}` does not look like a valid Atoryn Studio {} data directory",
+            src.display(),
+            profile.display_name
         )));
     }
     if is_same_or_nested(&src, &dst) || is_same_or_nested(&dst, &src) {
@@ -1218,7 +1728,7 @@ pub fn migrate_legacy_home_resumable(
     }
     if check.destination_initialized {
         return Err(Error::invalid(format!(
-            "destination `{}` already contains Abyssal data; refusing to overwrite",
+            "destination `{}` already contains Abyssal data; refusing to overwrite (run `abyss -migrate --check` to compare or `abyss -migrate --sync` to merge safely)",
             dst.display()
         )));
     }
@@ -1228,14 +1738,14 @@ pub fn migrate_legacy_home_resumable(
         if let Ok(entries) = std::fs::read_dir(src.join("browser-profiles")) {
             for e in entries.flatten() {
                 let n = e.file_name().to_string_lossy().to_string();
-                if n.starts_with("rune-") {
+                if n.starts_with(profile.profile_prefix) {
                     renamed += 1;
                 }
             }
         }
         on_progress(MigrationPhase::Done);
         return Ok(MigrationReport {
-            db_migrated: src.join(LEGACY_DB_FILE).is_file(),
+            db_migrated: src.join(profile.db_file).is_file(),
             source: src,
             destination: dst,
             sessions_migrated: check.session_count,
@@ -1247,7 +1757,25 @@ pub fn migrate_legacy_home_resumable(
         });
     }
 
-    let (non_bp_files, bp_files) = count_legacy_files_split(&src);
+    // Refuse mutating migration while source or destination has active OS locks.
+    let src_locks = detect_active_locks(&src);
+    if src_locks.is_busy() {
+        return Err(Error::invalid(format!(
+            "legacy {} is still active ({}); close {} and retry `abyss -migrate` (nothing was modified)",
+            profile.display_name,
+            src_locks.summary(),
+            profile.display_name
+        )));
+    }
+    let dst_locks = detect_active_locks(&dst);
+    if dst_locks.is_busy() {
+        return Err(Error::invalid(format!(
+            "Abyssal is currently active ({}); close Abyssal and retry `abyss -migrate` (nothing was modified)",
+            dst_locks.summary()
+        )));
+    }
+
+    let (non_bp_files, bp_files) = count_legacy_files_split(&src, profile);
     let total_files = non_bp_files + bp_files;
     on_progress(MigrationPhase::Scanned {
         total_files,
@@ -1299,7 +1827,7 @@ pub fn migrate_legacy_home_resumable(
         let name = entry.file_name();
         let name_str = name.to_string_lossy().to_string();
         if name_str == "browser-profiles"
-            || should_skip_top_entry(&name_str)
+            || should_skip_top_entry(&name_str, profile)
             || should_skip_runtime_file(&name_str)
         {
             continue;
@@ -1393,7 +1921,7 @@ pub fn migrate_legacy_home_resumable(
                 continue;
             }
             let bn = bp.file_name().to_string_lossy().to_string();
-            let new_bn = if let Some(rest) = bn.strip_prefix("rune-") {
+            let new_bn = if let Some(rest) = bn.strip_prefix(profile.profile_prefix) {
                 browser_profiles_renamed += 1;
                 format!("abyssal-{rest}")
             } else {
@@ -1442,11 +1970,11 @@ pub fn migrate_legacy_home_resumable(
 
     // Stage 4: Migrate & validate abyssal.toml inside staging.
     let mut config_migrated = false;
-    let src_cfg = src.join(LEGACY_CONFIG_FILE);
+    let src_cfg = src.join(profile.config_file);
     if src_cfg.is_file() {
         on_progress(MigrationPhase::ConfigMigrating);
         let text = std::fs::read_to_string(&src_cfg)?;
-        let rewritten = rewrite_legacy_config_text(&text)?;
+        let rewritten = rewrite_legacy_config_text(&text, profile)?;
         let dst_cfg = staging.join(CONFIG_FILE);
         let tmp = staging.join(format!("{CONFIG_FILE}.{}.tmp", std::process::id()));
         std::fs::write(&tmp, rewritten.as_bytes())?;
@@ -1462,10 +1990,10 @@ pub fn migrate_legacy_home_resumable(
         return Err(Error::Cancelled);
     }
 
-    // Stage 5: Always take a fresh read-only VACUUM INTO backup of rune.db.
+    // Stage 5: Always take a fresh read-only VACUUM INTO backup of legacy DB.
     let mut db_migrated = false;
     let mut sessions_migrated = 0usize;
-    let src_db = src.join(LEGACY_DB_FILE);
+    let src_db = src.join(profile.db_file);
     if src_db.is_file() {
         on_progress(MigrationPhase::DbBackingUp {
             sessions: check.session_count,
@@ -1556,6 +2084,751 @@ pub fn migrate_legacy_home_resumable(
         db_migrated,
         secrets_verified,
         browser_profiles_renamed,
+        dry_run: false,
+    })
+}
+
+const SYNC_CHILD_TABLES: &[&str] = &["checkpoints", "session_files", "token_usage", "promotions"];
+
+fn sync_table_pk_auto(table: &str) -> bool {
+    matches!(table, "checkpoints" | "token_usage")
+}
+
+fn quote_ident(ident: &str) -> String {
+    format!("\"{}\"", ident.replace('"', "\"\""))
+}
+
+fn read_common_columns(src: &Connection, dst: &Connection, table: &str) -> Vec<String> {
+    let src_cols = read_table_columns(src, table);
+    let dst_cols = read_table_columns(dst, table);
+    src_cols
+        .into_iter()
+        .filter(|c| dst_cols.iter().any(|d| d == c))
+        .collect()
+}
+
+fn find_source_project_dirs(src: &Path, project: &str) -> Vec<PathBuf> {
+    let proj_path = Path::new(project);
+    let mut dirs = Vec::new();
+    let mut push_unique = |p: PathBuf| {
+        if p.is_dir() && !dirs.iter().any(|x| x == &p) {
+            dirs.push(p);
+        }
+    };
+    if let Some(found) = crate::project::find(src, proj_path) {
+        push_unique(found);
+    }
+    push_unique(
+        src.join("projects")
+            .join(crate::project::folder_name(proj_path)),
+    );
+    push_unique(
+        src.join("projects")
+            .join(crate::project::project_key(proj_path)),
+    );
+    dirs
+}
+
+fn copy_dir_filtered(src: &Path, dst: &Path) -> Result<usize> {
+    std::fs::create_dir_all(dst)?;
+    let mut copied = 0usize;
+    let mut entries: Vec<_> = std::fs::read_dir(src)?.filter_map(|e| e.ok()).collect();
+    entries.sort_by_key(|e| e.file_name());
+    for entry in entries {
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        if should_skip_runtime_file(&name_str) || is_tmp_artifact(&name_str) {
+            continue;
+        }
+        let ft = entry.file_type()?;
+        if ft.is_symlink() {
+            continue;
+        }
+        let from = entry.path();
+        let to = dst.join(&name);
+        if ft.is_dir() {
+            copied += copy_dir_filtered(&from, &to)?;
+        } else if ft.is_file() {
+            copy_file_atomic(&from, &to, false)?;
+            copied += 1;
+        }
+    }
+    Ok(copied)
+}
+
+fn copy_missing_objects(src_objects: &Path, dst_objects: &Path) -> Result<usize> {
+    if !src_objects.is_dir() {
+        return Ok(0);
+    }
+    std::fs::create_dir_all(dst_objects)?;
+    let mut copied = 0usize;
+    let mut entries: Vec<_> = std::fs::read_dir(src_objects)?
+        .filter_map(|e| e.ok())
+        .collect();
+    entries.sort_by_key(|e| e.file_name());
+    for entry in entries {
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        if should_skip_runtime_file(&name_str) || is_tmp_artifact(&name_str) {
+            continue;
+        }
+        let ft = entry.file_type()?;
+        if ft.is_symlink() {
+            continue;
+        }
+        let from = entry.path();
+        let to = dst_objects.join(&name);
+        if ft.is_dir() {
+            copied += copy_missing_objects(&from, &to)?;
+        } else if ft.is_file() && !to.exists() {
+            copy_file_atomic(&from, &to, false)?;
+            copied += 1;
+        }
+    }
+    Ok(copied)
+}
+
+struct SessionTableSnapshot {
+    table: &'static str,
+    columns: Vec<String>,
+    rows: Vec<Vec<rusqlite::types::Value>>,
+}
+
+struct SessionSnapshot {
+    src_id: i64,
+    dst_id: i64,
+    project: String,
+    is_update: bool,
+    session_cols: Vec<String>,
+    session_row: Vec<rusqlite::types::Value>,
+    children: Vec<SessionTableSnapshot>,
+}
+
+fn read_row_values(
+    row: &rusqlite::Row<'_>,
+    count: usize,
+) -> rusqlite::Result<Vec<rusqlite::types::Value>> {
+    let mut out = Vec::with_capacity(count);
+    for i in 0..count {
+        out.push(row.get(i)?);
+    }
+    Ok(out)
+}
+
+/// Non-destructively sync missing (`only_in_source`) and optionally newer
+/// (`newer_in_source`) sessions from a verified legacy home into an already
+/// initialized Abyssal home.
+///
+/// Guarantees match fresh migration:
+/// - Source is opened strictly read-only and never modified.
+/// - Refuses when Abyssal has active OS locks or when source is upgrading schema.
+/// - Never reads a session currently locked in source (skips or errors if requested).
+/// - Never deletes or overwrites `only_in_destination` or `newer_in_destination` sessions.
+/// - Takes a timestamped backup (`dst/backups/pre-sync-<ts>/`) of `abyssal.db` and
+///   every session directory being replaced before any write occurs.
+/// - Remaps colliding source IDs when `project`/`created_at` differ.
+/// - Applies all DB changes inside a single `BEGIN IMMEDIATE` transaction verified
+///   by row counts and `PRAGMA quick_check`, rolling back files and DB on any error.
+pub fn sync_legacy_sessions(src: &Path, dst: &Path, opts: &SyncOptions) -> Result<SyncReport> {
+    let src = crate::jail::canonical_spelling(src);
+    let dst = crate::jail::canonical_spelling(dst);
+    let profile = detect_legacy_profile(&src).unwrap_or_else(primary_legacy_profile);
+    let check = check_migration(&src, &dst);
+    if !check.legacy_valid {
+        return Err(Error::invalid(format!(
+            "`{}` does not look like a valid Atoryn Studio {} data directory",
+            src.display(),
+            profile.display_name
+        )));
+    }
+    if is_same_or_nested(&src, &dst) || is_same_or_nested(&dst, &src) {
+        return Err(Error::invalid(format!(
+            "source `{}` and destination `{}` must be separate directories",
+            src.display(),
+            dst.display()
+        )));
+    }
+    if check.destination_foreign {
+        return Err(Error::invalid(format!(
+            "refusing to sync into foreign directory `{}`",
+            dst.display()
+        )));
+    }
+    if !check.destination_initialized {
+        return Err(Error::invalid(format!(
+            "destination `{}` is not initialized yet; run `abyss -migrate` first",
+            dst.display()
+        )));
+    }
+
+    let diff = inspect_migration_diff_with_profile(&src, &dst, profile)?;
+    if diff.destination_locks.is_busy() {
+        return Err(Error::invalid(format!(
+            "Abyssal is currently active ({}); close Abyssal before running `--sync` (nothing was modified)",
+            diff.destination_locks.summary()
+        )));
+    }
+    if diff.source_locks.schema_migration {
+        return Err(Error::invalid(format!(
+            "legacy {} is running a schema upgrade; wait for it to finish before syncing (nothing was modified)",
+            profile.display_name
+        )));
+    }
+
+    let wanted = |id: i64| -> bool {
+        match &opts.sessions {
+            None => true,
+            Some(list) => list.contains(&id),
+        }
+    };
+
+    let mut skipped_locked = Vec::new();
+    let mut skipped_newer_in_dest = Vec::new();
+    let mut skipped_newer_in_source_unconfirmed = Vec::new();
+    let mut to_add: Vec<SessionDiffEntry> = Vec::new();
+    let mut to_update: Vec<SessionDiffEntry> = Vec::new();
+
+    for entry in &diff.only_in_source {
+        if !wanted(entry.id) {
+            continue;
+        }
+        if entry.source_active {
+            skipped_locked.push(entry.id);
+        } else {
+            to_add.push(entry.clone());
+        }
+    }
+    for entry in &diff.newer_in_source {
+        if !wanted(entry.id) {
+            continue;
+        }
+        if entry.source_active {
+            skipped_locked.push(entry.id);
+        } else if opts.allow_replace_newer {
+            to_update.push(entry.clone());
+        } else {
+            skipped_newer_in_source_unconfirmed.push(entry.id);
+        }
+    }
+    for entry in &diff.newer_in_destination {
+        if wanted(entry.id) {
+            skipped_newer_in_dest.push(entry.id);
+        }
+    }
+    skipped_locked.sort_unstable();
+    skipped_locked.dedup();
+
+    if let Some(requested) = &opts.sessions {
+        let locked_req: Vec<i64> = requested
+            .iter()
+            .copied()
+            .filter(|id| diff.source_locks.has_session(*id))
+            .collect();
+        if !locked_req.is_empty() {
+            return Err(Error::invalid(format!(
+                "legacy {} session(s) {} are currently active; close them in {} before syncing (nothing was modified)",
+                profile.display_name,
+                format_id_list(&locked_req, 6),
+                profile.display_name
+            )));
+        }
+    }
+
+    if to_add.is_empty() && to_update.is_empty() && !skipped_locked.is_empty() {
+        return Err(Error::invalid(format!(
+            "legacy {} session(s) {} are currently active; close them in {} and retry `--sync` (nothing was modified)",
+            profile.display_name,
+            format_id_list(&skipped_locked, 6),
+            profile.display_name
+        )));
+    }
+
+    let dst_db_path = dst.join(DB_FILE);
+    let src_db_path = src.join(profile.db_file);
+    let mut next_id = {
+        let ro_flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+        let conn = Connection::open_with_flags(&dst_db_path, ro_flags)?;
+        let max_id: i64 = conn
+            .query_row("SELECT COALESCE(MAX(id), 0) FROM sessions", [], |r| {
+                r.get(0)
+            })
+            .unwrap_or(0);
+        let seq: i64 = conn
+            .query_row(
+                "SELECT COALESCE((SELECT seq FROM sqlite_sequence WHERE name='sessions'), 0)",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
+        max_id.max(seq) + 1
+    };
+
+    let mut add_plan: Vec<(i64, i64, String)> = Vec::with_capacity(to_add.len());
+    for entry in &to_add {
+        let dst_id = if entry.id_collision {
+            let assigned = next_id;
+            next_id += 1;
+            assigned
+        } else {
+            if entry.id >= next_id {
+                next_id = entry.id + 1;
+            }
+            entry.id
+        };
+        add_plan.push((entry.id, dst_id, entry.project.clone()));
+    }
+    let update_plan: Vec<(i64, String)> = to_update
+        .iter()
+        .map(|e| (e.id, e.project.clone()))
+        .collect();
+
+    if opts.dry_run || (add_plan.is_empty() && update_plan.is_empty()) {
+        return Ok(SyncReport {
+            source: src,
+            destination: dst,
+            backup_dir: None,
+            added_sessions: add_plan.into_iter().map(|(s, d, _)| (s, d)).collect(),
+            updated_sessions: update_plan.into_iter().map(|(id, _)| id).collect(),
+            preserved_in_destination: diff.only_in_destination.len(),
+            skipped_newer_in_dest,
+            skipped_newer_in_source_unconfirmed,
+            skipped_locked,
+            files_copied: 0,
+            objects_copied: 0,
+            dry_run: opts.dry_run,
+        });
+    }
+
+    std::fs::create_dir_all(dst.join("run"))?;
+    let migration_lock =
+        crate::lock::exclusive(&dst.join("run/Migration.lock"), crate::lock::Wait::No)?;
+    let recheck_dst = detect_active_locks(&dst);
+    let dst_busy_other = recheck_dst.lifecycle
+        || recheck_dst.projects
+        || recheck_dst.drafts
+        || recheck_dst.schema_migration
+        || !recheck_dst.session_ids.is_empty();
+    if dst_busy_other {
+        drop(migration_lock);
+        let _ = std::fs::remove_file(dst.join("run/Migration.lock"));
+        return Err(Error::invalid(format!(
+            "Abyssal became active ({}); close Abyssal before syncing (nothing was modified)",
+            recheck_dst.summary()
+        )));
+    }
+
+    // Mandatory pre-sync backup before any write to destination.
+    let backup_dir = dst.join("backups").join(format!("pre-sync-{}", now_ms()));
+    std::fs::create_dir_all(&backup_dir)?;
+    let _ = crate::platform::set_file_mode(&backup_dir, 0o700);
+    let _ = crate::platform::restrict_to_owner(&backup_dir);
+    let backup_db = backup_dir.join(DB_FILE);
+    backup_sqlite_read_only(&dst_db_path, &backup_db)?;
+    for (sid, proj) in &update_plan {
+        if let Some(dst_proj) = crate::project::find(&dst, Path::new(proj)) {
+            let live_sess = dst_proj.join("sessions").join(sid.to_string());
+            if live_sess.is_dir() {
+                copy_dir_filtered(
+                    &live_sess,
+                    &backup_dir.join("sessions").join(sid.to_string()),
+                )?;
+            }
+        }
+    }
+
+    // Read-only consistent snapshot from source DB.
+    let ro_flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let src_conn = Connection::open_with_flags(&src_db_path, ro_flags)?;
+    let _ = src_conn.busy_timeout(std::time::Duration::from_secs(5));
+    src_conn.execute_batch("BEGIN")?;
+
+    let dst_conn = Connection::open(&dst_db_path)?;
+    dst_conn.busy_timeout(std::time::Duration::from_secs(5))?;
+    verify_sqlite_app_id(&dst_conn)?;
+    dst_conn.pragma_update(None, "foreign_keys", "ON")?;
+
+    let session_cols = read_common_columns(&src_conn, &dst_conn, "sessions");
+    if session_cols.is_empty() || !session_cols.iter().any(|c| c == "id") {
+        let _ = src_conn.execute_batch("ROLLBACK");
+        drop(migration_lock);
+        let _ = std::fs::remove_file(dst.join("run/Migration.lock"));
+        return Err(Error::invalid(
+            "source and destination sessions schemas are incompatible",
+        ));
+    }
+
+    let child_cols: Vec<(&'static str, Vec<String>)> = SYNC_CHILD_TABLES
+        .iter()
+        .filter_map(|&table| {
+            let cols: Vec<String> = read_common_columns(&src_conn, &dst_conn, table)
+                .into_iter()
+                .filter(|c| !(sync_table_pk_auto(table) && c == "id"))
+                .collect();
+            if cols.is_empty() || !cols.iter().any(|c| c == "session_id") {
+                None
+            } else {
+                Some((table, cols))
+            }
+        })
+        .collect();
+
+    let src_msg_counter: i64 = src_conn
+        .query_row(
+            "SELECT value FROM counters WHERE name = 'message'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap_or(0);
+
+    let mut snapshots: Vec<SessionSnapshot> =
+        Vec::with_capacity(add_plan.len() + update_plan.len());
+    let plan_items: Vec<(i64, i64, String, bool)> = add_plan
+        .iter()
+        .map(|(s, d, p)| (*s, *d, p.clone(), false))
+        .chain(
+            update_plan
+                .iter()
+                .map(|(id, p)| (*id, *id, p.clone(), true)),
+        )
+        .collect();
+
+    for (src_id, dst_id, project, is_update) in &plan_items {
+        let sel_cols = session_cols
+            .iter()
+            .map(|c| quote_ident(c))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let sql = format!("SELECT {sel_cols} FROM sessions WHERE id = ?1");
+        let mut session_row =
+            src_conn.query_row(&sql, [src_id], |r| read_row_values(r, session_cols.len()))?;
+        if let Some(pos) = session_cols.iter().position(|c| c == "id") {
+            session_row[pos] = rusqlite::types::Value::Integer(*dst_id);
+        }
+
+        let mut children = Vec::with_capacity(child_cols.len());
+        for (table, cols) in &child_cols {
+            let csql = format!(
+                "SELECT {} FROM {} WHERE session_id = ?1",
+                cols.iter()
+                    .map(|c| quote_ident(c))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                quote_ident(table)
+            );
+            let mut stmt = src_conn.prepare(&csql)?;
+            let sid_pos = cols.iter().position(|c| c == "session_id");
+            let iter = stmt.query_map([src_id], |r| read_row_values(r, cols.len()))?;
+            let mut rows = Vec::new();
+            for row in iter {
+                let mut vals = row?;
+                if let Some(pos) = sid_pos {
+                    vals[pos] = rusqlite::types::Value::Integer(*dst_id);
+                }
+                rows.push(vals);
+            }
+            children.push(SessionTableSnapshot {
+                table,
+                columns: cols.clone(),
+                rows,
+            });
+        }
+        snapshots.push(SessionSnapshot {
+            src_id: *src_id,
+            dst_id: *dst_id,
+            project: project.clone(),
+            is_update: *is_update,
+            session_cols: session_cols.clone(),
+            session_row,
+            children,
+        });
+    }
+    let _ = src_conn.execute_batch("COMMIT");
+    drop(src_conn);
+
+    // Stage session directories and copy missing content-addressed undo blobs.
+    struct StagedSwap {
+        staged: PathBuf,
+        live: PathBuf,
+        old_backup: Option<PathBuf>,
+    }
+    let mut swaps: Vec<StagedSwap> = Vec::new();
+    let mut files_copied = 0usize;
+    let mut objects_copied = 0usize;
+    let pid = std::process::id();
+    let stage_result: Result<()> = (|| {
+        for snap in &snapshots {
+            let src_dirs = find_source_project_dirs(&src, &snap.project);
+            let dst_proj = crate::project::open(&dst, Path::new(&snap.project))?;
+            for sd in &src_dirs {
+                objects_copied +=
+                    copy_missing_objects(&sd.join("objects"), &dst_proj.join("objects"))?;
+            }
+            let src_sess_dir = src_dirs
+                .iter()
+                .map(|sd| sd.join("sessions").join(snap.src_id.to_string()))
+                .chain(std::iter::once(
+                    src.join("sessions").join(snap.src_id.to_string()),
+                ))
+                .find(|p| p.is_dir());
+            if let Some(src_dir) = src_sess_dir {
+                let dst_sessions = dst_proj.join("sessions");
+                std::fs::create_dir_all(&dst_sessions)?;
+                let staged = dst_sessions.join(format!(".sync-tmp-{}-{pid}", snap.dst_id));
+                if staged.exists() {
+                    let _ = std::fs::remove_dir_all(&staged);
+                }
+                files_copied += copy_dir_filtered(&src_dir, &staged)?;
+                let live = dst_sessions.join(snap.dst_id.to_string());
+                swaps.push(StagedSwap {
+                    staged,
+                    live,
+                    old_backup: if snap.is_update {
+                        Some(dst_sessions.join(format!(".sync-old-{}-{pid}", snap.dst_id)))
+                    } else {
+                        None
+                    },
+                });
+            }
+        }
+        Ok(())
+    })();
+    if let Err(err) = stage_result {
+        for s in &swaps {
+            let _ = std::fs::remove_dir_all(&s.staged);
+        }
+        drop(migration_lock);
+        let _ = std::fs::remove_file(dst.join("run/Migration.lock"));
+        return Err(err);
+    }
+
+    // Apply all SQLite mutations in one atomic IMMEDIATE transaction.
+    let tx_result: Result<()> = (|| {
+        dst_conn.execute_batch("BEGIN IMMEDIATE")?;
+        let mut max_synced_id = 0i64;
+        for snap in &snapshots {
+            if snap.dst_id > max_synced_id {
+                max_synced_id = snap.dst_id;
+            }
+            if snap.is_update {
+                let assignments: Vec<String> = snap
+                    .session_cols
+                    .iter()
+                    .filter(|c| c.as_str() != "id")
+                    .map(|c| format!("{} = ?", quote_ident(c)))
+                    .collect();
+                let mut params: Vec<rusqlite::types::Value> = snap
+                    .session_cols
+                    .iter()
+                    .zip(snap.session_row.iter())
+                    .filter(|(c, _)| c.as_str() != "id")
+                    .map(|(_, v)| v.clone())
+                    .collect();
+                params.push(rusqlite::types::Value::Integer(snap.dst_id));
+                let sql = format!(
+                    "UPDATE sessions SET {} WHERE id = ?",
+                    assignments.join(", ")
+                );
+                dst_conn.execute(&sql, rusqlite::params_from_iter(params.iter()))?;
+            } else {
+                let cols_sql = snap
+                    .session_cols
+                    .iter()
+                    .map(|c| quote_ident(c))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let placeholders = vec!["?"; snap.session_cols.len()].join(", ");
+                let sql = format!("INSERT INTO sessions ({cols_sql}) VALUES ({placeholders})");
+                dst_conn.execute(&sql, rusqlite::params_from_iter(snap.session_row.iter()))?;
+            }
+
+            for child in &snap.children {
+                let del_sql = format!(
+                    "DELETE FROM {} WHERE session_id = ?1",
+                    quote_ident(child.table)
+                );
+                dst_conn.execute(&del_sql, [snap.dst_id])?;
+                if !child.rows.is_empty() {
+                    let cols_sql = child
+                        .columns
+                        .iter()
+                        .map(|c| quote_ident(c))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    let placeholders = vec!["?"; child.columns.len()].join(", ");
+                    let ins_sql = format!(
+                        "INSERT INTO {} ({cols_sql}) VALUES ({placeholders})",
+                        quote_ident(child.table)
+                    );
+                    let mut stmt = dst_conn.prepare(&ins_sql)?;
+                    for row in &child.rows {
+                        stmt.execute(rusqlite::params_from_iter(row.iter()))?;
+                    }
+                }
+                let got_count: i64 = dst_conn.query_row(
+                    &format!(
+                        "SELECT COUNT(*) FROM {} WHERE session_id = ?1",
+                        quote_ident(child.table)
+                    ),
+                    [snap.dst_id],
+                    |r| r.get(0),
+                )?;
+                if got_count != child.rows.len() as i64 {
+                    return Err(Error::invalid(format!(
+                        "sync verification failed on {} for session #{}: expected {} rows, got {got_count}",
+                        child.table,
+                        snap.dst_id,
+                        child.rows.len()
+                    )));
+                }
+            }
+        }
+
+        // Advance AUTOINCREMENT sequence & global message counter safely.
+        let has_seq: bool = dst_conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='sqlite_sequence'",
+                [],
+                |r| r.get::<_, i64>(0),
+            )
+            .is_ok_and(|c| c > 0);
+        if has_seq && max_synced_id > 0 {
+            let cur_seq: Option<i64> = dst_conn
+                .query_row(
+                    "SELECT seq FROM sqlite_sequence WHERE name='sessions'",
+                    [],
+                    |r| r.get(0),
+                )
+                .ok();
+            match cur_seq {
+                Some(seq) if max_synced_id > seq => {
+                    dst_conn.execute(
+                        "UPDATE sqlite_sequence SET seq = ?1 WHERE name='sessions'",
+                        [max_synced_id],
+                    )?;
+                }
+                None => {
+                    dst_conn.execute(
+                        "INSERT INTO sqlite_sequence (name, seq) VALUES ('sessions', ?1)",
+                        [max_synced_id],
+                    )?;
+                }
+                _ => {}
+            }
+        }
+        let has_counters: bool = dst_conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='counters'",
+                [],
+                |r| r.get::<_, i64>(0),
+            )
+            .is_ok_and(|c| c > 0);
+        if has_counters && src_msg_counter > 0 {
+            dst_conn.execute(
+                "INSERT INTO counters (name, value) VALUES ('message', ?1)
+                 ON CONFLICT(name) DO UPDATE SET value = MAX(value, excluded.value)",
+                [src_msg_counter],
+            )?;
+        }
+
+        let check_ok: String = dst_conn
+            .query_row("PRAGMA quick_check", [], |r| r.get(0))
+            .unwrap_or_default();
+        if !check_ok.eq_ignore_ascii_case("ok") {
+            return Err(Error::invalid(format!(
+                "database integrity check failed during sync: {check_ok}"
+            )));
+        }
+
+        // Swap staged session dirs before committing; revert cleanly on any error.
+        for (applied_count, swap) in swaps.iter().enumerate() {
+            if let Some(old_bk) = &swap.old_backup {
+                if old_bk.exists() {
+                    let _ = std::fs::remove_dir_all(old_bk);
+                }
+                if swap.live.exists() {
+                    if let Err(err) = std::fs::rename(&swap.live, old_bk) {
+                        for prev in swaps[..applied_count].iter().rev() {
+                            let _ = std::fs::rename(&prev.live, &prev.staged);
+                            if let Some(pb) = &prev.old_backup {
+                                if pb.exists() {
+                                    let _ = std::fs::rename(pb, &prev.live);
+                                }
+                            }
+                        }
+                        return Err(err.into());
+                    }
+                }
+            } else if swap.live.exists() {
+                let _ = std::fs::remove_dir_all(&swap.live);
+            }
+            if let Err(err) = std::fs::rename(&swap.staged, &swap.live) {
+                if let Some(old_bk) = &swap.old_backup {
+                    if old_bk.exists() {
+                        let _ = std::fs::rename(old_bk, &swap.live);
+                    }
+                }
+                for prev in swaps[..applied_count].iter().rev() {
+                    let _ = std::fs::rename(&prev.live, &prev.staged);
+                    if let Some(pb) = &prev.old_backup {
+                        if pb.exists() {
+                            let _ = std::fs::rename(pb, &prev.live);
+                        }
+                    }
+                }
+                return Err(err.into());
+            }
+        }
+
+        if let Err(err) = dst_conn.execute_batch("COMMIT") {
+            for prev in swaps.iter().rev() {
+                let _ = std::fs::rename(&prev.live, &prev.staged);
+                if let Some(pb) = &prev.old_backup {
+                    if pb.exists() {
+                        let _ = std::fs::rename(pb, &prev.live);
+                    }
+                }
+            }
+            return Err(err.into());
+        }
+        Ok(())
+    })();
+
+    if let Err(err) = tx_result {
+        let _ = dst_conn.execute_batch("ROLLBACK");
+        for swap in &swaps {
+            if swap.staged.exists() {
+                let _ = std::fs::remove_dir_all(&swap.staged);
+            }
+        }
+        drop(migration_lock);
+        let _ = std::fs::remove_file(dst.join("run/Migration.lock"));
+        return Err(err);
+    }
+
+    // Cleanup temporary old-session rename slots (timestamped backup in `backups/` stays).
+    for swap in &swaps {
+        if let Some(old_bk) = &swap.old_backup {
+            if old_bk.exists() {
+                let _ = std::fs::remove_dir_all(old_bk);
+            }
+        }
+    }
+    let _ = crate::platform::sync_dir(&dst);
+    drop(migration_lock);
+    let _ = std::fs::remove_file(dst.join("run/Migration.lock"));
+
+    Ok(SyncReport {
+        source: src,
+        destination: dst,
+        backup_dir: Some(backup_dir),
+        added_sessions: add_plan.into_iter().map(|(s, d, _)| (s, d)).collect(),
+        updated_sessions: update_plan.into_iter().map(|(id, _)| id).collect(),
+        preserved_in_destination: diff.only_in_destination.len(),
+        skipped_newer_in_dest,
+        skipped_newer_in_source_unconfirmed,
+        skipped_locked,
+        files_copied,
+        objects_copied,
         dry_run: false,
     })
 }
@@ -1914,6 +3187,334 @@ mod tests {
         discard_staging(&d_dst).unwrap();
         assert!(!staging_dir(&d_dst).exists());
         assert!(src.join("rune.db").is_file());
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    fn make_full_schema_db(db_path: &Path, app_id: Option<i32>) -> Connection {
+        let conn = Connection::open(db_path).unwrap();
+        conn.execute_batch(
+            "CREATE TABLE sessions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                project TEXT NOT NULL,
+                title TEXT,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL,
+                mode TEXT
+            );
+            CREATE TABLE checkpoints (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+                turn INTEGER NOT NULL,
+                created_at INTEGER NOT NULL,
+                manifest TEXT NOT NULL,
+                UNIQUE(session_id, turn)
+            );
+            CREATE TABLE session_files (
+                session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+                path TEXT NOT NULL,
+                first_blob TEXT,
+                first_turn INTEGER NOT NULL,
+                last_turn INTEGER NOT NULL,
+                added INTEGER NOT NULL DEFAULT 0,
+                removed INTEGER NOT NULL DEFAULT 0,
+                change TEXT NOT NULL DEFAULT 'modified'
+            );
+            CREATE TABLE token_usage (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                session_id INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+                turn INTEGER NOT NULL,
+                timestamp INTEGER NOT NULL,
+                tok_in INTEGER NOT NULL,
+                tok_out INTEGER NOT NULL
+            );
+            CREATE TABLE counters (name TEXT PRIMARY KEY, value INTEGER NOT NULL);",
+        )
+        .unwrap();
+        if let Some(id) = app_id {
+            conn.pragma_update(None, "application_id", id).unwrap();
+        }
+        conn
+    }
+
+    #[test]
+    fn active_locks_block_fresh_migration_and_report_open_sessions() {
+        let base = temp_dir("locks-fresh");
+        let src = base.join(".rune");
+        let dst = base.join(".atoryn/abyssal");
+        make_legacy_rune_home(&src);
+        // Hold an actual OS flock on session_7.lock.
+        let held =
+            crate::lock::exclusive(&src.join("run/session_7.lock"), crate::lock::Wait::No).unwrap();
+        let locks = detect_active_locks(&src);
+        assert!(locks.is_busy());
+        assert_eq!(locks.session_ids, vec![7]);
+        assert!(locks.summary().contains("#7"));
+
+        let err = migrate_legacy_home(&src, &dst, false)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("still active") && err.contains("#7"), "{err}");
+        assert!(
+            !dst.exists(),
+            "fresh migration must not touch dst while locked"
+        );
+
+        // Dry run remains read-only and flexible even while Rune holds a lock.
+        let dry = migrate_legacy_home(&src, &dst, true).unwrap();
+        assert!(dry.dry_run);
+        drop(held);
+        let locks_after = detect_active_locks(&src);
+        assert!(!locks_after.is_busy());
+
+        // Reading locks on a dir with no `run/` must never create `run/`.
+        let empty = base.join("no-run");
+        std::fs::create_dir_all(&empty).unwrap();
+        assert!(!detect_active_locks(&empty).is_busy());
+        assert!(!empty.join("run").exists());
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn diff_and_sync_merge_newer_and_colliding_sessions_without_data_loss() {
+        let base = temp_dir("diff-sync");
+        let src = base.join(".rune");
+        let dst = base.join(".atoryn/abyssal");
+        let proj = base.join("work/demo");
+        std::fs::create_dir_all(&proj).unwrap();
+        let proj_str = crate::project::canonical(&proj)
+            .to_string_lossy()
+            .into_owned();
+        std::fs::create_dir_all(src.join("run")).unwrap();
+        std::fs::create_dir_all(dst.join("run")).unwrap();
+        let src_proj = crate::project::open(&src, Path::new(&proj_str)).unwrap();
+        let dst_proj = crate::project::open(&dst, Path::new(&proj_str)).unwrap();
+        std::fs::create_dir_all(src_proj.join("sessions/956")).unwrap();
+        std::fs::create_dir_all(src_proj.join("sessions/983")).unwrap();
+        std::fs::create_dir_all(src_proj.join("sessions/990")).unwrap();
+        std::fs::create_dir_all(src_proj.join("objects")).unwrap();
+        std::fs::create_dir_all(dst_proj.join("sessions/956")).unwrap();
+        std::fs::create_dir_all(dst_proj.join("sessions/983")).unwrap();
+        std::fs::create_dir_all(dst_proj.join("sessions/984")).unwrap();
+
+        std::fs::write(
+            src_proj.join("sessions/956/session.jsonl"),
+            "{\"role\":\"user\",\"content\":\"new 956\"}\n",
+        )
+        .unwrap();
+        std::fs::write(src_proj.join("sessions/956/session.lock"), "skip").unwrap();
+        std::fs::write(
+            dst_proj.join("sessions/956/session.jsonl"),
+            "{\"role\":\"user\",\"content\":\"old 956\"}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            src_proj.join("sessions/983/session.jsonl"),
+            "{\"role\":\"user\",\"content\":\"rune colliding 983\"}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dst_proj.join("sessions/983/session.jsonl"),
+            "{\"role\":\"user\",\"content\":\"abyssal original 983\"}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            src_proj.join("sessions/990/session.jsonl"),
+            "{\"role\":\"user\",\"content\":\"only rune 990\"}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dst_proj.join("sessions/984/session.jsonl"),
+            "{\"role\":\"user\",\"content\":\"only abyssal 984\"}\n",
+        )
+        .unwrap();
+        std::fs::write(src_proj.join("objects/blob-new"), "blob-data").unwrap();
+
+        {
+            let sc = make_full_schema_db(&src.join("rune.db"), None);
+            sc.execute(
+                "INSERT INTO sessions (id, project, title, created_at, updated_at, mode) VALUES
+                 (956, ?1, 'Updated 956', 100, 500, 'auto'),
+                 (983, ?1, 'Rune Collide', 111, 200, 'ask'),
+                 (990, ?1, 'Rune Only', 300, 400, 'ask')",
+                [&proj_str],
+            )
+            .unwrap();
+            sc.execute_batch(
+                "INSERT INTO checkpoints (session_id, turn, created_at, manifest) VALUES
+                 (956, 1, 101, '{}'), (956, 2, 102, '{}'), (990, 1, 301, '{}');
+                 INSERT INTO session_files (session_id, path, first_blob, first_turn, last_turn) VALUES
+                 (956, 'a.rs', 'blob-new', 1, 2);
+                 INSERT INTO token_usage (session_id, turn, timestamp, tok_in, tok_out) VALUES
+                 (956, 1, 101, 10, 5), (956, 2, 102, 20, 8);
+                 INSERT INTO counters (name, value) VALUES ('message', 555);",
+            )
+            .unwrap();
+        }
+        {
+            let dc = make_full_schema_db(&dst.join("abyssal.db"), Some(APP_DB_ID));
+            dc.execute(
+                "INSERT INTO sessions (id, project, title, created_at, updated_at, mode) VALUES
+                 (956, ?1, 'Old 956', 100, 400, 'ask'),
+                 (983, ?1, 'Abyssal 983', 222, 600, 'auto'),
+                 (984, ?1, 'Abyssal Only 984', 333, 700, 'auto')",
+                [&proj_str],
+            )
+            .unwrap();
+            dc.execute_batch(
+                "INSERT INTO checkpoints (session_id, turn, created_at, manifest) VALUES
+                 (956, 1, 101, '{}');
+                 INSERT INTO token_usage (session_id, turn, timestamp, tok_in, tok_out) VALUES
+                 (956, 1, 101, 10, 5);
+                 INSERT INTO counters (name, value) VALUES ('message', 200);",
+            )
+            .unwrap();
+        }
+
+        let diff = inspect_migration_diff(&src, &dst).unwrap();
+        assert_eq!(diff.newer_in_source.len(), 1);
+        assert_eq!(diff.newer_in_source[0].id, 956);
+        assert_eq!(diff.only_in_source.len(), 2);
+        assert!(diff
+            .only_in_source
+            .iter()
+            .any(|e| e.id == 983 && e.id_collision));
+        assert!(diff
+            .only_in_source
+            .iter()
+            .any(|e| e.id == 990 && !e.id_collision));
+        assert_eq!(diff.only_in_destination.len(), 2);
+
+        let notice = quick_legacy_notice(&src, &dst).expect("notice expected");
+        assert!(
+            notice.contains("Legacy Rune") && notice.contains("#956"),
+            "{notice}"
+        );
+        assert!(notice.contains("abyss -migrate --check"), "{notice}");
+
+        // Hold lock on session 956: explicit sync of #956 refuses cleanly without mutating dst.
+        let held_956 =
+            crate::lock::exclusive(&src.join("run/session_956.lock"), crate::lock::Wait::No)
+                .unwrap();
+        let locked_err = sync_legacy_sessions(
+            &src,
+            &dst,
+            &SyncOptions {
+                dry_run: false,
+                sessions: Some(vec![956]),
+                allow_replace_newer: true,
+            },
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            locked_err.contains("#956") && locked_err.contains("active"),
+            "{locked_err}"
+        );
+
+        // Syncing unlocked sessions skips locked #956 and preserves dst #983 & #984.
+        let partial = sync_legacy_sessions(
+            &src,
+            &dst,
+            &SyncOptions {
+                dry_run: false,
+                sessions: None,
+                allow_replace_newer: true,
+            },
+        )
+        .unwrap();
+        assert_eq!(partial.skipped_locked, vec![956]);
+        assert!(partial
+            .added_sessions
+            .iter()
+            .any(|(s, d)| *s == 983 && *d != 983));
+        assert!(partial
+            .added_sessions
+            .iter()
+            .any(|(s, d)| *s == 990 && *d == 990));
+        assert!(partial
+            .backup_dir
+            .as_ref()
+            .is_some_and(|p| p.join(DB_FILE).is_file()));
+        drop(held_956);
+
+        // Now unlock #956 and sync with allow_replace_newer = true.
+        let rep = sync_legacy_sessions(
+            &src,
+            &dst,
+            &SyncOptions {
+                dry_run: false,
+                sessions: None,
+                allow_replace_newer: true,
+            },
+        )
+        .unwrap();
+        assert_eq!(rep.updated_sessions, vec![956]);
+        assert!(rep
+            .backup_dir
+            .as_ref()
+            .is_some_and(|p| p.join("sessions/956/session.jsonl").is_file()));
+
+        let dc = Connection::open(dst.join("abyssal.db")).unwrap();
+        let title_956: String = dc
+            .query_row("SELECT title FROM sessions WHERE id = 956", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(title_956, "Updated 956");
+        let cp_956: i64 = dc
+            .query_row(
+                "SELECT COUNT(*) FROM checkpoints WHERE session_id = 956",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(cp_956, 2);
+        let tu_956: i64 = dc
+            .query_row(
+                "SELECT COUNT(*) FROM token_usage WHERE session_id = 956",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(tu_956, 2);
+        let title_983: String = dc
+            .query_row("SELECT title FROM sessions WHERE id = 983", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(
+            title_983, "Abyssal 983",
+            "colliding dst session must stay intact"
+        );
+        let title_984: String = dc
+            .query_row("SELECT title FROM sessions WHERE id = 984", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(title_984, "Abyssal Only 984");
+        let msg_ctr: i64 = dc
+            .query_row("SELECT value FROM counters WHERE name='message'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(msg_ctr, 555);
+        assert!(dst_proj.join("objects/blob-new").is_file());
+        let jsonl_956 =
+            std::fs::read_to_string(dst_proj.join("sessions/956/session.jsonl")).unwrap();
+        assert!(jsonl_956.contains("new 956"));
+        assert!(!dst_proj.join("sessions/956/session.lock").exists());
+        let jsonl_983 =
+            std::fs::read_to_string(dst_proj.join("sessions/983/session.jsonl")).unwrap();
+        assert!(jsonl_983.contains("abyssal original 983"));
+
+        // Re-running sync on 956 now sees everything in sync (even remapped colliding #983!).
+        let diff_after = inspect_migration_diff(&src, &dst).unwrap();
+        assert!(diff_after.newer_in_source.is_empty());
+        assert!(
+            diff_after.only_in_source.is_empty(),
+            "remapped colliding id 983 must match idempotently: {:?}",
+            diff_after.only_in_source
+        );
         let _ = std::fs::remove_dir_all(base);
     }
 }

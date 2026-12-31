@@ -61,9 +61,17 @@ def composer_state(session_id=1):
 
 def clear_input(window):
     text = composer_state().get("text", "")
-    if text:
-        window.send(HOME_KEY + DELETE_KEY * (len(text) + 4))
-        live.until(lambda: composer_state().get("text", "") == "", "clear composer", window)
+    # `composer.json` writes are debounced, so right after pasting `/` and
+    # pressing Esc the file on disk can still be empty while `/` is on screen.
+    if not text and window.shows("ask, or / for commands"):
+        return
+    window.send(HOME_KEY + DELETE_KEY * max(len(text) + 4, 8))
+    live.until(
+        lambda: composer_state().get("text", "") == ""
+        and window.shows("ask, or / for commands"),
+        "clear composer",
+        window,
+    )
 
 
 def main():

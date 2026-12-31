@@ -1535,9 +1535,9 @@ fn render_help_topic(topic: &str, width: usize, rich: bool) -> Option<String> {
             head(
                 &mut out,
                 "abyss -migrate",
-                "copy verified legacy Rune data (~/.rune) into Abyssal without modifying it",
+                "copy or safely sync verified legacy Rune data (~/.rune) into Abyssal without modifying it",
                 &[
-                    "abyss -migrate [--from <path>] [--check] [--dry-run] [--yes] [--reset] [--discard] [--json]",
+                    "abyss -migrate [--from <path>] [--check] [--sync] [--replace-newer] [--sessions <ids>] [--dry-run] [--yes] [--reset] [--discard] [--json]",
                 ],
             );
             out.push_str(&cli_ui::section("Options", width, rich));
@@ -1545,15 +1545,39 @@ fn render_help_topic(topic: &str, width: usize, rich: bool) -> Option<String> {
             out.push_str(&help_row(
                 "--check",
                 "",
-                "inspect legacy source and destination state without writing",
+                "inspect legacy source, active locks, and session diff without writing",
                 "--json",
+                w,
+                rich,
+            ));
+            out.push_str(&help_row(
+                "--sync",
+                "",
+                "non-destructively merge missing or newer sessions into an initialized Abyssal home",
+                "--replace-newer",
+                w,
+                rich,
+            ));
+            out.push_str(&help_row(
+                "--replace-newer",
+                "",
+                "with --sync --yes, allow updating matching sessions that are newer in legacy storage",
+                "",
+                w,
+                rich,
+            ));
+            out.push_str(&help_row(
+                "--sessions <ids>",
+                "",
+                "with --sync, limit sync to comma-separated session ids (e.g. 956,987)",
+                "",
                 w,
                 rich,
             ));
             out.push_str(&help_row(
                 "--dry-run",
                 "",
-                "preview what would be copied without writing",
+                "preview what would be copied or synced without writing",
                 "--json",
                 w,
                 rich,
@@ -1561,7 +1585,7 @@ fn render_help_topic(topic: &str, width: usize, rich: bool) -> Option<String> {
             out.push_str(&help_row(
                 "--yes",
                 "",
-                "copy non-destructively without interactive prompt",
+                "copy or sync non-destructively without interactive prompt",
                 "--json",
                 w,
                 rich,
@@ -1986,15 +2010,236 @@ pub fn session(
     Ok(())
 }
 
+fn format_session_id_preview(
+    entries: &[abyssalengine::store::identity::SessionDiffEntry],
+) -> String {
+    if entries.is_empty() {
+        return "none".into();
+    }
+    let preview: Vec<String> = entries
+        .iter()
+        .take(5)
+        .map(|e| {
+            let mut tag = format!("#{}", e.id);
+            if e.id_collision {
+                tag.push_str(" (remap)");
+            }
+            if e.source_active {
+                tag.push_str(" (active)");
+            }
+            tag
+        })
+        .collect();
+    if entries.len() > 5 {
+        format!(
+            "{} ({} total: {}…)",
+            entries.len(),
+            entries.len(),
+            preview.join(", ")
+        )
+    } else {
+        format!("{} ({})", entries.len(), preview.join(", "))
+    }
+}
+
+fn print_sync_report(
+    rep: &abyssalengine::store::identity::SyncReport,
+    force_json: bool,
+) -> Result<(), String> {
+    if force_json {
+        print_json(&serde_json::to_value(rep).map_err(|e| e.to_string())?);
+        return Ok(());
+    }
+    let rich = cli_ui::is_rich();
+    let width = cli_ui::cols();
+    print!(
+        "{}",
+        cli_ui::header(
+            "abyss -migrate",
+            Some(if rep.dry_run { "sync preview" } else { "sync" }),
+            width,
+            rich,
+        )
+    );
+    let added = if rep.added_sessions.is_empty() {
+        "none".into()
+    } else {
+        rep.added_sessions
+            .iter()
+            .map(|(s, d)| {
+                if s == d {
+                    format!("#{s}")
+                } else {
+                    format!("#{s}->#{d}")
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let updated = if rep.updated_sessions.is_empty() {
+        "none".into()
+    } else {
+        rep.updated_sessions
+            .iter()
+            .map(|id| format!("#{id}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    println!("{}", cli_ui::kv("Added", &added, 22, rich));
+    println!("{}", cli_ui::kv("Updated (newer)", &updated, 22, rich));
+    println!(
+        "{}",
+        cli_ui::kv(
+            "Preserved in Abyssal",
+            &rep.preserved_in_destination.to_string(),
+            22,
+            rich
+        )
+    );
+    if !rep.skipped_newer_in_dest.is_empty() {
+        let s = rep
+            .skipped_newer_in_dest
+            .iter()
+            .map(|id| format!("#{id}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        println!("{}", cli_ui::kv("Kept (newer here)", &s, 22, rich));
+    }
+    if !rep.skipped_newer_in_source_unconfirmed.is_empty() {
+        let s = rep
+            .skipped_newer_in_source_unconfirmed
+            .iter()
+            .map(|id| format!("#{id}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        println!("{}", cli_ui::kv("Skipped (confirm)", &s, 22, rich));
+    }
+    if !rep.skipped_locked.is_empty() {
+        let s = rep
+            .skipped_locked
+            .iter()
+            .map(|id| format!("#{id}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        println!("{}", cli_ui::kv("Skipped (active)", &s, 22, rich));
+    }
+    if let Some(bk) = &rep.backup_dir {
+        println!(
+            "{}",
+            cli_ui::kv("Backup", &bk.display().to_string(), 22, rich)
+        );
+    }
+    if !rep.dry_run {
+        println!(
+            "{}",
+            cli_ui::kv(
+                "Files / objects",
+                &format!("{} / {}", rep.files_copied, rep.objects_copied),
+                22,
+                rich,
+            )
+        );
+    }
+    let msg = if rep.dry_run {
+        "Dry run complete. Nothing was written or modified."
+    } else if !rep.skipped_newer_in_source_unconfirmed.is_empty()
+        && rep.added_sessions.is_empty()
+        && rep.updated_sessions.is_empty()
+    {
+        "No sessions updated yet. Re-run with `--replace-newer` (or interactively) to update newer legacy sessions."
+    } else if rep.added_sessions.is_empty() && rep.updated_sessions.is_empty() {
+        "Already in sync. Original Rune data stayed untouched."
+    } else {
+        "Sync complete. Original Rune data stayed untouched and Abyssal-only sessions were preserved."
+    };
+    println!("\n{}", cli_ui::notice(Badge::Ok, msg, rich));
+    Ok(())
+}
+
+fn confirm_sync_prompt(diff: &abyssalengine::store::identity::MigrationDiff) -> bool {
+    use std::io::Write;
+    let rich = cli_ui::is_rich();
+    let width = cli_ui::cols();
+    print!(
+        "{}",
+        cli_ui::header("abyss -migrate", Some("sync"), width, rich)
+    );
+    println!(
+        "{}",
+        cli_ui::kv(
+            "New in Rune",
+            &format_session_id_preview(&diff.only_in_source),
+            22,
+            rich
+        )
+    );
+    println!(
+        "{}",
+        cli_ui::kv(
+            "Newer in Rune",
+            &format_session_id_preview(&diff.newer_in_source),
+            22,
+            rich
+        )
+    );
+    println!(
+        "{}",
+        cli_ui::kv(
+            "Preserved in Abyssal",
+            &diff.only_in_destination.len().to_string(),
+            22,
+            rich
+        )
+    );
+    if !diff.newer_in_destination.is_empty() {
+        println!(
+            "{}",
+            cli_ui::kv(
+                "Kept (newer here)",
+                &diff.newer_in_destination.len().to_string(),
+                22,
+                rich
+            )
+        );
+    }
+    if diff.source_locks.is_busy() {
+        println!(
+            "\n{}",
+            cli_ui::notice(
+                Badge::Warn,
+                &format!(
+                    "Legacy Rune is active ({}); active sessions will be skipped safely.",
+                    diff.source_locks.summary()
+                ),
+                rich,
+            )
+        );
+    }
+    println!();
+    println!("  [1] Sync safely  (creates a backup before updating)");
+    println!("  [2] Exit  (change nothing)");
+    eprint!("\n  Choice [1/2] (default 2): ");
+    let _ = std::io::stderr().flush();
+    let mut line = String::new();
+    if std::io::stdin().read_line(&mut line).is_err() {
+        return false;
+    }
+    matches!(line.trim().to_ascii_lowercase().as_str(), "1" | "y" | "yes")
+}
+
+#[allow(clippy::too_many_arguments)]
 pub fn migrate(
     from: Option<std::path::PathBuf>,
     check: bool,
+    sync: bool,
+    replace_newer: bool,
+    sessions: Option<Vec<i64>>,
     dry_run: bool,
     yes: bool,
     reset: bool,
     discard: bool,
     force_json: bool,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     use abyssalengine::store::identity;
     let dst = abyssalengine::store::Db::home_dir().map_err(|e| e.to_string())?;
     if discard {
@@ -2010,7 +2255,7 @@ pub fn migrate(
             };
             println!("{}", cli_ui::notice(Badge::Ok, msg, cli_ui::is_rich()));
         }
-        return Ok(());
+        return Ok(true);
     }
     let src = from
         .or_else(identity::legacy_rune_home)
@@ -2125,6 +2370,46 @@ pub fn migrate(
                     rich
                 )
             );
+            if let Some(locks) = &info.source_locks {
+                println!(
+                    "{}",
+                    cli_ui::status_row(
+                        if locks.is_busy() {
+                            Badge::Warn
+                        } else {
+                            Badge::Ok
+                        },
+                        "Source locks",
+                        &if locks.is_busy() {
+                            format!("active ({})", locks.summary())
+                        } else {
+                            "idle".into()
+                        },
+                        22,
+                        rich
+                    )
+                );
+            }
+            if let Some(locks) = &info.destination_locks {
+                println!(
+                    "{}",
+                    cli_ui::status_row(
+                        if locks.is_busy() {
+                            Badge::Warn
+                        } else {
+                            Badge::Ok
+                        },
+                        "Destination locks",
+                        &if locks.is_busy() {
+                            format!("active ({})", locks.summary())
+                        } else {
+                            "idle".into()
+                        },
+                        22,
+                        rich
+                    )
+                );
+            }
             if info.destination_foreign {
                 println!(
                     "{}",
@@ -2164,9 +2449,61 @@ pub fn migrate(
                     cli_ui::status_row(Badge::Info, "Startup prompt", "dismissed", 22, rich)
                 );
             }
+            if let Some(diff) = &info.diff {
+                println!("{}", cli_ui::section("Sync status", width, rich));
+                println!(
+                    "{}",
+                    cli_ui::kv("In sync", &diff.in_sync_count.to_string(), 22, rich)
+                );
+                println!(
+                    "{}",
+                    cli_ui::kv(
+                        "Only in Rune",
+                        &format_session_id_preview(&diff.only_in_source),
+                        22,
+                        rich
+                    )
+                );
+                println!(
+                    "{}",
+                    cli_ui::kv(
+                        "Newer in Rune",
+                        &format_session_id_preview(&diff.newer_in_source),
+                        22,
+                        rich
+                    )
+                );
+                println!(
+                    "{}",
+                    cli_ui::kv(
+                        "Only in Abyssal",
+                        &format_session_id_preview(&diff.only_in_destination),
+                        22,
+                        rich
+                    )
+                );
+                println!(
+                    "{}",
+                    cli_ui::kv(
+                        "Newer in Abyssal",
+                        &format_session_id_preview(&diff.newer_in_destination),
+                        22,
+                        rich
+                    )
+                );
+                if diff.has_source_changes() {
+                    println!(
+                        "\n{}",
+                        cli_ui::hint(
+                            "Run `abyss -migrate --sync` to merge safely (backup created automatically).",
+                            rich,
+                        )
+                    );
+                }
+            }
             println!();
         }
-        return Ok(());
+        return Ok(true);
     }
 
     if !info.legacy_valid {
@@ -2174,6 +2511,79 @@ pub fn migrate(
             "`{}` does not contain a valid Atoryn Studio Rune data directory",
             src.display()
         ));
+    }
+
+    if sync || (info.destination_initialized && !yes && !dry_run && !force_json) {
+        if !info.destination_initialized {
+            return Err(format!(
+                "destination `{}` is not initialized yet; run `abyss -migrate` first",
+                dst.display()
+            ));
+        }
+        let diff = info
+            .diff
+            .clone()
+            .unwrap_or_else(|| identity::inspect_migration_diff(&src, &dst).unwrap_or_default());
+        if !dry_run && !yes {
+            if !diff.has_source_changes() {
+                if diff.source_locks.is_busy() {
+                    println!(
+                        "{}",
+                        cli_ui::notice(
+                            Badge::Warn,
+                            &format!(
+                                "No newer sessions on disk, but legacy Rune is still active ({}). Close Rune to ensure all changes are flushed.",
+                                diff.source_locks.summary()
+                            ),
+                            cli_ui::is_rich(),
+                        )
+                    );
+                    return Ok(false);
+                }
+                println!(
+                    "{}",
+                    cli_ui::notice(
+                        Badge::Ok,
+                        &format!(
+                            "Abyssal is already up to date with Rune ({} Abyssal-only session(s) preserved).",
+                            diff.only_in_destination.len()
+                        ),
+                        cli_ui::is_rich(),
+                    )
+                );
+                return Ok(true);
+            }
+            if !std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+                return Err(
+                    "sync requires confirmation; re-run interactively or pass `--sync --yes` (add `--replace-newer` to update newer legacy sessions)"
+                        .into(),
+                );
+            }
+            if !confirm_sync_prompt(&diff) {
+                println!(
+                    "{}",
+                    cli_ui::notice(
+                        Badge::Info,
+                        "Sync cancelled. Nothing was modified.",
+                        cli_ui::is_rich()
+                    )
+                );
+                return Ok(true);
+            }
+        }
+        let allow_replace = if !yes && !dry_run {
+            true
+        } else {
+            replace_newer
+        };
+        let opts = identity::SyncOptions {
+            dry_run,
+            sessions,
+            allow_replace_newer: allow_replace,
+        };
+        let rep = identity::sync_legacy_sessions(&src, &dst, &opts).map_err(|e| e.to_string())?;
+        print_sync_report(&rep, force_json)?;
+        return Ok(true);
     }
 
     if !dry_run && !yes {
@@ -2190,6 +2600,14 @@ pub fn migrate(
         } else {
             info
         };
+        if let Some(locks) = &info.source_locks {
+            if locks.is_busy() {
+                return Err(format!(
+                    "legacy Rune is still active ({}); close Rune and retry `abyss -migrate` (nothing was modified)",
+                    locks.summary()
+                ));
+            }
+        }
         match crate::ui::migrate_ui::run_interactive(&info, None, false, false) {
             (crate::ui::migrate_ui::MigrateOutcome::Migrated, Some(rep), _) => {
                 if force_json {
@@ -2205,16 +2623,17 @@ pub fn migrate(
                         rep.browser_profiles_renamed
                     );
                 }
-                return Ok(());
+                return Ok(true);
             }
             (crate::ui::migrate_ui::MigrateOutcome::Paused, _, _) => {
-                return Ok(());
+                return Ok(true);
             }
             (crate::ui::migrate_ui::MigrateOutcome::Discarded, _, _) => {
-                return Ok(());
+                return Ok(true);
             }
             (crate::ui::migrate_ui::MigrateOutcome::Failed, _, _) => {
-                return Err("migration failed (original Rune data stayed untouched)".into());
+                // `run_interactive` already printed the real error cause cleanly.
+                return Ok(false);
             }
             _ => {
                 println!(
@@ -2225,13 +2644,18 @@ pub fn migrate(
                         cli_ui::is_rich(),
                     )
                 );
-                return Ok(());
+                return Ok(true);
             }
         }
     }
 
-    let rep =
-        crate::ui::migrate_ui::run_with_progress(&src, &dst, None, dry_run, !reset, force_json)?;
+    let rep = match crate::ui::migrate_ui::run_with_progress(
+        &src, &dst, None, dry_run, !reset, force_json,
+    ) {
+        Ok(rep) => rep,
+        Err((_, true)) => return Ok(false),
+        Err((msg, false)) => return Err(msg),
+    };
     if force_json {
         print_json(&serde_json::to_value(&rep).map_err(|e| e.to_string())?);
     } else if !cli_ui::is_rich() {
@@ -2257,7 +2681,7 @@ pub fn migrate(
             );
         }
     }
-    Ok(())
+    Ok(true)
 }
 
 // ---------------------------------------------------------------------------

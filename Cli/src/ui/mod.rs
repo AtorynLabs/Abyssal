@@ -1221,6 +1221,16 @@ pub fn run_with_term(
         app.note_transition(format!(
             "Abyssal was updated, but what the previous window handed over could not be read ({why}); it starts fresh."
         ));
+    } else if handed.is_none() {
+        #[cfg(not(test))]
+        if let (Some(src), Ok(dst)) = (
+            abyssalengine::store::identity::legacy_rune_home(),
+            abyssalengine::store::Db::home_dir(),
+        ) {
+            if let Some(notice) = abyssalengine::store::identity::quick_legacy_notice(&src, &dst) {
+                app.note_transition(notice);
+            }
+        }
     }
     theme::set_theme(app.theme);
     app.providers = providers;

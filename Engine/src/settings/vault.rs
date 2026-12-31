@@ -23,10 +23,9 @@ use crate::error::{Error, Result};
 const KEY_FILE: &str = "master.key";
 
 /// Authenticated additional data bound to every sealed vault record.
-/// `LEGACY_AAD` remains readable so Rune `secrets.vault` files migrated with
-/// their original `master.key` open intact without losing credentials.
+/// Every legacy profile's AAD remains readable so migrated `secrets.vault`
+/// files open intact with their original `master.key` without losing credentials.
 const AAD: &[u8] = b"abyss-secret";
-const LEGACY_AAD: &[u8] = b"rune-secret";
 
 /// AES-256 key length in bytes, and GCM standard nonce length.
 const KEY_LEN: usize = 32;
@@ -117,24 +116,29 @@ impl Vault {
         }
         let (nonce_bytes, ciphertext) = blob.split_at(NONCE_LEN);
         let nonce = Nonce::from_slice(nonce_bytes);
-        self.cipher
-            .decrypt(
+        if let Ok(plain) = self.cipher.decrypt(
+            nonce,
+            Payload {
+                msg: ciphertext,
+                aad: AAD,
+            },
+        ) {
+            return Ok(plain);
+        }
+        for profile in crate::store::identity::LEGACY_PROFILES {
+            if let Ok(plain) = self.cipher.decrypt(
                 nonce,
                 Payload {
                     msg: ciphertext,
-                    aad: AAD,
+                    aad: profile.vault_aad,
                 },
-            )
-            .or_else(|_| {
-                self.cipher.decrypt(
-                    nonce,
-                    Payload {
-                        msg: ciphertext,
-                        aad: LEGACY_AAD,
-                    },
-                )
-            })
-            .map_err(|_| Error::invalid("could not decrypt the stored credential — wrong key, or the data was tampered with"))
+            ) {
+                return Ok(plain);
+            }
+        }
+        Err(Error::invalid(
+            "could not decrypt the stored credential — wrong key, or the data was tampered with",
+        ))
     }
 }
 
@@ -228,7 +232,7 @@ mod tests {
                 Nonce::from_slice(&nonce_bytes),
                 Payload {
                     msg: br#"{"TokenHarbor":"sk-legacy-ok"}"#,
-                    aad: LEGACY_AAD,
+                    aad: crate::store::identity::RUNE_PROFILE.vault_aad,
                 },
             )
             .unwrap();
