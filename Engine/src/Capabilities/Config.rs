@@ -265,34 +265,38 @@ impl Settings {
             .iter()
             .map(|(id, s)| (id.clone(), (s.clone(), "user".into())))
             .collect();
-        let shared = root.join(".abyssal/Mcp.toml");
-        match if shared.symlink_metadata().is_err() {
-            Err(Error::Io(std::io::Error::from(
-                std::io::ErrorKind::NotFound,
-            )))
-        } else {
-            super::skills::read_package_file(root, &shared, self.max_message_bytes)
-        } {
-            Ok(bytes) => {
-                #[derive(Deserialize)]
-                #[serde(deny_unknown_fields)]
-                struct Shared {
-                    servers: BTreeMap<String, Server>,
+        // Read legacy `.rune/Mcp.toml` read-only first, then `.abyssal/Mcp.toml`
+        // so both contribute servers and `.abyssal/` wins on duplicate IDs.
+        for rel in [".rune/Mcp.toml", ".abyssal/Mcp.toml"] {
+            let shared = root.join(rel);
+            match if shared.symlink_metadata().is_err() {
+                Err(Error::Io(std::io::Error::from(
+                    std::io::ErrorKind::NotFound,
+                )))
+            } else {
+                super::skills::read_package_file(root, &shared, self.max_message_bytes)
+            } {
+                Ok(bytes) => {
+                    #[derive(Deserialize)]
+                    #[serde(deny_unknown_fields)]
+                    struct Shared {
+                        servers: BTreeMap<String, Server>,
+                    }
+                    let text = std::str::from_utf8(&bytes)
+                        .map_err(|_| Error::invalid("Mcp.toml must be UTF-8"))?;
+                    let shared: Shared = toml_edit::de::from_str(text)
+                        .map_err(|_| Error::invalid("Invalid project Mcp.toml"))?;
+                    if shared.servers.len() > 128 {
+                        return Err(Error::invalid("Too many project MCP servers"));
+                    }
+                    for (id, s) in shared.servers {
+                        s.check(&id)?;
+                        entries.insert(id, (s, "project".into()));
+                    }
                 }
-                let text = std::str::from_utf8(&bytes)
-                    .map_err(|_| Error::invalid("Mcp.toml must be UTF-8"))?;
-                let shared: Shared = toml_edit::de::from_str(text)
-                    .map_err(|_| Error::invalid("Invalid project Mcp.toml"))?;
-                if shared.servers.len() > 128 {
-                    return Err(Error::invalid("Too many project MCP servers"));
-                }
-                for (id, s) in shared.servers {
-                    s.check(&id)?;
-                    entries.insert(id, (s, "project".into()));
-                }
+                Err(Error::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e),
             }
-            Err(Error::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e),
         }
         if let Some(project) = self.project(root) {
             for (id, s) in &project.servers {

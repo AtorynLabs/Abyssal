@@ -1799,7 +1799,7 @@ mod tests {
     /// message holds.
     #[test]
     fn a_changed_attachment_renders_what_was_sent_from_a_copy_made_when_seen() {
-        let path = write("edited_by_rune.txt", b"version one");
+        let path = write("edited_by_abyssal.txt", b"version one");
         let mut file = Attachment::at(&path).unwrap();
         file.seal(1000);
         let before = rendered(&file);

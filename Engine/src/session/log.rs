@@ -97,7 +97,7 @@ pub fn usage(
             human(input),
             human(output)
         ),
-        // The provider's own usage frame, not a Abyssal-made object beside it:
+        // The provider's own usage frame, not an Abyssal-made object beside it:
         // `/logs` opens what the endpoint actually sent (owner, 2026-12-01).
         usage_detail(details),
     );
@@ -123,7 +123,7 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     /// The usage row opens to the provider's own frame. The panel used to
-    /// pretty-print a Abyssal-made `{input, output, cost, thinking}` object, which
+    /// pretty-print an Abyssal-made `{input, output, cost, thinking}` object, which
     /// told a reader nothing the provider had actually sent (owner, 2026-12-01).
     #[test]
     fn a_usage_log_keeps_the_providers_own_usage_object() {

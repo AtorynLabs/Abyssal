@@ -155,7 +155,7 @@ mod tests {
     /// A passed descriptor becomes Abyssal's own for the same file; credentials
     /// name Abyssal's process; anything else is left as written.
     #[test]
-    fn passed_descriptors_and_credentials_become_runes() {
+    fn passed_descriptors_and_credentials_become_abyssal() {
         let me = super::super::services::pidfd_open(std::process::id() as i32).unwrap();
         let file = std::fs::File::open("/proc/self/stat").unwrap();
         let theirs = file.as_raw_fd();

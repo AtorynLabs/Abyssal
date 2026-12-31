@@ -189,7 +189,7 @@ mod tests {
     #[test]
     fn the_program_is_found_after_whatever_options_its_loader_took() {
         let argv = |list: &[&str]| list.iter().map(OsString::from).collect::<Vec<_>>();
-        let is_rune = |arg: &OsStr| arg == "./abyss";
+        let is_abyssal = |arg: &OsStr| arg == "./abyss";
         let typed = argv(&[
             "/g/ld.so",
             "--library-path",
@@ -198,19 +198,22 @@ mod tests {
             "-resume",
             "4",
         ]);
-        assert_eq!(program_index(&typed, is_rune), Some(3));
+        assert_eq!(program_index(&typed, is_abyssal), Some(3));
         assert_eq!(
-            program_index(&argv(&["/g/ld.so", "./abyss"]), is_rune),
+            program_index(&argv(&["/g/ld.so", "./abyss"]), is_abyssal),
             Some(1)
         );
         let argv0 = argv(&["/g/ld.so", "--argv0", "abyss", "--inhibit-cache", "./abyss"]);
-        assert_eq!(program_index(&argv0, is_rune), Some(4));
+        assert_eq!(program_index(&argv0, is_abyssal), Some(4));
         assert_eq!(
-            program_index(&argv(&["./abyss"]), is_rune),
+            program_index(&argv(&["./abyss"]), is_abyssal),
             None,
             "the loader is first"
         );
-        assert_eq!(program_index(&argv(&["/g/ld.so", "--list"]), is_rune), None);
+        assert_eq!(
+            program_index(&argv(&["/g/ld.so", "--list"]), is_abyssal),
+            None
+        );
     }
 
     /// A test binary is started by its own path: nothing changes for it.

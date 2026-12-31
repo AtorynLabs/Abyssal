@@ -728,7 +728,7 @@ fn shared_runtime_unconfinable(program: &Path) -> Option<String> {
 }
 
 /// Take back every entry the ledger at `ledger` records, from the path it is
-/// on; what could not be taken back stays recorded, with why. A Abyssal still
+/// on; what could not be taken back stays recorded, with why. An Abyssal still
 /// running writes again what its next command needs.
 pub fn forget_grants(ledger: &Path) -> io::Result<Forgotten> {
     crate::panic::lock(session_holds()).clear();

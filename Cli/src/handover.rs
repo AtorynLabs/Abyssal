@@ -279,7 +279,7 @@ pub fn way_home() -> Option<abyssalengine::platform::Handed> {
 }
 
 /// Become the program `command` names, handing it `record` and the way back
-/// to this build. The one way a Abyssal process `exec`s a newer build of itself
+/// to this build. The one way an Abyssal process `exec`s a newer build of itself
 /// (a window, a session host, the picker). Returns only when the exec failed.
 pub fn exec(mut record: Handover, command: &mut std::process::Command) -> std::io::Error {
     record.program = abyssalengine::platform::own_program().ok();

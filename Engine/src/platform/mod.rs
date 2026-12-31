@@ -395,7 +395,7 @@ pub struct LocalTime {
 }
 
 /// [`program_launch`] as a command of the standard library's, for the
-/// places that `exec` or wait on a Abyssal build themselves.
+/// places that `exec` or wait on an Abyssal build themselves.
 pub fn program_command(program: &Path) -> std::process::Command {
     let launch = program_launch(program);
     let mut command = std::process::Command::new(&launch.program);

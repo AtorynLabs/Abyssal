@@ -200,7 +200,7 @@ fn normalize_profile_key(raw: &str) -> String {
     }
     let lower = t.to_ascii_lowercase();
     if lower.starts_with("abyssal-") || lower.starts_with("abyssal:") {
-        return format!("abyss:{}", sanitize_profile_slug(t));
+        return format!("abyssal:{}", sanitize_profile_slug(t));
     }
     lower
 }
@@ -1332,10 +1332,15 @@ fn short_cdp_profile_dir(port: u16) -> PathBuf {
 }
 
 fn sanitize_profile_slug(raw: &str) -> String {
-    let stripped = raw
-        .trim()
-        .trim_start_matches("abyss:")
-        .trim_start_matches("abyssal-");
+    let trimmed = raw.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    let stripped = if lower.starts_with("abyssal-") || lower.starts_with("abyssal:") {
+        &trimmed["abyssal-".len()..]
+    } else if lower.starts_with("abyss:") {
+        &trimmed["abyss:".len()..]
+    } else {
+        trimmed
+    };
     let slug: String = stripped
         .chars()
         .map(|c| {
@@ -3274,7 +3279,7 @@ fn wait_for_ready_state(
             &tab,
             "Runtime.evaluate",
             json!({
-                "expression": "({ready: document.readyState, url: String(location.href || ''), title: String(document.title || ''), marker: String(window.__runeNavGen || ''), hasBody: Boolean(document.body && document.body.children && document.body.children.length > 0)})",
+                "expression": "({ready: document.readyState, url: String(location.href || ''), title: String(document.title || ''), marker: String(window.__abyssalNavGen || ''), hasBody: Boolean(document.body && document.body.children && document.body.children.length > 0)})",
                 "returnByValue": true
             }),
         );
@@ -3355,7 +3360,7 @@ pub fn browser_navigate_for_profile(
         &tab,
         "Runtime.evaluate",
         json!({
-            "expression": format!("window.__runeNavGen = {}; true", serde_json::to_string(&nav_marker).unwrap_or_else(|_| "\"\"".into())),
+            "expression": format!("window.__abyssalNavGen = {}; true", serde_json::to_string(&nav_marker).unwrap_or_else(|_| "\"\"".into())),
             "returnByValue": true
         }),
     );
@@ -4560,7 +4565,7 @@ pub fn browser_screenshot_for_profile(
     })
 }
 
-/// Gracefully close a Abyssal-spawned CDP browser instance on `cdp_port`, or safely
+/// Gracefully close an Abyssal-spawned CDP browser instance on `cdp_port`, or safely
 /// detach without closing the browser when attached to the user's own browser.
 pub fn browser_close(cdp_port: Option<u16>) -> Result<()> {
     let port = resolve_cdp_port(cdp_port)?;
@@ -6078,7 +6083,7 @@ mod tests {
         )
         .unwrap();
 
-        let found = find_live_session_for_abyssal_dir("abyss:acct-reattach", &dir);
+        let found = find_live_session_for_abyssal_dir("abyssal:acct-reattach", &dir);
         assert_eq!(found, Some(port));
         assert_eq!(
             browser_ws_for_port(port).map(|(u, _)| u),
@@ -6328,5 +6333,18 @@ mod tests {
         assert!(validate_guest_profile_combo(true, Some("   ")).is_ok());
         assert!(validate_guest_profile_combo(false, Some("Default")).is_ok());
         assert!(validate_guest_profile_combo(false, Some("abyssal-work")).is_ok());
+    }
+
+    #[test]
+    fn persistent_profile_prefixes_normalize_identically() {
+        for raw in [
+            "abyssal-work",
+            "ABYSSAL-Work",
+            "abyssal:work",
+            "ABYSSAL:Work",
+        ] {
+            assert_eq!(sanitize_profile_slug(raw), "work", "{raw}");
+            assert_eq!(normalize_profile_key(raw), "abyssal:work", "{raw}");
+        }
     }
 }

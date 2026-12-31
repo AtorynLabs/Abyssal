@@ -1,4 +1,4 @@
-# Troubleshoot a Abyssal setting
+# Troubleshoot an Abyssal setting
 
 1. Ask what the user wants to achieve and what actually happened. Note the installed version, exact key/menu and whether the problem is this session or every session.
 2. Read the relevant topic and inspect only the necessary effective value with explain. Compare the factory default separately; a screenshot/custom value is not the default.

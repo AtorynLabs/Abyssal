@@ -604,7 +604,7 @@ mod tests {
             drop(pty);
             std::fs::read_to_string(&out).unwrap()
         };
-        // This test binary itself may run under a Abyssal terminal, which exports
+        // This test binary itself may run under an Abyssal terminal, which exports
         // the tree mark. A launch inherits the ambient environment by design, so
         // with no placement mark the value seen is the ambient one (or `none`).
         let ambient = std::env::var(TREE_VAR).ok();

@@ -856,7 +856,9 @@ impl Registry {
 
     pub fn register(&self, tool: Arc<dyn Tool>) -> Result<()> {
         if self.tools.iter().any(|t| t.name() == tool.name()) {
-            return Err(Error::invalid("External tool collides with a Abyssal tool"));
+            return Err(Error::invalid(
+                "External tool collides with an Abyssal tool",
+            ));
         }
         if !self.read_only {
             let mut entries = crate::panic::lock(&self.external);
@@ -1384,7 +1386,7 @@ fn first_sentence(description: &str) -> String {
 
 /// The name a model reaches for instead of the real one.
 ///
-/// Every entry is a plain synonym of a Abyssal tool, never a redirect to a
+/// Every entry is a plain synonym of an Abyssal tool, never a redirect to a
 /// different capability. Explicit and short on purpose: a similarity score
 /// matches `write_files` to `patch_file` — nearer by edit distance than to
 /// `create_file` — and taking that would be a silently wrong tool. A name that

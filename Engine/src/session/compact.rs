@@ -1,7 +1,7 @@
 //! Keeping a long conversation sendable.
 //!
 //! The loop sends the whole conversation on every model call. That is correct
-//! and cheap for a short session and impossible for a long one: a coding agent
+//! and cheap for a short session and impossible for a long one: a coding CLI
 //! pastes file contents into its own history, so the transcript grows faster
 //! than the work does, and eventually every call is mostly old file listings.
 //!

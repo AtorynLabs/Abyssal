@@ -1,7 +1,7 @@
 # Settings location and scope
 
 ## Where to configure Abyssal
-Global settings are in `$ABYSSAL_HOME/abyssal.toml`, normally `~/.atoryn/abyssal/abyssal.toml`. They apply to Abyssal using that home. A project's own abyssal.toml is not automatically a Abyssal settings file. `abyss -project <dir>` selects a workspace, not a different settings home.
+Global settings are in `$ABYSSAL_HOME/abyssal.toml`, normally `~/.atoryn/abyssal/abyssal.toml`. They apply to Abyssal using that home. A project's own abyssal.toml is not automatically an Abyssal settings file. `abyss -project <dir>` selects a workspace, not a different settings home.
 
 Settings UI is opened with Ctrl+G or `/settings`. Not every advanced TOML option has a UI row. The relevant guide says which method to use.
 

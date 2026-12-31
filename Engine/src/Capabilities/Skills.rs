@@ -39,6 +39,7 @@ pub fn discover(
 ) -> Result<(Vec<Skill>, Vec<Value>)> {
     let mut roots: Vec<(PathBuf, &str, &str)> = vec![
         (project.join(".abyssal/skills"), "abyss", "project"),
+        (project.join(".rune/skills"), "abyss", "project"),
         (project.join(".agents/skills"), "portable", "project"),
     ];
     if let Some(p) = settings.project(project) {
@@ -58,10 +59,10 @@ pub fn discover(
     }
     // An isolated Abyssal home must not discover the real user's skills by accident.
     let actual_home = crate::platform::home_dir();
-    if let Some(user) = actual_home.as_ref().filter(|user| {
-        settings
-            .portable_user_skills
-            .unwrap_or_else(|| home == user.join(".abyssal"))
+    if let Some(user) = actual_home.as_ref().filter(|_user| {
+        settings.portable_user_skills.unwrap_or_else(|| {
+            crate::store::identity::default_abyssal_home().as_deref() == Some(home)
+        })
     }) {
         roots.push((user.join(".agents/skills"), "portable", "user"));
         if settings.external_skills_compatibility {

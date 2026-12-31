@@ -56,7 +56,7 @@ impl Default for ModelSettings {
             max_output: None,
             frequency_penalty: None,
             presence_penalty: None,
-            // On by default: a coding agent that reasons before it edits is the
+            // On by default: a coding CLI that reasons before it edits is the
             // reason this engine exists, and the CLI shows the reasoning rather
             // than hiding it.
             thinking: true,

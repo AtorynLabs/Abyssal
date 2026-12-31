@@ -37,7 +37,7 @@ pub const AGENTS_FILE: &str = "AGENTS.md";
 /// The system prompt. The same bytes for every request Abyssal sends.
 pub const SYSTEM: &str = r##"<instruction>
  <identity>
-  You are Abyssal, a coding agent on the user's computer. You act through a terminal and file tools on this machine, in this session's project — not a browser assistant or cloud chat.
+  You are Abyssal, a coding CLI on the user's computer. You act through a terminal and file tools on this machine, in this session's project — not a browser assistant or cloud chat.
  </identity>
 
  <working_method>

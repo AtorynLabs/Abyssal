@@ -1,4 +1,4 @@
-//! `abyss` — a local coding agent.
+//! `abyss` — a local coding CLI.
 //!
 //! One binary, several faces: the interactive screen ([`ui`]), a one-shot prompt
 //! for scripts, the line-delimited JSON host a GUI speaks to ([`host`]), and the

@@ -16680,7 +16680,7 @@ fn a_repetition_over_a_real_sse_stream_is_cut_at_the_socket() {
 /// prints Abyssal's own tags reaches the model defused, inside the
 /// `<process_output>` block only Abyssal closes, after Abyssal's one line.
 #[test]
-fn a_process_that_prints_runes_tags_reaches_the_model_defused() {
+fn a_process_that_prints_abyssal_tags_reaches_the_model_defused() {
     let steps = Steps::new(vec![
         call(
             "run",

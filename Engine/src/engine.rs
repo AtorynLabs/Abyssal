@@ -3819,7 +3819,7 @@ impl crate::session::background::SessionWakeNotifier for EngineNotifier {
     fn queued(&self) -> usize {
         self.state
             .upgrade()
-            .map_or(0, |state| state.queued_from_rune())
+            .map_or(0, |state| state.queued_from_abyssal())
     }
 
     fn waiting(&self) {

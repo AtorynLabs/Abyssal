@@ -1036,7 +1036,7 @@ impl SessionState {
     /// How many characters of Abyssal's own notifications wait unread in the
     /// queue: what the next request carries already, so a notification raised
     /// now spends less of the output ceiling (`background_report`).
-    pub fn queued_from_rune(&self) -> usize {
+    pub fn queued_from_abyssal(&self) -> usize {
         panic::lock(&self.admission)
             .queue
             .iter()

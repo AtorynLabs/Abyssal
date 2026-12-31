@@ -895,3 +895,96 @@ fn product_help_prose_keeps_numbers_apart_from_words() {
         }
     }
 }
+
+#[test]
+fn project_abyssal_and_legacy_rune_skills_and_mcp_both_load_with_abyssal_precedence() {
+    let dir =
+        std::env::temp_dir().join(format!("abyssal-legacy-project-cap-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let home = dir.join("home");
+    let project = dir.join("proj");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::create_dir_all(&project).unwrap();
+
+    // Helper for valid SKILL.md packages.
+    let write_skill = |root: &Path, name: &str, desc: &str| {
+        let pkg = root.join(name);
+        std::fs::create_dir_all(&pkg).unwrap();
+        std::fs::write(
+            pkg.join("SKILL.md"),
+            format!("---\nname: {name}\ndescription: {desc}\n---\nInstructions for {name}.\n"),
+        )
+        .unwrap();
+    };
+    write_skill(
+        &project.join(".abyssal/skills"),
+        "shared-skill",
+        "From abyssal",
+    );
+    write_skill(
+        &project.join(".abyssal/skills"),
+        "new-only",
+        "Only in abyssal",
+    );
+    write_skill(
+        &project.join(".rune/skills"),
+        "shared-skill",
+        "From legacy rune",
+    );
+    write_skill(
+        &project.join(".rune/skills"),
+        "old-only",
+        "Only in legacy rune",
+    );
+
+    let settings = config::Settings {
+        portable_user_skills: Some(false),
+        ..config::Settings::default()
+    };
+    let (skills, _) = skills::discover(&settings, &home, &project).unwrap();
+    let active_names: Vec<&str> = skills
+        .iter()
+        .filter(|s| !s.shadowed)
+        .map(|s| s.name.as_str())
+        .collect();
+    assert!(active_names.contains(&"new-only"), "{active_names:?}");
+    assert!(active_names.contains(&"old-only"), "{active_names:?}");
+    let shared_active = skills
+        .iter()
+        .find(|s| s.name == "shared-skill" && !s.shadowed)
+        .expect("active shared-skill");
+    assert_eq!(shared_active.description, "From abyssal");
+    assert!(
+        skills
+            .iter()
+            .any(|s| s.name == "shared-skill" && s.shadowed && s.description == "From legacy rune"),
+        "legacy copy should remain shadowed behind .abyssal"
+    );
+
+    // MCP project merge: both `.rune/Mcp.toml` and `.abyssal/Mcp.toml` load, `.abyssal` wins.
+    std::fs::create_dir_all(project.join(".rune")).unwrap();
+    std::fs::create_dir_all(project.join(".abyssal")).unwrap();
+    std::fs::write(
+        project.join(".rune/Mcp.toml"),
+        "[servers.shared]\nurl = \"https://old.example/mcp\"\n[servers.legacy-only]\nurl = \"https://legacy.example/mcp\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        project.join(".abyssal/Mcp.toml"),
+        "[servers.shared]\nurl = \"https://new.example/mcp\"\n[servers.new-only]\nurl = \"https://new-only.example/mcp\"\n",
+    )
+    .unwrap();
+    let servers = settings.resolve_servers(&project).unwrap();
+    let by_id: std::collections::BTreeMap<_, _> =
+        servers.into_iter().map(|s| (s.id.clone(), s)).collect();
+    assert!(by_id.contains_key("legacy-only"));
+    assert!(by_id.contains_key("new-only"));
+    assert_eq!(
+        by_id["shared"].definition.url.as_deref(),
+        Some("https://new.example/mcp")
+    );
+    assert_eq!(by_id["legacy-only"].source, "project");
+    assert!(!by_id["legacy-only"].approved);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

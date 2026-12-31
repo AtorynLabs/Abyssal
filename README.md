@@ -5,7 +5,7 @@
 <h1 align="center">Abyssal</h1>
 
 <p align="center">
-  <strong>Local-first AI coding agent for your terminal.</strong><br>
+  <strong>Local-first AI coding CLI for your terminal.</strong><br>
   Bring your own key. Runs on Linux, macOS, and Windows.
 </p>
 

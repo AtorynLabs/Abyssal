@@ -166,7 +166,7 @@ jobs:
           rustup toolchain install "$toolchain" --profile minimal --component rustfmt --component clippy
 
       - name: Prepare isolated test directories
-        # A Abyssal home of the run's own; `runner` is no context of a job's env.
+        # An Abyssal home of the run's own; `runner` is no context of a job's env.
         run: |
           echo "ABYSSAL_HOME=$RUNNER_TEMP/abyssal-ci-home" >> "$GITHUB_ENV"
           mkdir -p target/test-tmp "$RUNNER_TEMP/abyssal-ci-home"
@@ -504,7 +504,7 @@ jobs:
           restore-keys: macos-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-
 
       - name: Prepare isolated test directories
-        # A Abyssal home of the run's own; `runner` is no context of a job's env.
+        # An Abyssal home of the run's own; `runner` is no context of a job's env.
         run: |
           echo "ABYSSAL_HOME=$RUNNER_TEMP/abyssal-ci-home" >> "$GITHUB_ENV"
           mkdir -p target/test-tmp "$RUNNER_TEMP/abyssal-ci-home"
