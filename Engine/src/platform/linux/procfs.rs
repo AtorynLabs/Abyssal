@@ -59,6 +59,354 @@ pub fn boot_id() -> Option<String> {
     (!id.is_empty()).then(|| id.to_string())
 }
 
+fn parent_of(pid: u32) -> Option<u32> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let rest = &stat[stat.rfind(')')? + 2..];
+    rest.split_whitespace().nth(1)?.parse().ok()
+}
+
+/// This process and its ancestors must never be force-stopped: `abyss -migrate`
+/// can itself be started from an Abyssal shell or session.
+fn protected_ancestors() -> std::collections::HashSet<u32> {
+    let mut protected = std::collections::HashSet::new();
+    let mut current = std::process::id();
+    for _ in 0..64 {
+        let Some(parent) = parent_of(current) else {
+            break;
+        };
+        if parent <= 1 || parent == current || !protected.insert(parent) {
+            break;
+        }
+        current = parent;
+    }
+    protected
+}
+
+/// `rune` or `abyss` when `pid` is one of the two product executables.
+fn app_kind(pid: u32) -> Option<&'static str> {
+    let mut names = Vec::new();
+    if let Ok(exe) = std::fs::read_link(format!("/proc/{pid}/exe")) {
+        names.push(exe);
+    }
+    if let Ok(raw) = std::fs::read(format!("/proc/{pid}/cmdline")) {
+        if let Some(first) = raw.split(|byte| *byte == 0).next() {
+            if !first.is_empty() {
+                names.push(PathBuf::from(String::from_utf8_lossy(first).into_owned()));
+            }
+        }
+    }
+    if let Ok(comm) = std::fs::read_to_string(format!("/proc/{pid}/comm")) {
+        names.push(PathBuf::from(comm.trim()));
+    }
+    for name in names {
+        let cleaned = name
+            .to_string_lossy()
+            .trim_end_matches(" (deleted)")
+            .to_ascii_lowercase();
+        let base = std::path::Path::new(&cleaned)
+            .file_name()
+            .and_then(|value| value.to_str())
+            .unwrap_or(&cleaned);
+        let stem = base.strip_suffix(".exe").unwrap_or(base);
+        if stem == "rune" {
+            return Some("rune");
+        }
+        if stem == "abyss" {
+            return Some("abyss");
+        }
+    }
+    None
+}
+
+fn env_path(environ: &[u8], key: &str) -> Option<PathBuf> {
+    let prefix = format!("{key}=");
+    environ.split(|byte| *byte == 0).find_map(|entry| {
+        let entry = std::str::from_utf8(entry).ok()?;
+        let value = entry.strip_prefix(&prefix)?;
+        (!value.is_empty()).then(|| PathBuf::from(value))
+    })
+}
+
+/// The home directory a live `rune`/`abyss` process uses, resolved the same
+/// way the binaries resolve it, so force-stop only targets the home whose
+/// locks are busy and never unrelated sessions in another home.
+fn app_process_home(pid: u32) -> Option<PathBuf> {
+    let kind = app_kind(pid)?;
+    let environ = std::fs::read(format!("/proc/{pid}/environ")).ok()?;
+    let home = env_path(&environ, "HOME");
+    let rune_home = env_path(&environ, "RUNE_HOME");
+    let abyssal_home = env_path(&environ, "ABYSSAL_HOME");
+    let raw = if kind == "rune" {
+        rune_home.or_else(|| home.map(|base| base.join(".rune")))?
+    } else if let Some(home) = abyssal_home {
+        home
+    } else if let Some(candidate) = rune_home {
+        let looks_abyssal = candidate.join(".atoryn-abyssal-owner.json").exists()
+            || candidate.join("abyssal.db").exists()
+            || candidate.join("abyssal.toml").exists();
+        let looks_legacy =
+            candidate.join("rune.db").exists() || candidate.join("rune.toml").exists();
+        if looks_abyssal || !looks_legacy {
+            candidate
+        } else {
+            home.map(|base| base.join(".atoryn").join("abyssal"))?
+        }
+    } else {
+        home.map(|base| base.join(".atoryn").join("abyssal"))?
+    };
+    Some(crate::jail::canonical_spelling(&raw))
+}
+
+/// PIDs holding one of the given lock files, plus live `rune`/`abyss`
+/// processes (windows and hosts) using the same home. Killing only the host
+/// lets a live window reconnect and spawn a replacement host immediately, so
+/// the force-stop targets the whole app-side owner set.
+pub fn lock_holder_pids(paths: &[std::path::PathBuf]) -> Vec<u32> {
+    use std::os::unix::fs::MetadataExt;
+    let me = std::process::id();
+    let protected = protected_ancestors();
+    let mut wanted = std::collections::HashSet::new();
+    let mut homes = std::collections::HashSet::new();
+    for path in paths {
+        if let Some(home) = path.parent().and_then(std::path::Path::parent) {
+            homes.insert(crate::jail::canonical_spelling(home));
+        }
+        if let Ok(meta) = std::fs::metadata(path) {
+            let dev = meta.dev();
+            let major = libc::major(dev);
+            let minor = libc::minor(dev);
+            wanted.insert(format!("{:02x}:{:02x}:{}", major, minor, meta.ino()));
+        }
+    }
+    let mut pids = Vec::new();
+    if !wanted.is_empty() {
+        if let Ok(raw) = std::fs::read_to_string("/proc/locks") {
+            for line in raw.lines() {
+                let fields: Vec<&str> = line.split_whitespace().collect();
+                if fields.len() < 6 {
+                    continue;
+                }
+                // `1: FLOCK ADVISORY WRITE <pid> <major>:<minor>:<inode> <start> <end>`
+                if !matches!(fields.get(1), Some(&"FLOCK" | &"POSIX")) {
+                    continue;
+                }
+                if !wanted.contains(fields[5]) {
+                    continue;
+                }
+                if let Ok(pid) = fields[4].parse::<u32>() {
+                    if !protected.contains(&pid) {
+                        pids.push(pid);
+                    }
+                }
+            }
+        }
+    }
+    if !homes.is_empty() {
+        if let Ok(entries) = std::fs::read_dir("/proc") {
+            for entry in entries.flatten() {
+                let Some(pid) = entry
+                    .file_name()
+                    .to_str()
+                    .and_then(|s| s.parse::<u32>().ok())
+                else {
+                    continue;
+                };
+                if pid <= 1 || pid == me || protected.contains(&pid) {
+                    continue;
+                }
+                if app_process_home(pid).is_some_and(|home| homes.contains(&home)) {
+                    pids.push(pid);
+                }
+            }
+        }
+    }
+    pids.sort_unstable();
+    pids.dedup();
+    pids
+}
+
+#[cfg(test)]
+mod lock_tests {
+    use super::lock_holder_pids;
+
+    #[test]
+    fn proc_locks_reports_the_pid_holding_a_flock() {
+        let dir = std::env::temp_dir().join(format!(
+            "abyss-proc-lock-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("test.lock");
+        let lock = crate::lock::exclusive(&path, crate::lock::Wait::No).unwrap();
+        let pids = lock_holder_pids(std::slice::from_ref(&path));
+        assert!(
+            pids.contains(&std::process::id()),
+            "held flock must report this pid: {pids:?}"
+        );
+        drop(lock);
+        let after = lock_holder_pids(std::slice::from_ref(&path));
+        assert!(
+            !after.contains(&std::process::id()),
+            "released flock must disappear: {after:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn force_stop_terminates_child_holding_a_lock_file() {
+        if std::process::Command::new("python3")
+            .arg("--version")
+            .output()
+            .is_err()
+        {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!(
+            "abyss-proc-kill-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("session_9.lock");
+        std::fs::write(&path, b"").unwrap();
+        let mut child = std::process::Command::new("python3")
+            .arg("-c")
+            .arg("import fcntl,sys,time; f=open(sys.argv[1],'w'); fcntl.flock(f, fcntl.LOCK_EX); time.sleep(30)")
+            .arg(&path)
+            .spawn()
+            .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let mut held = Vec::new();
+        while std::time::Instant::now() < deadline {
+            held = lock_holder_pids(std::slice::from_ref(&path));
+            if !held.is_empty() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(!held.is_empty(), "child should hold the lock");
+        crate::platform::terminate_process_pids(&[child.id()], 500);
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert!(
+            lock_holder_pids(std::slice::from_ref(&path)).is_empty(),
+            "lock released after force stop"
+        );
+        let _ = child.wait();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn force_stop_also_targets_the_parent_app_that_respawns_the_host() {
+        let dash = ["/usr/bin/dash", "/bin/dash"]
+            .into_iter()
+            .find(|path| std::path::Path::new(path).is_file());
+        let Some(dash) = dash else { return };
+        if std::process::Command::new("python3")
+            .arg("--version")
+            .output()
+            .is_err()
+        {
+            return;
+        }
+        let root = std::env::temp_dir().join(format!(
+            "abyss-proc-respawn-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        ));
+        let home = root.join(".rune");
+        std::fs::create_dir_all(home.join("run")).unwrap();
+        let rune = root.join("rune");
+        std::fs::copy(dash, &rune).unwrap();
+        let lock_path = home.join("run/session_9.Host.lock");
+        std::fs::write(&lock_path, b"").unwrap();
+        let script = "while :; do python3 -c 'import fcntl,sys,time; f=open(sys.argv[1],\"a\"); fcntl.flock(f, fcntl.LOCK_EX); time.sleep(30)' \"$1\" & wait $!; done";
+        let mut parent = {
+            let mut attempt = 0;
+            loop {
+                match std::process::Command::new(&rune)
+                    .arg("-c")
+                    .arg(script)
+                    .arg("rune")
+                    .arg(&lock_path)
+                    .env("HOME", &root)
+                    .env_remove("RUNE_HOME")
+                    .env_remove("ABYSSAL_HOME")
+                    .spawn()
+                {
+                    Ok(child) => break child,
+                    Err(error) if error.raw_os_error() == Some(libc::ETXTBSY) && attempt < 20 => {
+                        attempt += 1;
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                    }
+                    Err(error) => panic!("spawn test rune parent: {error}"),
+                }
+            }
+        };
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let mut pids = Vec::new();
+        while std::time::Instant::now() < deadline {
+            pids = lock_holder_pids(std::slice::from_ref(&lock_path));
+            if pids.contains(&parent.id()) && pids.len() >= 2 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(
+            pids.contains(&parent.id()),
+            "live rune window must be included: {pids:?}"
+        );
+        let child_pid = pids
+            .iter()
+            .copied()
+            .find(|pid| *pid != parent.id() && *pid != std::process::id())
+            .expect("host child pid");
+        // Reproduce the reported bug: killing only the host lets the window
+        // respawn it and keep the lock held.
+        crate::platform::terminate_process_pids(&[child_pid], 500);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let mut respawned = Vec::new();
+        while std::time::Instant::now() < deadline {
+            respawned = lock_holder_pids(std::slice::from_ref(&lock_path));
+            if respawned
+                .iter()
+                .any(|pid| *pid != parent.id() && *pid != child_pid)
+                && respawned.contains(&parent.id())
+            {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(
+            respawned.contains(&parent.id())
+                && respawned
+                    .iter()
+                    .any(|pid| *pid != parent.id() && *pid != child_pid),
+            "parent should respawn a replacement host: {respawned:?}"
+        );
+        crate::platform::terminate_process_pids(&respawned, 500);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while std::time::Instant::now() < deadline {
+            if lock_holder_pids(std::slice::from_ref(&lock_path)).is_empty() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(
+            lock_holder_pids(std::slice::from_ref(&lock_path)).is_empty(),
+            "window and host are both gone, so the lock cannot respawn"
+        );
+        let _ = parent.wait();
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
 /// Current resident set size (RSS) of this process in bytes (`/proc/self/statm`).
 pub fn process_rss_bytes() -> Option<u64> {
     let statm = std::fs::read_to_string("/proc/self/statm").ok()?;

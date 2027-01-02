@@ -472,6 +472,7 @@ fn stream() -> Vec<Event> {
             input: 5,
             output: 2,
             cached: 0,
+            cache_write: 0,
             cost: Some(0.001),
         },
         // The engine says the session's whole cost after each recorded request.

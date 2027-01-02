@@ -31,6 +31,9 @@ use windows_sys::Win32::Storage::FileSystem::{
     PIPE_ACCESS_INBOUND, PIPE_ACCESS_OUTBOUND,
 };
 use windows_sys::Win32::System::Console::HPCON;
+use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+};
 use windows_sys::Win32::System::JobObjects::{
     AssignProcessToJobObject, CreateJobObjectW, JobObjectBasicAccountingInformation,
     JobObjectBasicUIRestrictions, JobObjectExtendedLimitInformation, OpenJobObjectW,
@@ -1160,6 +1163,81 @@ pub fn group_alive(pid: i32) -> bool {
     match job_of(pid) {
         Some(job) => job_alive(&job),
         None => process_alive(pid),
+    }
+}
+
+/// Windows has no procfs lock-owner table in this contract.
+/// Discover running `rune.exe` / `abyss.exe` processes that may hold migration
+/// locks on Windows, excluding this process and its ancestor chain.
+pub fn lock_holder_pids(paths: &[std::path::PathBuf]) -> Vec<u32> {
+    if paths.is_empty() {
+        return Vec::new();
+    }
+    let me = unsafe { GetCurrentProcessId() };
+    let Ok(snapshot) = owned(unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else {
+        return Vec::new();
+    };
+    let mut entry: PROCESSENTRY32W = unsafe { std::mem::zeroed() };
+    entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+    let mut parents: HashMap<u32, u32> = HashMap::new();
+    let mut candidates: Vec<u32> = Vec::new();
+    let mut ok = unsafe { Process32FirstW(snapshot.as_raw_handle(), &mut entry) } != 0;
+    while ok {
+        let pid = entry.th32ProcessID;
+        parents.insert(pid, entry.th32ParentProcessID);
+        let nul = entry
+            .szExeFile
+            .iter()
+            .position(|&c| c == 0)
+            .unwrap_or(entry.szExeFile.len());
+        let name = String::from_utf16_lossy(&entry.szExeFile[..nul]).to_ascii_lowercase();
+        if matches!(name.as_str(), "rune.exe" | "abyss.exe") && pid > 1 && pid != me {
+            candidates.push(pid);
+        }
+        ok = unsafe { Process32NextW(snapshot.as_raw_handle(), &mut entry) } != 0;
+    }
+    let mut protected = std::collections::HashSet::new();
+    let mut cur = me;
+    for _ in 0..64 {
+        if !protected.insert(cur) {
+            break;
+        }
+        match parents.get(&cur).copied() {
+            Some(parent) if parent > 1 && parent != cur => cur = parent,
+            _ => break,
+        }
+    }
+    candidates.retain(|pid| !protected.contains(pid));
+    candidates.sort_unstable();
+    candidates.dedup();
+    candidates
+}
+
+/// Terminate specific PIDs on Windows and wait up to `grace_ms` for exit.
+pub fn terminate_process_pids(pids: &[u32], grace_ms: u64) {
+    let me = unsafe { GetCurrentProcessId() };
+    let mut handles: Vec<OwnedHandle> = Vec::new();
+    for &pid in pids {
+        if pid <= 1 || pid == me {
+            continue;
+        }
+        if let Some(proc_h) = open_process(pid as i32, PROCESS_TERMINATE | PROCESS_SYNCHRONIZE) {
+            let _ = unsafe { TerminateProcess(proc_h.as_raw_handle(), 1) };
+            handles.push(proc_h);
+        }
+    }
+    if handles.is_empty() {
+        return;
+    }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(grace_ms);
+    for h in handles {
+        let remaining = deadline
+            .saturating_duration_since(std::time::Instant::now())
+            .as_millis()
+            .min(u32::MAX as u128) as u32;
+        unsafe {
+            WaitForSingleObject(h.as_raw_handle(), remaining);
+        }
     }
 }
 

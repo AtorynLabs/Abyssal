@@ -380,6 +380,254 @@ fn wait_for_key_on_screen(
     }
 }
 
+fn locks_busy(info: &MigrationCheck) -> bool {
+    info.source_locks.as_ref().is_some_and(|l| l.is_busy())
+        || info.destination_locks.as_ref().is_some_and(|l| l.is_busy())
+}
+
+fn lock_summary(info: &MigrationCheck) -> (String, String) {
+    let source = info
+        .source_locks
+        .as_ref()
+        .filter(|l| l.is_busy())
+        .map(|l| l.summary())
+        .unwrap_or_else(|| "idle".into());
+    let destination = info
+        .destination_locks
+        .as_ref()
+        .filter(|l| l.is_busy())
+        .map(|l| l.summary())
+        .unwrap_or_else(|| "idle".into());
+    (source, destination)
+}
+
+fn render_lock_prompt(
+    info: &MigrationCheck,
+    status: Option<&str>,
+    selected: usize,
+    cols: usize,
+) -> Vec<String> {
+    let max_w = cols.saturating_sub(4).max(36);
+    let (source, destination) = lock_summary(info);
+    let mut out = Vec::new();
+    out.push(format!("{ACCENT}{BOLD}Active processes detected{RESET}"));
+    out.push(String::new());
+    for line in ansi::wrap(&format!("Rune source locks: {source}"), max_w.min(80)) {
+        out.push(format!("{TEXT}{line}{RESET}"));
+    }
+    for line in ansi::wrap(
+        &format!("Abyssal destination locks: {destination}"),
+        max_w.min(80),
+    ) {
+        out.push(format!("{TEXT}{line}{RESET}"));
+    }
+    if let Some(status) = status {
+        out.push(String::new());
+        out.push(format!("{MUTED}{}{RESET}", ansi::truncate(status, max_w)));
+    }
+    out.push(String::new());
+    let options = [
+        (
+            "Force-stop and retry",
+            "Terminate active rune/abyss lock holders, re-check, then migrate",
+        ),
+        ("Exit", "Close without killing processes or copying files"),
+    ];
+    for (idx, (label, desc)) in options.iter().enumerate() {
+        if idx == selected {
+            out.push(format!(
+                "{ACCENT}{BOLD}› {label}{RESET}      {ACCENT}{}{RESET}",
+                ansi::truncate(desc, max_w.saturating_sub(label.len() + 8).max(20))
+            ));
+        } else {
+            out.push(format!(
+                "  {TEXT}{label}{RESET}   {MUTED}{}{RESET}",
+                ansi::truncate(desc, max_w.saturating_sub(label.len() + 5).max(20))
+            ));
+        }
+    }
+    out.push(String::new());
+    out.push(format!(
+        "   {ACCENT}↑/↓{RESET} {MUTED}move{RESET}  {MUTED}·{RESET}  {ACCENT}1-2{RESET} {MUTED}select{RESET}  {MUTED}·{RESET}  {ACCENT}enter{RESET} {MUTED}confirm{RESET}  {MUTED}·{RESET}  {ACCENT}esc{RESET} {MUTED}exit{RESET}"
+    ));
+    out
+}
+
+/// Offer the standard Abyssal prompt when migration locks are held, kill the
+/// holders on request, and re-check until clear (returns the refreshed check)
+/// or the user exits (returns `None`).
+pub fn resolve_active_locks(info: &MigrationCheck) -> Option<MigrationCheck> {
+    if !locks_busy(info) {
+        return Some(info.clone());
+    }
+    if !cli_ui::is_rich() {
+        eprintln!(
+            "Active Rune/Abyssal processes hold migration locks (source: {}, destination: {}).",
+            lock_summary(info).0,
+            lock_summary(info).1
+        );
+        eprint!("Force-stop them and retry migration? [y/N]: ");
+        let _ = std::io::Write::flush(&mut std::io::stderr());
+        let mut line = String::new();
+        if std::io::stdin().read_line(&mut line).is_err() {
+            return None;
+        }
+        if !matches!(line.trim().to_ascii_lowercase().as_str(), "1" | "y" | "yes") {
+            return None;
+        }
+        return match identity::force_stop_active_locks(info) {
+            Ok(_) => {
+                let updated = identity::check_migration(&info.source, &info.destination);
+                if locks_busy(&updated) {
+                    None
+                } else {
+                    Some(updated)
+                }
+            }
+            Err(error) => {
+                eprintln!("{error}");
+                None
+            }
+        };
+    }
+    let Ok(term_guard) = term::Term::enter(false) else {
+        return None;
+    };
+    let (tx, rx) = mpsc::channel();
+    input::spawn(tx);
+    let mut writer = FrameWriter::new();
+    let (mut rows, mut cols) = term_guard.size();
+    let mut current = info.clone();
+    let mut status: Option<String> = None;
+    let mut selected = 0usize;
+    let mut lines = render_lock_prompt(&current, status.as_deref(), selected, cols as usize);
+    writer.paint_centered(&lines, rows as usize, cols as usize);
+    let mut kill_now = false;
+    let mut exit_now = false;
+    loop {
+        match rx.recv_timeout(Duration::from_millis(80)) {
+            Ok(Key::Up | Key::Char('k')) => {
+                selected = selected.saturating_sub(1);
+            }
+            Ok(Key::Down | Key::Char('j')) => {
+                selected = (selected + 1).min(1);
+            }
+            Ok(Key::Char('1')) | Ok(Key::Enter) if selected == 0 => {
+                kill_now = true;
+                break;
+            }
+            Ok(Key::Char('2')) | Ok(Key::Enter) if selected == 1 => {
+                exit_now = true;
+                break;
+            }
+            Ok(Key::Enter) => {
+                kill_now = selected == 0;
+                exit_now = selected == 1;
+                break;
+            }
+            Ok(Key::Esc | Key::Ctrl('c') | Key::Ctrl('d') | Key::Char('q')) => {
+                exit_now = true;
+                break;
+            }
+            Ok(_) => {}
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                let (r, c) = term_guard.size();
+                if r != rows || c != cols {
+                    rows = r;
+                    cols = c;
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                exit_now = true;
+                break;
+            }
+        }
+        lines = render_lock_prompt(&current, status.as_deref(), selected, cols as usize);
+        writer.paint_centered(&lines, rows as usize, cols as usize);
+    }
+    if exit_now {
+        drain_and_release(&rx);
+        drop(term_guard);
+        return None;
+    }
+    if kill_now {
+        let outcome = identity::force_stop_active_locks(&current);
+        let refreshed = identity::check_migration(&current.source, &current.destination);
+        if !locks_busy(&refreshed) {
+            drain_and_release(&rx);
+            drop(term_guard);
+            return Some(refreshed);
+        }
+        status = Some(match outcome {
+            Ok(pids) => format!(
+                "Stopped {} process(es), but locks are still held. Retry or exit.",
+                pids.len()
+            ),
+            Err(error) => format!("{error}"),
+        });
+        current = refreshed;
+        selected = 0;
+        lines = render_lock_prompt(&current, status.as_deref(), selected, cols as usize);
+        writer.paint_centered(&lines, rows as usize, cols as usize);
+        // Continue waiting for the user to choose retry or exit.
+        loop {
+            match rx.recv_timeout(Duration::from_millis(80)) {
+                Ok(Key::Up | Key::Char('k')) => selected = 0,
+                Ok(Key::Down | Key::Char('j')) => selected = 1,
+                Ok(Key::Char('1')) => selected = 0,
+                Ok(Key::Char('2')) => selected = 1,
+                Ok(Key::Enter) => {
+                    if selected == 0 {
+                        if identity::force_stop_active_locks(&current).is_ok() {
+                            let next =
+                                identity::check_migration(&current.source, &current.destination);
+                            if !locks_busy(&next) {
+                                drain_and_release(&rx);
+                                drop(term_guard);
+                                return Some(next);
+                            }
+                            current = next;
+                            status = Some("Locks are still held. Retry or exit.".into());
+                        } else {
+                            status = Some(
+                                "Could not identify the active lock holders; close Rune/Abyssal manually."
+                                    .into(),
+                            );
+                        }
+                    } else {
+                        drain_and_release(&rx);
+                        drop(term_guard);
+                        return None;
+                    }
+                }
+                Ok(Key::Esc | Key::Ctrl('c') | Key::Ctrl('d') | Key::Char('q')) => {
+                    drain_and_release(&rx);
+                    drop(term_guard);
+                    return None;
+                }
+                Ok(_) => {}
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    let (r, c) = term_guard.size();
+                    if r != rows || c != cols {
+                        rows = r;
+                        cols = c;
+                    }
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    drain_and_release(&rx);
+                    drop(term_guard);
+                    return None;
+                }
+            }
+            lines = render_lock_prompt(&current, status.as_deref(), selected, cols as usize);
+            writer.paint_centered(&lines, rows as usize, cols as usize);
+        }
+    }
+    drain_and_release(&rx);
+    drop(term_guard);
+    None
+}
+
 /// Interactive prompt -> live progress -> receipt -> optional seamless `Term`
 /// handoff into `ui::run_with_term` so there is never a blank screen, never a
 /// `stdin().read_line()` deadlock, and never a flicker between stages.
@@ -390,6 +638,15 @@ pub fn run_interactive(
     keep_term_for_ui: bool,
 ) -> (MigrateOutcome, Option<MigrationReport>, Option<term::Term>) {
     theme::init();
+    let resolved = if locks_busy(info) {
+        match resolve_active_locks(info) {
+            Some(updated) => Some(updated),
+            None => return (MigrateOutcome::Exit, None, None),
+        }
+    } else {
+        None
+    };
+    let info = resolved.as_ref().unwrap_or(info);
     let (banner_state, cwd) = load_banner_state(info, project);
     if !cli_ui::is_rich() {
         return match prompt_choice_inline(info, allow_dismiss, false) {
@@ -716,11 +973,7 @@ pub fn run_interactive(
                 ));
             }
             Err(err) => {
-                screen_lines.push(cli_ui::notice(
-                    Badge::Fail,
-                    &format!("Migration failed (Rune untouched): {err}"),
-                    true,
-                ));
+                screen_lines.push(migration_failure_notice(err, block_w));
                 screen_lines.push(String::new());
                 screen_lines.push(format!(
                     "  {ACCENT}enter{RESET} {MUTED}open Abyssal{RESET}  {MUTED}·{RESET}  {ACCENT}esc{RESET} {MUTED}exit{RESET}"
@@ -1493,6 +1746,57 @@ fn drive_progress_loop(
     (result, final_lines, elapsed, block_w, ctrl_c_count >= 2)
 }
 
+/// Keep failure text short and single-line so it never widens the centered
+/// migration block or wraps over the progress bar. The full cause remains in
+/// the underlying error for logs/diagnostics.
+fn short_migration_failure(err: &str) -> String {
+    let lower = err.to_ascii_lowercase();
+    if lower.contains("still active") {
+        let who = if lower.contains("abyssal") && !lower.contains("rune") {
+            "Abyssal"
+        } else {
+            "Rune"
+        };
+        let session = err
+            .split('#')
+            .nth(1)
+            .and_then(|rest| rest.split(|c: char| !c.is_ascii_digit()).next())
+            .filter(|id| !id.is_empty());
+        return match session {
+            Some(id) => format!("{who} still active (#{id}); close it and retry."),
+            None => format!("{who} still active; close it and retry."),
+        };
+    }
+    if lower.contains("already contains abyssal data") {
+        return "Destination already contains Abyssal data.".into();
+    }
+    if lower.contains("foreign directory") {
+        return "Destination is a foreign directory.".into();
+    }
+    if lower.contains("must be separate") {
+        return "Source and destination must be separate.".into();
+    }
+    if lower.contains("does not look like") {
+        return "Legacy Rune data folder is invalid.".into();
+    }
+    let first = err.lines().next().unwrap_or("Migration failed");
+    let clean = first
+        .trim()
+        .strip_prefix("invalid:")
+        .map(str::trim)
+        .unwrap_or(first.trim());
+    ansi::truncate(clean, 60)
+}
+
+fn migration_failure_notice(err: &str, block_w: usize) -> String {
+    let max_msg = block_w.saturating_sub(4).max(24);
+    let mut message = short_migration_failure(err);
+    if ansi::width(&message) > max_msg {
+        message = ansi::truncate(&message, max_msg);
+    }
+    cli_ui::notice(Badge::Fail, &message, true)
+}
+
 fn format_scrollback_receipt(
     final_lines: &[String],
     result: &Result<MigrationReport, String>,
@@ -1526,7 +1830,7 @@ fn format_scrollback_receipt(
             out.push('\n');
             out.push_str(&cli_ui::error_block(
                 "migration failed",
-                err,
+                &short_migration_failure(err),
                 &[],
                 None,
                 None,
@@ -1818,6 +2122,73 @@ mod tests {
         let receipt = ansi::plain(&format_receipt(&rep, 5.0));
         assert!(receipt.starts_with("Summary\n"));
         assert!(!receipt.contains("────────"));
+    }
+
+    #[test]
+    fn active_lock_prompt_offers_force_stop_and_exit() {
+        let info = MigrationCheck {
+            source: PathBuf::from("/home/u/.rune"),
+            destination: PathBuf::from("/home/u/.atoryn/abyssal"),
+            legacy_profile: "rune".into(),
+            legacy_valid: true,
+            destination_initialized: false,
+            destination_empty_skeleton: true,
+            dismissal_marked: false,
+            destination_foreign: false,
+            session_count: 2,
+            has_config: true,
+            has_vault: false,
+            has_browser_profiles: false,
+            source_locks: Some(identity::ActiveLocks {
+                lifecycle: true,
+                session_ids: vec![956],
+                ..Default::default()
+            }),
+            destination_locks: None,
+            diff: None,
+            incomplete_migration: None,
+        };
+        assert!(locks_busy(&info));
+        let lines = ansi::plain(&render_lock_prompt(&info, None, 0, 100).join("\n"));
+        assert!(lines.contains("Active processes detected"), "{lines}");
+        assert!(lines.contains("Force-stop and retry"), "{lines}");
+        assert!(lines.contains("Exit"), "{lines}");
+        assert!(lines.contains("#956"), "{lines}");
+    }
+
+    #[test]
+    fn migration_failure_notice_is_one_short_line_that_keeps_the_block_centered() {
+        let long = "invalid: legacy Rune is still active (session #983); close Rune and retry `abyss -migrate` (nothing was modified)";
+        let notice = migration_failure_notice(long, 69);
+        let plain = ansi::plain(&notice);
+        assert!(!plain.contains('\n'), "{plain}");
+        assert!(
+            ansi::width(&notice) <= 69,
+            "failure notice must not widen the 69-column centered block: width={} {plain}",
+            ansi::width(&notice)
+        );
+        assert!(plain.contains("Rune still active (#983)"), "{plain}");
+        assert!(plain.contains("close it and retry"), "{plain}");
+        assert!(!plain.contains("nothing was modified"), "{plain}");
+
+        let generic = migration_failure_notice(
+            "invalid: something unexpectedly long that would otherwise span the whole terminal width and break centering completely",
+            69,
+        );
+        assert!(ansi::width(&generic) <= 69, "{}", ansi::plain(&generic));
+        assert!(!ansi::plain(&generic).contains('\n'));
+
+        let many = migration_failure_notice(
+            "invalid: legacy Rune is still active (sessions #985, #986, #987, #988, #989, #990 (+14 more)); close Rune and retry `abyss -migrate` (nothing was modified)",
+            69,
+        );
+        let many_plain = ansi::plain(&many);
+        assert!(!many_plain.contains('\n'), "{many_plain}");
+        assert!(ansi::width(&many) <= 69, "{many_plain}");
+        assert!(
+            many_plain.contains("Rune still active (#985)"),
+            "{many_plain}"
+        );
     }
 
     #[test]

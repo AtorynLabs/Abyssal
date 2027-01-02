@@ -1438,6 +1438,9 @@ pub enum Hit {
     LinkCopy,
     /// A transcript block, by its index in `app.blocks`.
     Block(usize),
+    /// A finished-turn metrics row, toggled between compact and detailed
+    /// token counts by a single click.
+    TurnMetrics(usize),
     /// One worker inside a `spawn_sub_agent` step `(block_idx, worker_idx)`.
     SubAgentStep(usize, usize),
     Settings(super::settings::Target),
@@ -1663,7 +1666,7 @@ fn draw_group(app: &App, group: &Group, width: usize, cache: &mut StepCache) -> 
 #[derive(Default)]
 pub(super) struct StepCache {
     entries: std::collections::HashMap<usize, (u64, Sink)>,
-    ambient: Option<(Ambient, Vec<u64>)>,
+    ambient: Option<(Ambient, std::sync::Arc<[u64]>)>,
 }
 
 impl StepCache {
@@ -1671,8 +1674,8 @@ impl StepCache {
     /// running turn are ever re-asked for, so a bound costs nothing real.
     const LIMIT: usize = 4096;
 
-    fn prime(&mut self, ambient: &Ambient, stamps: &[u64]) {
-        self.ambient = Some((ambient.clone(), stamps.to_vec()));
+    fn prime(&mut self, ambient: &Ambient, stamps: &std::sync::Arc<[u64]>) {
+        self.ambient = Some((ambient.clone(), std::sync::Arc::clone(stamps)));
         if self.entries.len() > Self::LIMIT {
             self.entries.clear();
         }
@@ -1783,6 +1786,15 @@ pub struct Transcript {
     /// the honest measure of "a frame costs in proportion to what changed",
     /// which a clock on a loaded machine is not.
     drawn: usize,
+    /// Cached grouping of `app.blocks` and per-block stamps while the block
+    /// list has not changed; keeps head-fill frames from rebuilding both over
+    /// the whole transcript every tick.
+    groups: Vec<Group>,
+    stamps: std::sync::Arc<[u64]>,
+    /// Head groups drawn during background fill, waiting above the visible
+    /// tail. Buffering avoids inserting at the front of every line vector on
+    /// each frame (quadratic on very long sessions); flushed once in order.
+    pending_head: Vec<(u64, Sink)>,
     /// Lines of single steps inside Steps groups, by block index and stamp.
     /// A running turn is one Steps group; without this every delta redrew
     /// every step of the turn — diffs, markdown, terminal output (audit S3).
@@ -2182,13 +2194,20 @@ impl BlockMeasure {
                 duration_ms,
                 tok_in,
                 tok_out,
+                cache_in,
+                cache_write,
                 steps,
                 status,
                 completed_at_ms,
+                expanded,
                 ..
             } => BlockMeasure {
                 kind: 7,
-                text: status.len() + (*tok_in as usize) + (*tok_out as usize),
+                text: status.len()
+                    + (*tok_in as usize)
+                    + (*tok_out as usize)
+                    + (*cache_in as usize)
+                    + (*cache_write as usize),
                 output: (0, 0),
                 content: *steps,
                 summary: 0,
@@ -2198,7 +2217,7 @@ impl BlockMeasure {
                 detail: false,
                 ask: false,
                 bad: false,
-                open: false,
+                open: *expanded,
                 open_items: 0,
                 state: 0,
                 shown: (0, 0),
@@ -2424,13 +2443,32 @@ pub fn transcript_into(
         tx.banner_into(app, width);
         return tx;
     }
-    let groups = group(&app.blocks);
-    let mut tx = match cache {
-        Some(tx)
+    let reuse_groups = cache.as_ref().is_some_and(|tx| {
+        !dirty
+            && tx.blocks == app.blocks.len()
+            && tx.width == width
+            && tx.theme == app.theme
+            && !tx.groups.is_empty()
+    });
+    let mut groups = if reuse_groups {
+        Vec::new()
+    } else {
+        group(&app.blocks)
+    };
+    let group_count = if reuse_groups {
+        cache.as_ref().map(|tx| tx.groups.len()).unwrap_or(0)
+    } else {
+        groups.len()
+    };
+    let mut tx = match cache.take() {
+        Some(mut tx)
             if tx.width == width
                 && tx.theme == app.theme
-                && tx.first + tx.laid.len() <= groups.len() =>
+                && tx.first + tx.laid.len() <= group_count =>
         {
+            if reuse_groups {
+                groups = std::mem::take(&mut tx.groups);
+            }
             tx
         }
         // Nothing is laid out yet, and `first` starts at the end of the
@@ -2442,13 +2480,16 @@ pub fn transcript_into(
         _ => Transcript {
             width,
             theme: app.theme,
-            first: groups.len(),
+            first: group_count,
             ..Transcript::new(width, app.theme)
         },
     };
+    if groups.is_empty() && !app.blocks.is_empty() {
+        groups = group(&app.blocks);
+    }
     let dirty = dirty || tx.blocks != app.blocks.len();
     tx.blocks = app.blocks.len();
-    tx.fit(groups.len());
+    tx.fit(group_count);
     tx.banner_into(app, width);
 
     // One ambient reading for the whole pass, and one hash of every block.
@@ -2466,13 +2507,21 @@ pub fn transcript_into(
             .rposition(|b| matches!(b, Block::TurnMetrics { .. })),
         running_shells: app.running_shells,
     };
-    let stamps = block_stamps(app, &tx.measured);
-    tx.measured = app
-        .blocks
-        .iter()
-        .map(BlockMeasure::of)
-        .zip(stamps.iter().copied())
-        .collect();
+    let stamps: std::sync::Arc<[u64]> = if !dirty && tx.stamps.len() == app.blocks.len() {
+        std::sync::Arc::clone(&tx.stamps)
+    } else if !app.blocks.is_empty() {
+        let computed = block_stamps(app, &tx.measured);
+        tx.measured = app
+            .blocks
+            .iter()
+            .map(BlockMeasure::of)
+            .zip(computed.iter().copied())
+            .collect();
+        std::sync::Arc::from(computed)
+    } else {
+        tx.measured.clear();
+        std::sync::Arc::from([])
+    };
 
     tx.steps.prime(&ambient, &stamps);
     if dirty {
@@ -2488,34 +2537,64 @@ pub fn transcript_into(
     }
 
     // The head, a screenful at a time — unless the reader scrolled up, in
-    // which case all of it, now. Only the newest screenful is ever needed for
-    // a first frame, and the rows a following reader sees do not change when
-    // rows are added above them.
-    if tx.first > 0 {
+    // which case all of it, now. Drawn groups wait in `pending_head` (newest
+    // first while filling backwards) so rows are not spliced at the front of
+    // the line vectors on every frame; they flush in one ordered batch when
+    // the head is complete (or the reader scrolls up).
+    let actively_typing = !whole
+        && !dirty
+        && !tx.laid.is_empty()
+        && app
+            .last_input_at
+            .is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(180));
+    if tx.first > 0 && !actively_typing {
+        let started = std::time::Instant::now();
         let mut budget = if whole {
             usize::MAX
         } else {
             HEAD_LINES_PER_FRAME
         };
-        let mut batch = Vec::new();
+        let mut drew_any = false;
         while tx.first > 0 && budget > 0 {
-            let at = tx.first - 1;
+            if !whole
+                && !tx.laid.is_empty()
+                && drew_any
+                && started.elapsed() >= std::time::Duration::from_millis(6)
+            {
+                break;
+            }
+            let pending = tx.pending_head.len();
+            if pending >= tx.first {
+                let mut batch = std::mem::take(&mut tx.pending_head);
+                batch.reverse();
+                tx.prepend_batch(batch);
+                break;
+            }
+            let at = tx.first - pending - 1;
             let stamp = group_stamp(app, &groups, at, &ambient, &stamps);
             let fresh = draw_group(app, &groups[at], width, &mut tx.steps);
             tx.drawn += 1;
+            drew_any = true;
             // A group that draws nothing still costs a step, so the budget
             // spends at least a row on it rather than spinning.
             budget = budget.saturating_sub(fresh.lines.len().max(1));
-            batch.push((stamp, fresh));
-            tx.first -= 1;
+            tx.pending_head.push((stamp, fresh));
+            if tx.pending_head.len() >= tx.first {
+                let mut batch = std::mem::take(&mut tx.pending_head);
+                batch.reverse();
+                tx.prepend_batch(batch);
+                break;
+            }
         }
-        if !batch.is_empty() {
+        if !tx.pending_head.is_empty() && (whole || tx.laid.is_empty()) {
+            let mut batch = std::mem::take(&mut tx.pending_head);
             batch.reverse();
-            tx.first += batch.len();
             tx.prepend_batch(batch);
         }
     }
 
+    tx.groups = groups;
+    tx.stamps = stamps;
     tx
 }
 
@@ -2880,9 +2959,12 @@ fn draw_block(
             duration_ms,
             tok_in,
             tok_out,
+            cache_in,
+            cache_write,
             steps,
             status,
             completed_at_ms,
+            expanded,
             ..
         } => {
             sink.blank();
@@ -2890,13 +2972,16 @@ fn draw_block(
                 *duration_ms,
                 *tok_in,
                 *tok_out,
+                *cache_in,
+                *cache_write,
                 *steps,
                 status,
                 *completed_at_ms,
                 running_shells,
                 "Worked for",
+                *expanded,
             );
-            sink.push(line);
+            sink.push_at(line, Hit::TurnMetrics(at));
         }
         Block::Thinking { .. } | Block::Tool(_) => {
             unreachable!("activities are drawn on the timeline")
@@ -2904,7 +2989,7 @@ fn draw_block(
     }
 }
 
-pub(super) fn format_tokens(n: u64) -> String {
+pub(crate) fn format_tokens(n: u64) -> String {
     if n < 1_000 {
         format!("{n}")
     } else if n < 999_950 {
@@ -2936,11 +3021,14 @@ pub(crate) fn render_turn_metrics(
     duration_ms: u64,
     tok_in: u64,
     tok_out: u64,
+    cache_in: u64,
+    cache_write: u64,
     _steps: usize,
     _status: &str,
     completed_at_ms: i64,
     running_shells: usize,
     verb: &str,
+    expanded: bool,
 ) -> String {
     let secs = (duration_ms / 1000).max(1);
     let dur_str = if secs < 60 {
@@ -2951,11 +3039,21 @@ pub(crate) fn render_turn_metrics(
         format!("{CODE_NUMBER}{}h {}m", secs / 3600, (secs % 3600) / 60)
     };
 
-    let tok_str = format!(
-        "{CODE_NUMBER}{}{CODE} in · {CODE_NUMBER}{}{CODE} out",
-        format_tokens(tok_in),
-        format_tokens(tok_out)
-    );
+    let tok_str = if expanded {
+        format!(
+            "{CODE_NUMBER}{}{CODE} in · {CODE_NUMBER}{}{CODE} out · {CODE_NUMBER}{}{CODE} CacheIn · {CODE_NUMBER}{}{CODE} CacheWrite",
+            format_tokens(tok_in),
+            format_tokens(tok_out),
+            format_tokens(cache_in),
+            format_tokens(cache_write)
+        )
+    } else {
+        format!(
+            "{CODE_NUMBER}{}{CODE} in · {CODE_NUMBER}{}{CODE} out",
+            format_tokens(tok_in),
+            format_tokens(tok_out)
+        )
+    };
 
     let completed_secs = completed_at_ms / 1000;
     let comp_time = abyssalengine::platform::local_time(completed_secs);
@@ -3244,9 +3342,12 @@ fn draw_one_step(app: &App, i: usize, is_last: bool, inner: usize, sink: &mut Si
             duration_ms,
             tok_in,
             tok_out,
+            cache_in,
+            cache_write,
             steps,
             status,
             completed_at_ms,
+            expanded,
             ..
         } => {
             let running_shells = if app
@@ -3263,14 +3364,17 @@ fn draw_one_step(app: &App, i: usize, is_last: bool, inner: usize, sink: &mut Si
                 *duration_ms,
                 *tok_in,
                 *tok_out,
+                *cache_in,
+                *cache_write,
                 *steps,
                 status,
                 *completed_at_ms,
                 running_shells,
                 "Worked for",
+                *expanded,
             );
             let body = line.strip_prefix("  ").unwrap_or(&line);
-            sink.push(format!("{}{}", spine(false), body));
+            sink.push_at(format!("{}{}", spine(false), body), Hit::TurnMetrics(i));
         }
         _ => {}
     }
@@ -4987,7 +5091,11 @@ fn stats(app: &App, width: usize) -> Sink {
         ));
     };
 
-    panels::heading_into(&mut out, "", "SESSIONS", width);
+    let heading = match app.session {
+        Some(id) => format!("SESSIONS #{id}"),
+        None => "SESSIONS".to_string(),
+    };
+    panels::heading_into(&mut out, "", &heading, width);
 
     let (title_str, started_str, activity_str) = if app.turns == 0 && app.steps == 0 {
         (
@@ -5051,6 +5159,7 @@ fn stats(app: &App, width: usize) -> Sink {
         app.cached_tokens
     };
     row(&mut out, "CacheIn", thousands(cache_in));
+    row(&mut out, "CacheWrite", thousands(app.cache_write));
 
     match app.spend() {
         Some(usd) => row(&mut out, "Spend", format!("${usd:.4}")),
@@ -6182,6 +6291,16 @@ pub(super) fn mode_of(mode: &str) -> (&str, ansi::Ink) {
     }
 }
 
+fn style_footer_status(status: &str, warn_whole: bool) -> String {
+    if let Some(rest) = status.strip_prefix("[HINT]") {
+        format!("{WARN}[HINT]{RESET}{TEXT}{rest}{RESET}")
+    } else if warn_whole {
+        format!("{WARN}{status}{RESET}")
+    } else {
+        format!("{TEXT}{status}{}", ansi::RESET)
+    }
+}
+
 /// The last line: where the work is, or what the engine is doing.
 fn state_line(app: &App, cols: usize) -> String {
     let (mode_name, mode_ink) = mode_of(&app.mode);
@@ -6233,7 +6352,7 @@ fn state_line(app: &App, cols: usize) -> String {
                 true,
             )
         } else if let Some(status) = app.footer_text() {
-            (format!("{WARN}{status}{RESET}"), true)
+            (style_footer_status(status, true), true)
         } else {
             let perm_suffix = app
                 .viewing_sub_agent_meta
@@ -6257,7 +6376,7 @@ fn state_line(app: &App, cols: usize) -> String {
             Some(status) if status.starts_with("Switching mode") => {
                 (format!("{mode_pill} {MUTED}{mode_desc}{RESET}"), false)
             }
-            Some(status) => (format!("{TEXT}{status}{}", ansi::RESET), true),
+            Some(status) => (style_footer_status(status, false), true),
             None => (format!("{mode_pill} {MUTED}{mode_desc}{RESET}"), false),
         }
     };
@@ -13769,6 +13888,25 @@ mod tests {
     }
 
     #[test]
+    fn hint_footer_prefix_is_yellow_and_has_no_mode_prefix() {
+        let mut app = test_app();
+        app.note_hint(4);
+        let raw = state_line(&app, 160);
+        let plain = ansi::plain(&raw);
+        assert!(
+            plain.contains(
+                "[HINT] Click \"✾ Worked for...\" to view CacheIn/CacheWrite usage for turn 4"
+            ),
+            "{plain}"
+        );
+        assert!(
+            !plain.contains("[Ask]") && !plain.contains("[Full]"),
+            "{plain}"
+        );
+        assert!(raw.contains(&format!("{WARN}[HINT]")), "{raw:?}");
+    }
+
+    #[test]
     fn state_line_focuses_on_status_without_mode_pill_and_reverts_to_mode_when_cleared() {
         let mut app = test_app();
         app.mode = "ask".into();
@@ -15634,11 +15772,14 @@ mod tests {
             45_000,
             12_400,
             450,
+            0,
+            0,
             3,
             "done",
             1_700_000_000_000,
             0,
             "Worked for",
+            false,
         );
         let plain = ansi::plain(&rendered);
         assert!(plain.contains("✾"), "must use florette marker");
@@ -15660,11 +15801,14 @@ mod tests {
             45_000,
             12_400,
             450,
+            0,
+            0,
             3,
             "done",
             1_700_000_000_000,
             1,
             "Worked for",
+            false,
         );
         let plain_one = ansi::plain(&with_one);
         assert!(
@@ -15678,13 +15822,82 @@ mod tests {
             45_000,
             12_400,
             450,
+            0,
+            0,
             3,
             "done",
             1_700_000_000_000,
             5,
             "Worked for",
+            false,
         );
         assert!(ansi::plain(&with_many).contains("· 5 shells running (/shells)"));
+    }
+
+    #[test]
+    fn turn_metrics_compact_click_detail_shows_cache_and_sidebar_heading_has_session_id() {
+        let compact = render_turn_metrics(
+            785_000,
+            8_670_000,
+            83_500,
+            141_250_000,
+            2_420_000,
+            3,
+            "done",
+            1_700_000_000_000,
+            0,
+            "Worked for",
+            false,
+        );
+        let plain_compact = ansi::plain(&compact);
+        assert!(
+            plain_compact.contains("8.67m in · 83.5k out"),
+            "{plain_compact}"
+        );
+        assert!(!plain_compact.contains("CacheIn"), "{plain_compact}");
+
+        let detailed = render_turn_metrics(
+            785_000,
+            8_670_000,
+            83_500,
+            141_250_000,
+            2_420_000,
+            3,
+            "done",
+            1_700_000_000_000,
+            0,
+            "Worked for",
+            true,
+        );
+        let plain_detail = ansi::plain(&detailed);
+        assert!(plain_detail.contains("141.25m CacheIn"), "{plain_detail}");
+        assert!(plain_detail.contains("2.42m CacheWrite"), "{plain_detail}");
+
+        let zeros = ansi::plain(&render_turn_metrics(
+            1000,
+            0,
+            0,
+            0,
+            0,
+            0,
+            "done",
+            1_700_000_000_000,
+            0,
+            "Worked for",
+            true,
+        ));
+        assert!(
+            zeros.contains("0 in · 0 out · 0 CacheIn · 0 CacheWrite"),
+            "{zeros}"
+        );
+
+        let mut app = test_app();
+        app.session = Some(984);
+        app.cache_write = 1_234;
+        let side = sidebar(&mut app, 40, 20).join("\n");
+        assert!(side.contains("SESSIONS #984"), "{side}");
+        assert!(side.contains("CacheWrite"), "{side}");
+        assert!(side.contains("1,234"), "{side}");
     }
 
     #[test]
@@ -15819,6 +16032,9 @@ mod tests {
             duration_ms: 2_000,
             tok_in: 100,
             tok_out: 20,
+            cache_in: 0,
+            cache_write: 0,
+            expanded: false,
             steps: 1,
             status: "done".into(),
             completed_at_ms: 1_700_000_000_000,
@@ -15828,6 +16044,9 @@ mod tests {
             duration_ms: 3_000,
             tok_in: 200,
             tok_out: 40,
+            cache_in: 0,
+            cache_write: 0,
+            expanded: false,
             steps: 1,
             status: "done".into(),
             completed_at_ms: 1_700_000_010_000,
@@ -16401,6 +16620,9 @@ mod tests {
             duration_ms: 5_000,
             tok_in: 153_000,
             tok_out: 233,
+            cache_in: 0,
+            cache_write: 0,
+            expanded: false,
             steps: 1,
             status: "done".into(),
             completed_at_ms: 1_700_000_000_000,
@@ -16458,6 +16680,9 @@ mod tests {
             duration_ms: 2_000,
             tok_in: 10,
             tok_out: 20,
+            cache_in: 0,
+            cache_write: 0,
+            expanded: false,
             steps: 0,
             status: "done".into(),
             completed_at_ms: 1_700_000_000_000,
@@ -16503,6 +16728,9 @@ mod tests {
             duration_ms: 23_000,
             tok_in: 27_300,
             tok_out: 911,
+            cache_in: 0,
+            cache_write: 0,
+            expanded: false,
             steps: 1,
             status: "done".into(),
             completed_at_ms: 1_700_000_000_000,
@@ -16520,6 +16748,9 @@ mod tests {
             duration_ms: 10_000,
             tok_in: 15_800,
             tok_out: 284,
+            cache_in: 0,
+            cache_write: 0,
+            expanded: false,
             steps: 0,
             status: "done".into(),
             completed_at_ms: 1_700_000_120_000,
@@ -16835,6 +17066,9 @@ mod tests {
                 duration_ms: 1000,
                 tok_in: 10,
                 tok_out: 5,
+                cache_in: 0,
+                cache_write: 0,
+                expanded: false,
                 steps: 1,
                 status: "done".into(),
                 completed_at_ms: 1000,

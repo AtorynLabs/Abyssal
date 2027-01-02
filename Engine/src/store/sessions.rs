@@ -618,6 +618,14 @@ impl Db {
         if std::fs::metadata(&history).is_ok_and(|meta| meta.len() > 0) {
             return true;
         }
+        if let Ok(entries) = std::fs::read_dir(self.jsonl.branches_dir(session)) {
+            for entry in entries.flatten() {
+                let archived = entry.path().join("session.jsonl");
+                if std::fs::metadata(&archived).is_ok_and(|meta| meta.len() > 0) {
+                    return true;
+                }
+            }
+        }
         !matches!(self.jsonl.read_messages(session), Ok(messages) if messages.is_empty())
     }
 
@@ -1145,27 +1153,11 @@ impl Db {
         Ok(())
     }
 
-    /// Compute the effective cutoff turn when rewinding to `target_turn`:
-    /// includes any contiguous non-user autonomous continuation turns (such as
-    /// background/sub-agent notifications that previously bumped turn numbers)
-    /// belonging to `target_turn` up to just before the next `Role::User` turn.
-    pub fn effective_rewind_cutoff(messages: &[Message], target_turn: i64) -> i64 {
-        let max_turn = messages.iter().map(|m| m.turn).max().unwrap_or(0);
-        let target_is_user = messages
-            .iter()
-            .any(|m| m.turn == target_turn && m.role == Role::User);
-        if !target_is_user {
-            return target_turn;
-        }
-        match messages
-            .iter()
-            .filter(|m| m.role == Role::User && m.turn > target_turn)
-            .map(|m| m.turn)
-            .min()
-        {
-            Some(next_user_turn) => (next_user_turn - 1).max(target_turn),
-            None => max_turn.max(target_turn),
-        }
+    /// Rewinding to `target_turn` moves that turn's user prompt back into the
+    /// composer: everything from `target_turn` onward is archived, so the kept
+    /// history ends immediately before it.
+    pub fn effective_rewind_cutoff(_messages: &[Message], target_turn: i64) -> i64 {
+        target_turn.saturating_sub(1)
     }
 
     /// Reconstruct the active plan (`tasks.json`) as of `<= cutoff_turn` from the
@@ -1289,6 +1281,15 @@ impl Db {
                 "invalid rewind target turn {target_turn}"
             )));
         }
+        let target_msg = messages
+            .iter()
+            .find(|m| m.turn == target_turn && m.role == Role::User)
+            .cloned()
+            .ok_or_else(|| {
+                Error::invalid(format!(
+                    "turn {target_turn} has no user prompt to rewind to"
+                ))
+            })?;
         let cutoff = Self::effective_rewind_cutoff(&messages, target_turn);
         self.sync_meta_from_db(session)?;
         let branch_id = self.jsonl.next_branch_id(session);
@@ -1339,14 +1340,19 @@ impl Db {
         let restored_tasks = Self::restore_tasks_as_of(&kept_tc, &kept_msgs);
         self.jsonl.write_tasks(session, &restored_tasks)?;
 
-        // Clear any queued pending prompts on the rewound branch (the pre-rewind
-        // composer snapshot is already preserved in `branches/<branch_id>/composer.json`).
-        if let Some(mut comp) = self.jsonl.composer(session)? {
-            comp.pending.clear();
-            comp.operations.clear();
-            comp.revision = comp.revision.saturating_add(1);
-            self.jsonl.write_composer(session, &comp)?;
-        }
+        // Put the rewound turn's prompt (and its attachments) back into the
+        // composer draft, keeping missing attachment paths for the not_found
+        // attachment notice on the next send.
+        let mut comp = self.jsonl.composer(session)?.unwrap_or_default();
+        comp.text = target_msg.content.clone();
+        comp.cursor = comp.text.len();
+        comp.attachments = target_msg.media.iter().map(|a| a.path.clone()).collect();
+        comp.keep_missing_attachments = true;
+        comp.pending.clear();
+        comp.operations.clear();
+        comp.cleared = false;
+        comp.revision = comp.revision.saturating_add(1);
+        self.jsonl.write_composer(session, &comp)?;
 
         // Trim logs strictly from the start of the first removed turn (`turn > cutoff`)
         // onward so every log recorded during or after `cutoff` (before `turn > cutoff`
@@ -1855,11 +1861,16 @@ mod tests {
 
         let (branch_id, cutoff, _) = db.create_safe_branch_and_rewind(s.id, 1).unwrap();
         assert_eq!(branch_id, "b1");
-        assert_eq!(cutoff, 1);
+        assert_eq!(cutoff, 0);
 
         let active_msgs = db.history(s.id).unwrap();
-        assert_eq!(active_msgs.len(), 2);
-        assert!(active_msgs.iter().all(|m| m.turn == 1));
+        assert!(
+            active_msgs.is_empty(),
+            "turn 1 onward moves to archive + draft"
+        );
+        let draft = db.jsonl.composer(s.id).unwrap().expect("rewind draft");
+        assert_eq!(draft.text, "first");
+        assert!(draft.keep_missing_attachments);
 
         let branches = db.list_branches(s.id).unwrap();
         assert_eq!(branches.len(), 2);
@@ -1870,7 +1881,38 @@ mod tests {
         db.activate_branch(s.id, "b1").unwrap();
         assert_eq!(db.history(s.id).unwrap().len(), 6);
         db.activate_branch(s.id, "main").unwrap();
-        assert_eq!(db.history(s.id).unwrap().len(), 2);
+        assert!(db.history(s.id).unwrap().is_empty());
+
+        // Rewinding to a middle turn keeps earlier turns and drafts its prompt.
+        let s2 = db.create_session("/tmp/proj2").unwrap();
+        db.append_message(s2.id, NewMessage::plain(1, Role::User, "first"))
+            .unwrap();
+        db.append_message(s2.id, NewMessage::plain(1, Role::Assistant, "r1"))
+            .unwrap();
+        let media_json =
+            serde_json::to_string(&vec![crate::media::Attachment::placeholder_missing(
+                "/missing/rewound.txt",
+            )])
+            .unwrap();
+        db.append_message(
+            s2.id,
+            NewMessage {
+                media: Some(media_json.as_str()),
+                ..NewMessage::plain(2, Role::User, "second")
+            },
+        )
+        .unwrap();
+        db.append_message(s2.id, NewMessage::plain(2, Role::Assistant, "r2"))
+            .unwrap();
+        let (_, cutoff2, _) = db.create_safe_branch_and_rewind(s2.id, 2).unwrap();
+        assert_eq!(cutoff2, 1);
+        let kept = db.history(s2.id).unwrap();
+        assert_eq!(kept.len(), 2);
+        assert!(kept.iter().all(|m| m.turn == 1));
+        let draft = db.jsonl.composer(s2.id).unwrap().unwrap();
+        assert_eq!(draft.text, "second");
+        assert_eq!(draft.attachments, vec!["/missing/rewound.txt"]);
+        assert!(draft.keep_missing_attachments);
     }
 
     #[test]
@@ -1918,6 +1960,22 @@ mod tests {
         let id3 = db
             .append_message(s.id, NewMessage::plain(3, Role::User, "t3"))
             .unwrap();
+        db.add_compaction(
+            s.id,
+            &crate::store::jsonl::CompactionRecord {
+                id: "cmp_0".into(),
+                through_id: id1,
+                through_turn: 1,
+                created_turn: 1,
+                after_message_id: id1,
+                summary: "sum 0".into(),
+                created_at: 50,
+                context: String::new(),
+                status: Default::default(),
+                sources: Default::default(),
+            },
+        )
+        .unwrap();
         // Compaction cmp_1 created during turn 2 (summarised turn 1)
         db.add_compaction(
             s.id,
@@ -1955,7 +2013,7 @@ mod tests {
         db.create_safe_branch_and_rewind(s.id, 2).unwrap();
         let remaining = db.jsonl.read_compactions(s.id).unwrap();
         assert_eq!(remaining.len(), 1);
-        assert_eq!(remaining[0].id, "cmp_1");
+        assert_eq!(remaining[0].id, "cmp_0");
     }
 
     #[test]
@@ -2067,7 +2125,7 @@ mod tests {
         db.update_active_seconds(s.id, 120).unwrap();
 
         let (branch_id, cutoff, restored_tasks) =
-            db.create_safe_branch_and_rewind(s.id, 1).unwrap();
+            db.create_safe_branch_and_rewind(s.id, 2).unwrap();
         assert_eq!(branch_id, "b1");
         assert_eq!(cutoff, 1);
         assert_eq!(restored_tasks.len(), 1);
@@ -2129,7 +2187,7 @@ mod tests {
             .append_log(s.id, &entry(removed_at + 1_000, "trimmed"))
             .unwrap();
 
-        db.create_safe_branch_and_rewind(s.id, 1).unwrap();
+        db.create_safe_branch_and_rewind(s.id, 2).unwrap();
 
         let logs = db.jsonl.read_logs(s.id, usize::MAX).unwrap();
         let messages: Vec<&str> = logs.iter().map(|l| l.message.as_str()).collect();
@@ -2161,7 +2219,8 @@ mod tests {
         db.activate_branch(s.id, "main").unwrap();
         assert_eq!(
             db.jsonl.composer(s.id).unwrap().unwrap().text,
-            "draft on main"
+            "first",
+            "on the rewound branch the rewound turn's prompt is the draft"
         );
         db.activate_branch(s.id, "b1").unwrap();
         assert_eq!(
@@ -2198,10 +2257,18 @@ mod tests {
         db.append_message(s.id, NewMessage::plain(3, Role::Assistant, "answer 2"))
             .unwrap();
 
-        let (_branch, cutoff, _) = db.create_safe_branch_and_rewind(s.id, 1).unwrap();
-        assert_eq!(cutoff, 2, "must include turn 2 continuation of user turn 1");
+        let (branch, cutoff, _) = db.create_safe_branch_and_rewind(s.id, 1).unwrap();
+        assert_eq!(cutoff, 0);
         let kept = db.history(s.id).unwrap();
-        assert!(kept.iter().any(|m| m.content == "final answer 1"));
-        assert!(!kept.iter().any(|m| m.content == "second prompt"));
+        assert!(kept.is_empty(), "turn 1 and its continuation are archived");
+        assert_eq!(
+            db.jsonl.composer(s.id).unwrap().unwrap().text,
+            "initial prompt"
+        );
+        db.activate_branch(s.id, &branch).unwrap();
+        let archived = db.history(s.id).unwrap();
+        assert!(archived.iter().any(|m| m.content == "final answer 1"));
+        assert!(archived.iter().any(|m| m.content == "second prompt"));
+        assert!(!archived.is_empty());
     }
 }

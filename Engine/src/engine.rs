@@ -642,8 +642,11 @@ impl Engine {
                     .composer
                     .attachments
                     .iter()
-                    .map(|path| crate::media::Attachment::at(std::path::Path::new(path)))
-                    .collect::<Result<Vec<_>>>()?;
+                    .map(|path| {
+                        crate::media::Attachment::at(std::path::Path::new(path))
+                            .unwrap_or_else(|_| crate::media::Attachment::placeholder_missing(path))
+                    })
+                    .collect::<Vec<_>>();
                 let committed = panic::lock(&self.rt.db).promote_as(&draft, media, manual_shell)?;
                 Ok(Some(
                     json!({"session": committed.meta.id, "promotion": committed.token}),
@@ -1328,7 +1331,38 @@ impl Engine {
             Command::SessionSubAgents { session, .. } => {
                 let s = self.resume(session)?;
                 let (active, agents) = s.state.sub_agents.snapshot();
-                Ok(Some(json!({ "active": active, "agents": agents })))
+                let mode = s.state.mode().as_str().to_string();
+                let prices = panic::lock(&self.settings).prices();
+                let usage = panic::lock(&self.rt.db)
+                    .session_usage(session, &prices)
+                    .ok();
+                Ok(Some(json!({
+                    "session": session,
+                    "active": active,
+                    "agents": agents,
+                    "mode": mode,
+                    "usage": usage,
+                })))
+            }
+
+            Command::UsageSession { session, .. } => {
+                let prices = panic::lock(&self.settings).prices();
+                let report = panic::lock(&self.rt.db).session_usage_report(session, &prices)?;
+                Ok(Some(serde_json::to_value(report)?))
+            }
+
+            Command::UsageGlobal { period, .. } => {
+                let period = match period.as_deref() {
+                    None | Some("") => crate::store::usage::Period::AllTime,
+                    Some(raw) => crate::store::usage::Period::parse(raw).ok_or_else(|| {
+                        Error::invalid(format!(
+                            "unknown usage period `{raw}` (expected: hour, day, week, month, year, all)"
+                        ))
+                    })?,
+                };
+                let prices = panic::lock(&self.settings).prices();
+                let report = panic::lock(&self.rt.db).global_usage_report(period, &prices)?;
+                Ok(Some(serde_json::to_value(report)?))
             }
 
             Command::SessionSubAgentLogs {
@@ -3122,8 +3156,11 @@ impl Engine {
         }
         let media: Vec<crate::media::Attachment> = attach
             .iter()
-            .map(|path| crate::media::Attachment::at(std::path::Path::new(path)))
-            .collect::<Result<_>>()?;
+            .map(|path| {
+                crate::media::Attachment::at(std::path::Path::new(path))
+                    .unwrap_or_else(|_| crate::media::Attachment::placeholder_missing(path))
+            })
+            .collect();
         let persist = |queued, pending| {
             if manual_shell {
                 turn::persist_manual_shell(&self.rt, &s.state, &text, queued, pending)

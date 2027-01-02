@@ -125,6 +125,26 @@ pub struct Options {
 }
 
 impl Driver {
+    #[cfg(not(test))]
+    pub(crate) fn handover_db_path(&self) -> Option<&std::path::Path> {
+        Some(&self.db_path)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn handover_db_path(&self) -> Option<&std::path::Path> {
+        None
+    }
+
+    #[cfg(not(test))]
+    pub(crate) fn handover_read_only(&self) -> bool {
+        self.read_only
+    }
+
+    #[cfg(test)]
+    pub(crate) fn handover_read_only(&self) -> bool {
+        false
+    }
+
     pub fn start(options: Options) -> Result<Driver, String> {
         let db_path = match options.db {
             Some(p) => p,

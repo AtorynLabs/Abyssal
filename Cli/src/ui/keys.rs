@@ -2272,6 +2272,20 @@ impl App {
     }
 
     pub fn on_key(&mut self, key: Key, d: &mut Driver) {
+        if self.panel == Panel::None
+            && matches!(
+                key,
+                Key::Char(_)
+                    | Key::Backspace
+                    | Key::Delete
+                    | Key::NewLine
+                    | Key::Paste(_)
+                    | Key::Left
+                    | Key::Right
+            )
+        {
+            self.last_input_at = Some(Instant::now());
+        }
         if !matches!(key, Key::Mouse(_)) {
             self.cancel_selection();
         }
@@ -3004,6 +3018,7 @@ impl App {
                         | super::draw::Hit::Shell(_)
                         | super::draw::Hit::SubAgent(_)
                         | super::draw::Hit::SubAgentStep(_, _)
+                        | super::draw::Hit::TurnMetrics(_)
                         | super::draw::Hit::Rewind(_)
                         | super::draw::Hit::Questions(_)
                         | super::draw::Hit::Palette(_)
@@ -3107,6 +3122,12 @@ impl App {
             super::draw::Hit::Rewind(index) => super::rewind::click(self, index, d),
             // A thought or tool step opens and closes where it was pressed.
             super::draw::Hit::Block(at) => self.open_block(at),
+            super::draw::Hit::TurnMetrics(at) => {
+                if let Some(Block::TurnMetrics { expanded, .. }) = self.blocks.get_mut(at) {
+                    *expanded = !*expanded;
+                    self.transcript_dirty = true;
+                }
+            }
             super::draw::Hit::SubAgentStep(at, _worker) => self.open_block(at),
             super::draw::Hit::Answer(row) => {
                 if self.pending.is_some() {
@@ -4251,7 +4272,7 @@ impl App {
         self.compact_cancelling = true;
         self.compact_status = None;
         self.note_control(if self.busy {
-            "cancelling compact…"
+            "cancelling compact"
         } else {
             "stopping…"
         });
@@ -4816,7 +4837,7 @@ impl App {
                     // say both, so the line matches either answer (Poin 13).
                     "Compaction requested: runs in parallel or at step boundary · Esc 2x to cancel compact"
                 } else {
-                    "Compacting session history… · Esc 2x to cancel compact"
+                    "Compacting session history · Esc 2x to cancel compact"
                 });
                 self.pending_compact = true;
                 self.compact_cancelling = false;
@@ -10089,6 +10110,7 @@ mod tests {
             tok_in: 100,
             tok_out: 20,
             cache_in: 0,
+            cache_write: 0,
             cost_micros: None,
             files_modified: Vec::new(),
             started_at: 1000,
@@ -10585,6 +10607,35 @@ mod tests {
         app.esc_last_at = None;
         app.on_key(Key::Esc, &mut d);
         assert!(app.stop_armed);
+        d.engine.shutdown();
+    }
+
+    #[test]
+    fn clicking_turn_metrics_toggles_between_compact_and_cache_detail() {
+        let mut d = super::super::test_driver("metrics-toggle");
+        let mut app = App::for_test();
+        app.blocks.push(Block::TurnMetrics {
+            turn: 1,
+            duration_ms: 1000,
+            tok_in: 100,
+            tok_out: 20,
+            cache_in: 50,
+            cache_write: 10,
+            steps: 1,
+            status: "done".into(),
+            completed_at_ms: 1_700_000_000_000,
+            expanded: false,
+        });
+        let expanded = |app: &App| match app.blocks.first() {
+            Some(Block::TurnMetrics { expanded, .. }) => *expanded,
+            _ => panic!("metrics block"),
+        };
+        assert!(!expanded(&app));
+        // Direct action (the same path a mouse click on the metrics line takes).
+        app.act(super::super::draw::Hit::TurnMetrics(0), 1, &mut d);
+        assert!(expanded(&app), "first click toggles to detailed cache view");
+        app.act(super::super::draw::Hit::TurnMetrics(0), 1, &mut d);
+        assert!(!expanded(&app), "second click toggles back to compact");
         d.engine.shutdown();
     }
 

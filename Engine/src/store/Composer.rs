@@ -27,6 +27,11 @@ pub struct Composer {
     pub text: String,
     pub cursor: usize,
     pub attachments: Vec<String>,
+    /// Keep attachment paths even when the file is currently absent (rewind
+    /// restores a prompt whose files may have been moved; sending then reports
+    /// the existing `not_found` attachment notice to the model).
+    #[serde(default)]
+    pub keep_missing_attachments: bool,
     pub settings: ModelSettings,
     pub mode: String,
     /// Defaults alone do not make an empty project visit a saved composition.
@@ -44,6 +49,7 @@ impl Default for Composer {
             text: String::new(),
             cursor: 0,
             attachments: Vec::new(),
+            keep_missing_attachments: false,
             settings: ModelSettings::default(),
             mode: "ask".into(),
             preference_changed: false,
@@ -144,7 +150,11 @@ impl Composer {
                     if !paths.contains(&canonical) {
                         paths.push(canonical);
                     }
+                } else if self.keep_missing_attachments && !paths.contains(path) {
+                    paths.push(path.clone());
                 }
+            } else if self.keep_missing_attachments && !paths.contains(path) {
+                paths.push(path.clone());
             }
         }
         self.attachments = paths;
@@ -239,6 +249,19 @@ mod tests {
             )
             .is_err());
         assert_eq!(accepted.text, "a");
+    }
+
+    #[test]
+    fn keep_missing_attachments_retains_rewound_prompt_file_until_sent() {
+        let mut state = Composer {
+            text: "retry this".into(),
+            attachments: vec!["/missing/file.txt".into()],
+            keep_missing_attachments: true,
+            ..Default::default()
+        };
+        state.restore(Path::new("/tmp"));
+        assert_eq!(state.attachments, vec!["/missing/file.txt"]);
+        assert_eq!(state.text, "retry this");
     }
 
     #[test]

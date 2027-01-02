@@ -62,6 +62,8 @@ pub struct Db {
     /// key — matching the old "most recent open row" semantics of end_toolcall.
     pub(crate) pending_toolcalls:
         std::sync::Mutex<std::collections::HashMap<(i64, String), PendingCall>>,
+    /// Cached all-time global usage aggregation for the live monitor.
+    pub(crate) usage_cache: std::sync::Mutex<Option<crate::store::usage::GlobalUsageCache>>,
     /// The home of an in-memory database ([`Db::memory`]): made for it alone,
     /// so it goes with it. A real home is never removed here.
     ephemeral: Option<PathBuf>,
@@ -118,6 +120,7 @@ impl Db {
             jsonl: jsonl::JsonlStore::new(home),
             session_leases: std::sync::Mutex::new(std::collections::HashMap::new()),
             pending_toolcalls: std::sync::Mutex::new(std::collections::HashMap::new()),
+            usage_cache: std::sync::Mutex::new(None),
             ephemeral: None,
         };
         db.migrate()?;

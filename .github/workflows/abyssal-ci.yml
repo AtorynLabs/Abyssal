@@ -24,6 +24,10 @@ on:
         description: "GitHub-hosted macOS runner label (e.g. macos-26, macos-15, macos-15-intel)"
         type: string
         default: "macos-15"
+      e2e_mode:
+        description: "Bugs15 cross-OS E2E mode (baseline or enforce)"
+        type: string
+        default: "baseline"
 
 # Least privilege: read-only by default; the tag-only GitHub Release job gets
 # contents: write + actions: read. No deployment, live credentials, or
@@ -183,11 +187,29 @@ jobs:
           rm -rf target/test-tmp && mkdir -p target/test-tmp
 
       - name: PTY fixtures (the windows in a real terminal)
-        if: always()
+        if: ${{ !cancelled() }}
         timeout-minutes: 40
         run: |
           cargo build --locked -p abyssalcli
           python3 -I Cli/tests/RunPTY.py target/debug/abyss
+
+      - name: Bugs 15 cross-OS E2E & telemetry (Linux release binary)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 25
+        run: |
+          cargo build --release --locked -p abyssalcli
+          python3 -I scripts/verify_bugs15_cross_os_e2e.py target/release/abyss \
+            --out "$RUNNER_TEMP/bugs15-e2e-linux" \
+            --mode "${{ inputs.e2e_mode || 'baseline' }}"
+
+      - name: Upload Bugs 15 E2E evidence (Linux)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: bugs15-e2e-linux
+          path: ${{ runner.temp }}/bugs15-e2e-linux/*
+          if-no-files-found: warn
+          retention-days: 14
 
   # The Linux release, as people get it: built for glibc 2.17 (every glibc
   # distribution since 2012) and as one static musl file (Alpine, any Linux
@@ -335,7 +357,7 @@ jobs:
           retention-days: 7
 
       - name: Build release (x64)
-        if: always()
+        if: ${{ !cancelled() }}
         run: |
           cargo build --release --locked -p abyssalcli
           sha=$(git rev-parse --short=7 HEAD)
@@ -345,6 +367,23 @@ jobs:
             *"$sha"*) ;;
             *) echo "version line lacks commit $sha: $got" >&2; exit 1 ;;
           esac
+
+      - name: Bugs 15 cross-OS E2E & telemetry (Windows ConPTY release binary)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 25
+        run: |
+          "$RUNNER_TEMP/pty/Scripts/python" -I scripts/verify_bugs15_cross_os_e2e.py target/release/abyss.exe \
+            --out "$(cygpath -w "$RUNNER_TEMP/bugs15-e2e-windows")" \
+            --mode "${{ inputs.e2e_mode || 'baseline' }}"
+
+      - name: Upload Bugs 15 E2E evidence (Windows)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: bugs15-e2e-windows
+          path: ${{ runner.temp }}/bugs15-e2e-windows/*
+          if-no-files-found: warn
+          retention-days: 14
 
       - name: Build release (arm64)
         if: always()
@@ -521,6 +560,7 @@ jobs:
       - name: PTY fixtures (the windows in a real terminal)
         # psutil finds the hosts the fixtures start (macOS has no /proc):
         # a test tool, in a throwaway environment.
+        if: ${{ !cancelled() }}
         timeout-minutes: 40
         run: |
           python3 -m venv "$RUNNER_TEMP/pty"
@@ -545,6 +585,7 @@ jobs:
           retention-days: 7
 
       - name: Build release (arm64, x64)
+        if: ${{ !cancelled() }}
         run: |
           mkdir -p target/macos-dist/release target/macos-dist/x86_64-apple-darwin/release
           host_arch="$(uname -m)"
@@ -561,6 +602,7 @@ jobs:
           fi
 
       - name: Run the release builds
+        if: ${{ !cancelled() }}
         # On Apple silicon run arm64 natively and x86_64 under Rosetta; on
         # Intel run x86_64 natively (arm64 cannot execute on x86_64 hosts).
         run: |
@@ -581,6 +623,29 @@ jobs:
               *) echo "version line lacks commit $sha: $got" >&2; exit 1 ;;
             esac
           done
+
+      - name: Bugs 15 cross-OS E2E & telemetry (macOS release binary)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 25
+        run: |
+          host_arch="$(uname -m)"
+          if [ "$host_arch" = "arm64" ]; then
+            mac_bin="target/macos-dist/release/abyss"
+          else
+            mac_bin="target/macos-dist/x86_64-apple-darwin/release/abyss"
+          fi
+          "$RUNNER_TEMP/pty/bin/python" -I scripts/verify_bugs15_cross_os_e2e.py "$mac_bin" \
+            --out "$RUNNER_TEMP/bugs15-e2e-macos" \
+            --mode "${{ inputs.e2e_mode || 'baseline' }}"
+
+      - name: Upload Bugs 15 E2E evidence (macOS)
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: bugs15-e2e-macos
+          path: ${{ runner.temp }}/bugs15-e2e-macos/*
+          if-no-files-found: warn
+          retention-days: 14
 
       - name: Trim cache inputs
         if: always()

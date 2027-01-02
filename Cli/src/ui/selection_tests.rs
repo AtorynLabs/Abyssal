@@ -487,6 +487,7 @@ fn sub_agent_markdown_copy_excludes_code_box_borders() {
         tok_in: 0,
         tok_out: 0,
         cache_in: 0,
+        cache_write: 0,
         cost_micros: None,
         started_at: 0,
         finished_at: Some(1000),

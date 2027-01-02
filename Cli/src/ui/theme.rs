@@ -235,6 +235,11 @@ pub fn install_handover_background(bg: Option<[u8; 3]>) {
     install(rgb);
 }
 
+/// The background colour already resolved for this terminal (for handover).
+pub fn current_background() -> Option<[u8; 3]> {
+    CURRENT_BG.read().ok().map(|b| [b.0, b.1, b.2])
+}
+
 /// Switch the visual theme dynamically and rebuild the active palette.
 pub fn set_theme(mode: ThemeMode) {
     if let Ok(mut m) = THEME_MODE.write() {

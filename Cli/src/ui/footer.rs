@@ -1,13 +1,45 @@
-//! A changing retry countdown is one live source, not a stream of new notices.
-//! Keep a notice readable before yielding, and pause its visible time beneath
-//! a confirmation. Coalesce waiting notices so obsolete updates cannot grow an
-//! unbounded UI backlog. The App's existing status fields remain authoritative.
+//! Footer notices are blocking: one notice owns the footer for its lifetime
+//! (default 8s), and anything that arrives meanwhile waits in a FIFO queue.
+//! When the queue drains, one waiting notice is shown as-is; two or more are
+//! summarized by level (`info`, `warning`, `error`) with a pointer to `/logs`,
+//! where every queued notice is recorded. A retry shortens the current notice
+//! just enough to keep the retry visible before its next attempt, using the
+//! actual retry wait so a custom `retry.initial_delay` stays respected.
+use std::collections::VecDeque;
 use std::time::{Duration, Instant};
+
+use abyssalengine::proto::{LogEntry, LogLevel};
+
+/// The only three footer/log levels. `sub_agent` is a log source, never a
+/// status level.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum NoticeLevel {
+    Info,
+    Warning,
+    Error,
+}
+
+#[derive(Clone)]
+struct Notice {
+    text: String,
+    level: NoticeLevel,
+    source: &'static str,
+}
 
 #[derive(Default)]
 pub(super) struct State {
-    pending: Option<String>,
+    queue: VecDeque<Notice>,
+    deadline: Option<Instant>,
     retry_at: Option<Instant>,
+    /// When the retry status last received a fresh update. A live countdown
+    /// emits repeatedly, so its lifetime restarts on every update; a stalled
+    /// single notice still expires after `ui.status_lifetime`.
+    retry_seen_at: Option<Instant>,
+    /// The current retry cycle (the engine's monotonic `total`) and the latest
+    /// wait value. Deadline adjustment uses the cycle's first wait, not every
+    /// decreasing countdown tick.
+    retry_total: Option<u32>,
+    retry_wait: Option<Duration>,
     paused_at: Option<Instant>,
     /// How this window came to show its session (a live update, a
     /// reconnect), and when that was said. The session view the transition
@@ -30,6 +62,18 @@ impl Timing {
             contested: config.duration("ui.status_replace_lifetime"),
         }
     }
+
+    /// How long a blocking notice may stay when a retry is already waiting.
+    /// With the defaults (`L=8s`, `M=3s`), a 3s retry gives 3s (floor), a 6s
+    /// retry gives 4s, and a 12s+ retry leaves the notice at 8s.
+    fn retry_budget(&self, wait: Option<Duration>) -> Duration {
+        let max = self.lifetime.max(self.contested);
+        let min = self.contested.min(max);
+        match wait {
+            Some(wait) => (wait.saturating_mul(2) / 3).clamp(min, max),
+            None => min,
+        }
+    }
 }
 
 impl super::App {
@@ -39,7 +83,7 @@ impl super::App {
             .or(self.retry_status.as_deref())
             .or(self.compact_status.as_deref())
             .or((self.compacting.is_some() || self.pending_compact)
-                .then_some("Compacting session history… · Esc 2x to cancel compact"))
+                .then_some("Compacting session history · Esc 2x to cancel compact"))
     }
 
     pub(super) fn confirmation_status(&self, now: Instant) -> Option<&'static str> {
@@ -91,19 +135,50 @@ impl super::App {
     }
 
     pub fn note(&mut self, text: impl Into<String>) {
-        let now = Instant::now();
         let text = text.into();
-        self.note_at(
-            text.clone(),
-            now,
-            Timing::current(),
-            self.footer_covered(now),
-        );
+        let now = Instant::now();
+        let timing = Timing::current();
+        let covered = self.footer_covered(now);
+        self.note_at_level(text.clone(), now, timing, covered, NoticeLevel::Info, "ui");
         // Settings draws its full frame with no footer: carry the same status
         // into the page's own notice area, or it would expire unseen while
         // preferences are open (owner, 2026-12-20).
         if self.panel == super::Panel::Settings {
             super::settings::carry(self, &text);
+        }
+    }
+
+    pub(super) fn note_with_level(&mut self, text: String, level: NoticeLevel) {
+        let now = Instant::now();
+        let timing = Timing::current();
+        let covered = self.footer_covered(now);
+        self.note_at_level(text, now, timing, covered, level, "ui");
+    }
+
+    /// The final-response metrics hint. It is a blocking notice with a yellow
+    /// `[HINT]` prefix and is also recorded in `/logs`.
+    pub(super) fn note_hint(&mut self, turn: i64) {
+        let text = format!(
+            "[HINT] Click \"✾ Worked for...\" to view CacheIn/CacheWrite usage for turn {turn}"
+        );
+        let now = Instant::now();
+        let timing = Timing::current();
+        let covered = self.footer_covered(now);
+        self.footer_tick_at(now, timing, covered);
+        self.record_footer_log(&text, NoticeLevel::Info, "hint");
+        let notice = Notice {
+            text,
+            level: NoticeLevel::Info,
+            source: "hint",
+        };
+        if !covered && self.status.is_none() {
+            self.footer.paused_at = None;
+            self.show_notice(notice, now, timing);
+        } else {
+            self.footer.queue.push_back(notice);
+            if covered {
+                self.footer.paused_at.get_or_insert(now);
+            }
         }
     }
 
@@ -133,81 +208,186 @@ impl super::App {
     }
 
     pub(super) fn note_control(&mut self, text: impl Into<String>) {
-        self.clear_status();
+        let text = text.into();
+        let now = Instant::now();
+        let timing = Timing::current();
+        self.clear_visible_status();
         self.footer.paused_at = None;
-        self.show_status(text.into(), Instant::now());
+        self.footer.retry_at = None;
+        self.show_notice(
+            Notice {
+                text,
+                level: NoticeLevel::Info,
+                source: "ui",
+            },
+            now,
+            timing,
+        );
+    }
+
+    pub(super) fn clear_visible_status(&mut self) {
+        self.status = None;
+        self.status_at = None;
+        self.footer.deadline = None;
     }
 
     pub fn clear_status(&mut self) {
-        self.status = None;
-        self.status_at = None;
-        self.footer.pending = None;
+        self.clear_visible_status();
+        self.footer.queue.clear();
     }
 
     pub(super) fn clear_matching_status(&mut self, prefix: &str) {
         if self.status.as_ref().is_some_and(|s| s.starts_with(prefix)) {
-            self.status = None;
-            self.status_at = None;
+            self.clear_visible_status();
         }
-        if self
-            .footer
-            .pending
-            .as_ref()
-            .is_some_and(|s| s.starts_with(prefix))
-        {
-            self.footer.pending = None;
-        }
+        self.footer
+            .queue
+            .retain(|notice| !notice.text.starts_with(prefix));
     }
 
-    fn show_status(&mut self, text: String, now: Instant) {
-        self.status = Some(text);
+    fn show_notice(&mut self, notice: Notice, now: Instant, timing: Timing) {
+        let mut deadline = now + timing.lifetime;
+        if self.retry_status.is_some() {
+            if let Some(wait) = self.footer.retry_wait {
+                deadline = deadline.min(now + timing.retry_budget(Some(wait)));
+            }
+        }
+        self.status = Some(notice.text);
         self.status_at = Some(now);
+        self.footer.deadline = Some(deadline);
         self.footer.retry_at = None;
     }
 
-    fn note_at(&mut self, text: String, now: Instant, timing: Timing, covered: bool) {
-        self.footer_tick_at(now, timing, covered);
-        if self.status.as_ref() == Some(&text) {
-            self.footer.pending = None;
+    fn record_footer_log(&mut self, text: &str, level: NoticeLevel, source: &str) {
+        if level != NoticeLevel::Info {
             return;
         }
-        if self.footer.pending.as_ref() == Some(&text) {
-            return;
+        let entry = LogEntry {
+            at: abyssalengine::store::now_ms(),
+            level: LogLevel::Info,
+            source: source.to_string(),
+            code: if source == "hint" { "hint" } else { "status" }.to_string(),
+            message: text.to_string(),
+            turn: (self.active_turn > 0).then_some(self.active_turn),
+            detail: None,
+        };
+        if self.footer_logs.last() != Some(&entry) {
+            self.footer_logs.push(entry.clone());
+            let overflow = self.footer_logs.len().saturating_sub(super::LOG_LINES);
+            if overflow > 0 {
+                self.footer_logs.drain(..overflow);
+            }
         }
-        self.footer.pending = Some(text);
-        self.footer_tick_at(now, timing, covered);
+        self.push_log_entry(entry);
     }
 
+    fn note_at(&mut self, text: String, now: Instant, timing: Timing, covered: bool) {
+        self.note_at_level(text, now, timing, covered, NoticeLevel::Info, "ui");
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn note_at_level(
+        &mut self,
+        text: String,
+        now: Instant,
+        timing: Timing,
+        covered: bool,
+        level: NoticeLevel,
+        source: &'static str,
+    ) {
+        self.footer_tick_at(now, timing, covered);
+        if self.status.as_deref() == Some(text.as_str()) {
+            return;
+        }
+        let notice = Notice {
+            text,
+            level,
+            source,
+        };
+        self.record_footer_log(&notice.text, notice.level, notice.source);
+        if !covered && self.status.is_none() {
+            self.show_notice(notice, now, timing);
+        } else {
+            self.footer.queue.push_back(notice);
+        }
+        if covered {
+            self.footer.paused_at.get_or_insert(now);
+        }
+    }
+
+    /// Test helper for older tests that only care about the latest notice a
+    /// command produced: expose the last queued notice directly. FIFO and
+    /// aggregation behavior are covered by footer's own tick-based tests.
     #[cfg(test)]
     pub(super) fn show_waiting_status_for_test(&mut self) {
-        if self.footer.pending.is_some() {
-            let now = Instant::now();
-            let timing = Timing::current();
-            self.status_at = Some(now - timing.lifetime);
-            self.footer.retry_at = Some(now - timing.contested);
-            self.footer_tick_at(now, timing, false);
+        if self.footer.queue.is_empty() {
+            return;
         }
+        let now = Instant::now();
+        let timing = Timing::current();
+        let last = self.footer.queue.pop_back().unwrap();
+        self.footer.queue.clear();
+        self.footer.paused_at = None;
+        self.show_notice(last, now, timing);
     }
 
     pub(super) fn set_retry_status(&mut self, text: Option<String>) {
+        self.set_retry_wait(text, None, None);
+    }
+
+    pub(super) fn set_retry_wait(
+        &mut self,
+        text: Option<String>,
+        wait: Option<Duration>,
+        cycle: Option<u32>,
+    ) {
         let now = Instant::now();
-        self.retry_at(text, now);
+        self.retry_at_wait(text, now, wait, cycle);
         self.tick_footer(now);
     }
 
-    fn retry_at(&mut self, text: Option<String>, now: Instant) {
-        // Clear an earlier sub-agent warning toast when an Orchestrator retry
-        // countdown arrives so the parent's active retry is never preempted.
-        if text.is_some() && self.status.as_deref().is_some_and(|s| s.starts_with('[')) {
-            self.status = None;
-            self.status_at = None;
-        }
-        if self.retry_status.is_none() && text.is_some() && self.status.is_none() {
-            self.footer.retry_at = Some(now);
+    fn retry_at_wait(
+        &mut self,
+        text: Option<String>,
+        now: Instant,
+        wait: Option<Duration>,
+        cycle: Option<u32>,
+    ) {
+        let was_some = self.retry_status.is_some();
+        let cycle_changed = match (cycle, self.footer.retry_total) {
+            (Some(a), Some(b)) => a != b,
+            (Some(_), None) => true,
+            (None, _) => !was_some,
+        };
+        let new_cycle = text.is_some() && (!was_some || cycle_changed);
+        if text.is_some() {
+            if self.retry_status.is_none() && self.status.is_none() {
+                self.footer.retry_at = Some(now);
+            }
+            self.footer.retry_seen_at = Some(now);
+            self.footer.retry_wait = wait;
+            if new_cycle && self.status.is_some() {
+                let timing = Timing::current();
+                let start = self.status_at.unwrap_or(now);
+                let budget = timing.retry_budget(wait);
+                let current = self.footer.deadline.unwrap_or(start + timing.lifetime);
+                self.footer.deadline = Some(current.min(start + budget));
+            }
+            if cycle.is_some() {
+                self.footer.retry_total = cycle;
+            }
+        } else {
+            self.footer.retry_at = None;
+            self.footer.retry_seen_at = None;
+            self.footer.retry_total = None;
+            self.footer.retry_wait = None;
         }
         self.retry_status = text;
         if self.retry_status.is_none() {
             self.footer.retry_at = None;
+            self.footer.retry_seen_at = None;
+            self.footer.retry_total = None;
+            self.footer.retry_wait = None;
         }
     }
 
@@ -221,48 +401,102 @@ impl super::App {
             return false;
         }
         if let Some(paused) = self.footer.paused_at.take() {
-            let visible_start = |at: Instant| now.checked_sub(paused.saturating_duration_since(at));
-            self.status_at = self.status_at.and_then(visible_start);
-            self.footer.retry_at = self.footer.retry_at.and_then(visible_start);
+            let paused_for = now.saturating_duration_since(paused);
+            self.status_at = self.status_at.map(|at| at + paused_for);
+            self.footer.deadline = self.footer.deadline.map(|at| at + paused_for);
+            self.footer.retry_at = self.footer.retry_at.map(|at| at + paused_for);
+            self.footer.retry_seen_at = self.footer.retry_seen_at.map(|at| at + paused_for);
         }
         let before = self.footer_text().map(str::to_owned);
         if self.retry_status.is_none() {
             self.footer.retry_at = None;
+            self.footer.retry_seen_at = None;
+            self.footer.retry_total = None;
+            self.footer.retry_wait = None;
         }
         if self.status.is_some() {
-            let at = *self.status_at.get_or_insert(now);
-            let lifetime = if self.footer.pending.is_some() || self.retry_status.is_some() {
-                timing.lifetime.min(timing.contested)
-            } else {
-                timing.lifetime
+            let deadline = match (self.footer.deadline, self.status_at) {
+                (Some(deadline), Some(start)) => Some(deadline.min(start + timing.lifetime)),
+                (Some(deadline), None) => Some(deadline),
+                (None, Some(start)) => Some(start + timing.lifetime),
+                (None, None) => None,
             };
-            if now.saturating_duration_since(at) >= lifetime {
+            if deadline.is_some_and(|at| now >= at) {
                 self.status = None;
                 self.status_at = None;
+                self.footer.deadline = None;
+                // A retry that waited behind a notice starts its own visible
+                // lifetime now, so a long single wait is not expired unseen.
+                if self.retry_status.is_some() {
+                    self.footer.retry_seen_at = Some(now);
+                }
             }
         }
         if self.status.is_none() {
-            let retry_can_yield = self.retry_status.is_none()
-                || self
-                    .footer
-                    .retry_at
-                    .is_none_or(|at| now.saturating_duration_since(at) >= timing.contested);
-            if retry_can_yield {
-                if let Some(text) = self.footer.pending.take() {
-                    self.show_status(text, now);
-                }
-            }
-            if self.status.is_none() && self.retry_status.is_some() {
-                let at = *self.footer.retry_at.get_or_insert(now);
-                if self.compacting.is_none() && now.saturating_duration_since(at) >= timing.lifetime
-                {
+            if self.retry_status.is_some() {
+                let seen = *self.footer.retry_seen_at.get_or_insert(now);
+                if now.saturating_duration_since(seen) >= timing.lifetime {
                     self.retry_status = None;
                     self.footer.retry_at = None;
+                    self.footer.retry_seen_at = None;
+                    self.footer.retry_total = None;
+                    self.footer.retry_wait = None;
                 }
+            }
+            if self.retry_status.is_none() && !self.footer.queue.is_empty() {
+                self.show_next_queued(now, timing);
             }
         }
         before.as_deref() != self.footer_text()
     }
+
+    fn show_next_queued(&mut self, now: Instant, timing: Timing) {
+        if self.footer.queue.len() == 1 {
+            let notice = self.footer.queue.pop_front().unwrap();
+            self.show_notice(notice, now, timing);
+            return;
+        }
+        let mut info = 0usize;
+        let mut warnings = 0usize;
+        let mut errors = 0usize;
+        for notice in self.footer.queue.drain(..) {
+            match notice.level {
+                NoticeLevel::Info => info += 1,
+                NoticeLevel::Warning => warnings += 1,
+                NoticeLevel::Error => errors += 1,
+            }
+        }
+        let text = aggregate_text(info, warnings, errors);
+        self.show_notice(
+            Notice {
+                text,
+                level: NoticeLevel::Info,
+                source: "ui",
+            },
+            now,
+            timing,
+        );
+    }
+}
+
+fn aggregate_text(info: usize, warnings: usize, errors: usize) -> String {
+    let mut parts = Vec::with_capacity(3);
+    if info > 0 {
+        parts.push(format!("{info} info"));
+    }
+    if warnings > 0 {
+        parts.push(format!(
+            "{warnings} {}",
+            if warnings == 1 { "warning" } else { "warnings" }
+        ));
+    }
+    if errors > 0 {
+        parts.push(format!(
+            "{errors} {}",
+            if errors == 1 { "error" } else { "errors" }
+        ));
+    }
+    format!("{} · open /logs to read all", parts.join(" · "))
 }
 
 #[cfg(test)]
@@ -273,81 +507,326 @@ mod tests {
         contested: Duration::from_secs(3),
     };
 
+    fn log_entry(level: LogLevel, source: &str, message: &str) -> LogEntry {
+        LogEntry {
+            at: 0,
+            level,
+            source: source.into(),
+            code: "test".into(),
+            message: message.into(),
+            turn: Some(1),
+            detail: None,
+        }
+    }
+
     #[test]
-    fn unopposed_notice_lasts_eight_seconds_but_a_contender_waits_three() {
+    fn blocking_notice_lasts_eight_seconds_and_single_queued_notice_waits() {
         let now = Instant::now();
         let mut app = crate::ui::App::for_test();
         app.note_at("first".into(), now, TIMING, false);
+        app.note_at("second".into(), now + Duration::from_secs(1), TIMING, false);
         app.footer_tick_at(now + Duration::from_secs(7), TIMING, false);
         assert_eq!(app.footer_text(), Some("first"));
         app.footer_tick_at(now + Duration::from_secs(8), TIMING, false);
-        assert_eq!(app.footer_text(), None);
-        app.note_at("second".into(), now, TIMING, false);
-        app.note_at("third".into(), now + Duration::from_secs(1), TIMING, false);
-        app.footer_tick_at(now + Duration::from_millis(2999), TIMING, false);
         assert_eq!(app.footer_text(), Some("second"));
-        app.footer_tick_at(now + Duration::from_secs(3), TIMING, false);
-        assert_eq!(app.footer_text(), Some("third"));
+        app.footer_tick_at(now + Duration::from_secs(15), TIMING, false);
+        assert_eq!(app.footer_text(), Some("second"));
+        app.footer_tick_at(now + Duration::from_secs(16), TIMING, false);
+        assert_eq!(app.footer_text(), None);
     }
 
     #[test]
-    fn retry_updates_do_not_overwrite_a_notice_or_restart_its_visible_time() {
+    fn multiple_queued_notices_aggregate_by_level_with_pluralization() {
+        let now = Instant::now();
+        let mut app = crate::ui::App::for_test();
+        app.note_at("visible".into(), now, TIMING, false);
+        app.note_at_level(
+            "info one".into(),
+            now + Duration::from_secs(1),
+            TIMING,
+            false,
+            NoticeLevel::Info,
+            "ui",
+        );
+        app.note_at_level(
+            "info two".into(),
+            now + Duration::from_secs(1),
+            TIMING,
+            false,
+            NoticeLevel::Info,
+            "ui",
+        );
+        app.note_at_level(
+            "warn one".into(),
+            now + Duration::from_secs(1),
+            TIMING,
+            false,
+            NoticeLevel::Warning,
+            "ui",
+        );
+        app.note_at_level(
+            "error one".into(),
+            now + Duration::from_secs(1),
+            TIMING,
+            false,
+            NoticeLevel::Error,
+            "ui",
+        );
+        app.footer_tick_at(now + Duration::from_secs(8), TIMING, false);
+        assert_eq!(
+            app.footer_text(),
+            Some("2 info · 1 warning · 1 error · open /logs to read all")
+        );
+        app.footer_tick_at(now + Duration::from_secs(16), TIMING, false);
+        assert_eq!(app.footer_text(), None);
+
+        app.note_at("visible two".into(), now, TIMING, false);
+        app.note_at_level(
+            "warn a".into(),
+            now,
+            TIMING,
+            false,
+            NoticeLevel::Warning,
+            "ui",
+        );
+        app.note_at_level(
+            "warn b".into(),
+            now,
+            TIMING,
+            false,
+            NoticeLevel::Warning,
+            "ui",
+        );
+        app.note_at_level(
+            "error a".into(),
+            now,
+            TIMING,
+            false,
+            NoticeLevel::Error,
+            "ui",
+        );
+        app.note_at_level(
+            "error b".into(),
+            now,
+            TIMING,
+            false,
+            NoticeLevel::Error,
+            "ui",
+        );
+        app.footer_tick_at(now + Duration::from_secs(8), TIMING, false);
+        assert_eq!(
+            app.footer_text(),
+            Some("2 warnings · 2 errors · open /logs to read all")
+        );
+    }
+
+    #[test]
+    fn queued_notices_are_recorded_in_logs_without_duplicating_warnings() {
+        let mut app = crate::ui::App::for_test();
+        app.active_turn = 4;
+        app.note("visible");
+        app.note("queued info");
+        app.log(log_entry(LogLevel::Warn, "mcp", "warning queued"));
+        app.note_hint(4);
+        let messages: Vec<(LogLevel, String, String)> = app
+            .logs
+            .iter()
+            .map(|e| (e.level, e.source.clone(), e.message.clone()))
+            .collect();
+        assert!(
+            messages
+                .iter()
+                .any(|(l, s, m)| *l == LogLevel::Info && s == "ui" && m == "queued info"),
+            "{messages:?}"
+        );
+        assert_eq!(
+            messages
+                .iter()
+                .filter(|(l, _, m)| *l == LogLevel::Warn && m == "warning queued")
+                .count(),
+            1,
+            "engine warning must not be duplicated as info: {messages:?}"
+        );
+        assert!(
+            messages.iter().any(|(l, s, m)| *l == LogLevel::Info
+                && s == "hint"
+                && m.contains("[HINT]")
+                && m.contains("turn 4")),
+            "{messages:?}"
+        );
+        // Point 10: [HINT] must join the FIFO queue instead of clobbering an active notice.
+        assert_eq!(app.footer_text(), Some("visible"));
+        assert!(
+            app.footer
+                .queue
+                .iter()
+                .any(|n| n.text.contains("[HINT]") && n.text.contains("turn 4")),
+            "expected [HINT] queued in FIFO"
+        );
+    }
+
+    #[test]
+    fn final_response_shows_hint_with_turn_number_and_logs_it() {
+        let mut app = crate::ui::App::for_test();
+        app.busy = true;
+        app.active_turn = 3;
+        app.turn_tok_in = 1_200;
+        app.turn_tok_out = 450;
+        app.on_event(abyssalengine::proto::Event::Done {
+            session: app.session.unwrap(),
+            turn: 3,
+            stop: abyssalengine::proto::StopReason::End,
+        });
+        assert_eq!(
+            app.footer_text(),
+            Some("[HINT] Click \"✾ Worked for...\" to view CacheIn/CacheWrite usage for turn 3")
+        );
+        assert!(app.logs.iter().any(|entry| entry.level == LogLevel::Info
+            && entry.source == "hint"
+            && entry.message.contains("turn 3")));
+
+        // No metrics -> no misleading hint.
+        let mut empty = crate::ui::App::for_test();
+        empty.busy = true;
+        empty.on_event(abyssalengine::proto::Event::Done {
+            session: empty.session.unwrap(),
+            turn: 1,
+            stop: abyssalengine::proto::StopReason::End,
+        });
+        assert_eq!(empty.footer_text(), None);
+    }
+
+    #[test]
+    fn logs_reload_merges_footer_notices_with_engine_entries() {
+        let mut app = crate::ui::App::for_test();
+        app.note_hint(5);
+        app.awaiting.insert(999, crate::ui::Awaiting::Logs);
+        app.on_ack(
+            999,
+            true,
+            None,
+            Some(serde_json::json!({
+                "entries": [log_entry(LogLevel::Info, "usage", "engine line")]
+            })),
+        );
+        assert!(app
+            .logs
+            .iter()
+            .any(|entry| entry.source == "usage" && entry.message == "engine line"));
+        assert!(app
+            .logs
+            .iter()
+            .any(|entry| entry.source == "hint" && entry.message.contains("usage for turn 5")));
+        assert_eq!(
+            app.logs
+                .iter()
+                .filter(|entry| entry.source == "hint")
+                .count(),
+            1,
+            "footer log must not be duplicated by reload"
+        );
+    }
+
+    #[test]
+    fn retry_shortens_blocking_notice_by_two_thirds_with_three_second_floor() {
+        for (wait, expected) in [(3u64, 3u64), (6, 4), (9, 6), (12, 8)] {
+            let now = Instant::now();
+            let mut app = crate::ui::App::for_test();
+            app.note_at("notice".into(), now, TIMING, false);
+            app.retry_at_wait(
+                Some("retrying".into()),
+                now,
+                Some(Duration::from_secs(wait)),
+                Some(1),
+            );
+            app.footer_tick_at(
+                now + Duration::from_secs(expected) - Duration::from_millis(1),
+                TIMING,
+                false,
+            );
+            assert_eq!(
+                app.footer_text(),
+                Some("notice"),
+                "wait {wait}s should still block before {expected}s"
+            );
+            app.footer_tick_at(now + Duration::from_secs(expected), TIMING, false);
+            assert_eq!(
+                app.footer_text(),
+                Some("retrying"),
+                "wait {wait}s should yield at {expected}s"
+            );
+        }
+    }
+
+    #[test]
+    fn retry_countdown_ticks_do_not_shrink_the_initial_wait_deadline() {
         let now = Instant::now();
         let mut app = crate::ui::App::for_test();
         app.note_at("notice".into(), now, TIMING, false);
-        for second in 1..=2 {
-            app.retry_at(
-                Some(format!("retry in {}s", 9 - second)),
-                now + Duration::from_secs(second),
-            );
-            app.footer_tick_at(now + Duration::from_secs(second), TIMING, false);
-            assert_eq!(app.footer_text(), Some("notice"));
-        }
-        app.footer_tick_at(now + Duration::from_secs(3), TIMING, false);
-        assert_eq!(app.footer_text(), Some("retry in 7s"));
-        app.note_at(
-            "new notice".into(),
-            now + Duration::from_secs(4),
-            TIMING,
-            false,
+        app.retry_at_wait(
+            Some("retrying in 6s".into()),
+            now,
+            Some(Duration::from_secs(6)),
+            Some(7),
         );
-        app.retry_at(Some("retry in 4s".into()), now + Duration::from_secs(6));
-        app.footer_tick_at(now + Duration::from_secs(6), TIMING, false);
-        assert_eq!(app.footer_text(), Some("new notice"));
-        app.footer_tick_at(now + Duration::from_secs(9), TIMING, false);
-        assert_eq!(app.footer_text(), Some("retry in 4s"));
+        app.footer_tick_at(now + Duration::from_secs(1), TIMING, false);
+        app.retry_at_wait(
+            Some("retrying in 3s".into()),
+            now + Duration::from_secs(1),
+            Some(Duration::from_secs(3)),
+            Some(7),
+        );
+        app.footer_tick_at(now + Duration::from_millis(3999), TIMING, false);
+        assert_eq!(app.footer_text(), Some("notice"));
+        app.footer_tick_at(now + Duration::from_secs(4), TIMING, false);
+        assert_eq!(app.footer_text(), Some("retrying in 3s"));
     }
 
     #[test]
-    fn confirmations_pause_notices_and_retry_keeps_its_latest_value() {
+    fn retry_shows_immediately_when_notice_already_passed_the_budget_and_queue_waits() {
+        let now = Instant::now();
+        let mut app = crate::ui::App::for_test();
+        app.note_at("notice".into(), now, TIMING, false);
+        app.note_at("queued".into(), now + Duration::from_secs(1), TIMING, false);
+        app.footer_tick_at(now + Duration::from_secs(5), TIMING, false);
+        app.retry_at_wait(
+            Some("retrying".into()),
+            now + Duration::from_secs(5),
+            Some(Duration::from_secs(3)),
+            Some(2),
+        );
+        app.footer_tick_at(now + Duration::from_secs(5), TIMING, false);
+        assert_eq!(app.footer_text(), Some("retrying"));
+        app.footer_tick_at(now + Duration::from_secs(6), TIMING, false);
+        assert_eq!(
+            app.footer_text(),
+            Some("retrying"),
+            "queued notices wait until the retry clears"
+        );
+        app.retry_at_wait(None, now + Duration::from_secs(6), None, None);
+        app.footer_tick_at(now + Duration::from_secs(6), TIMING, false);
+        assert_eq!(app.footer_text(), Some("queued"));
+    }
+
+    #[test]
+    fn confirmations_pause_blocking_notice_and_retry_timer() {
         let now = Instant::now();
         let mut app = crate::ui::App::for_test();
         app.note_at("notice".into(), now, TIMING, false);
         app.footer_tick_at(now + Duration::from_secs(1), TIMING, true);
-        app.retry_at(Some("retry in 2s".into()), now + Duration::from_secs(3));
+        app.retry_at_wait(
+            Some("retry in 2s".into()),
+            now + Duration::from_secs(3),
+            Some(Duration::from_secs(3)),
+            Some(1),
+        );
         app.footer_tick_at(now + Duration::from_secs(4), TIMING, false);
         assert_eq!(app.footer_text(), Some("notice"));
+        // Paused for 3s: notice had 1s visible before pause, then 2s left
+        // after uncovering -> expires at now+7; wait budget 3s from start
+        // gives now+3 before pause -> now+6 after pause.
         app.footer_tick_at(now + Duration::from_secs(6), TIMING, false);
         assert_eq!(app.footer_text(), Some("retry in 2s"));
-    }
-
-    #[test]
-    fn retry_started_under_confirmation_begins_its_visible_interval_after_uncovering() {
-        let now = Instant::now();
-        let mut app = crate::ui::App::for_test();
-        app.footer_tick_at(now, TIMING, true);
-        app.retry_at(Some("retry countdown".into()), now + Duration::from_secs(2));
-        app.note_at(
-            "waiting notice".into(),
-            now + Duration::from_secs(2),
-            TIMING,
-            true,
-        );
-        app.footer_tick_at(now + Duration::from_secs(3), TIMING, false);
-        app.footer_tick_at(now + Duration::from_millis(5999), TIMING, false);
-        assert_eq!(app.footer_text(), Some("retry countdown"));
-        app.footer_tick_at(now + Duration::from_secs(6), TIMING, false);
-        assert_eq!(app.footer_text(), Some("waiting notice"));
     }
 
     #[test]
@@ -375,21 +854,9 @@ mod tests {
     }
 
     #[test]
-    fn a_return_to_the_visible_value_discards_an_obsolete_waiting_notice() {
+    fn covered_notice_waits_until_uncovered_then_lasts_full_lifetime() {
         let now = Instant::now();
         let mut app = crate::ui::App::for_test();
-        app.note_at("same".into(), now, TIMING, false);
-        app.note_at(
-            "obsolete".into(),
-            now + Duration::from_secs(1),
-            TIMING,
-            false,
-        );
-        app.note_at("same".into(), now + Duration::from_secs(2), TIMING, false);
-        app.footer_tick_at(now + Duration::from_secs(3), TIMING, false);
-        assert_eq!(app.footer_text(), Some("same"));
-        assert!(app.footer.pending.is_none());
-        app.clear_status();
         app.note_at(
             "hidden update".into(),
             now + Duration::from_secs(4),
@@ -402,26 +869,6 @@ mod tests {
         assert_eq!(app.footer_text(), Some("hidden update"));
         app.footer_tick_at(now + Duration::from_secs(15), TIMING, false);
         assert!(app.footer_text().is_none());
-    }
-
-    #[test]
-    fn latest_waiting_notice_coalesces_and_shorter_explicit_lifetime_is_respected() {
-        let now = Instant::now();
-        let mut app = crate::ui::App::for_test();
-        app.note_at("shown".into(), now, TIMING, false);
-        app.note_at("obsolete pending".into(), now, TIMING, false);
-        app.note_at("latest pending".into(), now, TIMING, false);
-        app.footer_tick_at(now + Duration::from_secs(3), TIMING, false);
-        assert_eq!(app.footer_text(), Some("latest pending"));
-        app.clear_status();
-        let short = Timing {
-            lifetime: Duration::from_secs(1),
-            ..TIMING
-        };
-        app.note_at("short".into(), now, short, false);
-        app.note_at("next".into(), now, short, false);
-        app.footer_tick_at(now + Duration::from_secs(1), short, false);
-        assert_eq!(app.footer_text(), Some("next"));
     }
 
     fn view(app: &crate::ui::App) -> serde_json::Value {
@@ -462,7 +909,7 @@ mod tests {
         let view = view(&app);
         app.apply_view(&view);
         assert_eq!(app.footer_text(), None);
-        assert!(app.footer.pending.is_none());
+        assert!(app.footer.queue.is_empty());
     }
 
     /// A view that arrives after the notice had its whole readable life does
@@ -491,22 +938,57 @@ mod tests {
         app.clear_matching_status("Switching mode");
         assert_eq!(app.footer_text(), Some("Theme: Violet"));
 
-        // Clears a matching pending notice without dropping the visible notice
+        // Clears a matching queued notice without dropping the visible notice
         app.note("Switching mode to full…");
         assert_eq!(app.footer_text(), Some("Theme: Violet"));
-        assert!(app.footer.pending.is_some());
+        assert!(!app.footer.queue.is_empty());
         app.clear_matching_status("Switching mode");
         assert_eq!(app.footer_text(), Some("Theme: Violet"));
-        assert!(app.footer.pending.is_none());
+        assert!(app.footer.queue.is_empty());
+    }
+
+    #[test]
+    fn live_retry_countdown_longer_than_lifetime_does_not_flicker_to_default() {
+        let now = Instant::now();
+        let mut app = crate::ui::App::for_test();
+        app.retry_at_wait(
+            Some("retrying in 15s".into()),
+            now,
+            Some(Duration::from_secs(15)),
+            Some(1),
+        );
+        app.footer_tick_at(now, TIMING, false);
+        for second in 1..=14 {
+            let at = now + Duration::from_secs(second);
+            app.retry_at_wait(
+                Some(format!("retrying in {}s", 15 - second)),
+                at,
+                Some(Duration::from_secs(15 - second)),
+                Some(1),
+            );
+            app.footer_tick_at(at, TIMING, false);
+            assert!(
+                app.footer_text()
+                    .is_some_and(|s| s.starts_with("retrying in")),
+                "second {second}: {:?}",
+                app.footer_text()
+            );
+        }
+        // Once the countdown stops updating, the fallback expiry still applies.
+        let stopped = now + Duration::from_secs(14);
+        app.footer_tick_at(stopped + TIMING.lifetime, TIMING, false);
+        assert_eq!(app.footer_text(), None);
     }
 
     #[test]
     fn stalled_or_timeout_retry_notice_times_out_and_clears() {
         let now = Instant::now();
         let mut app = crate::ui::App::for_test();
-        app.retry_at(
+        app.retry_at_wait(
             Some("Stream stalled (30s without data) — attempt 1 of 3".into()),
             now,
+            None,
+            None,
         );
         app.footer_tick_at(now, TIMING, false);
         assert_eq!(
@@ -528,15 +1010,7 @@ mod tests {
         let mut app = crate::ui::App::for_test();
         app.retry_status = Some("Retrying (1/3) in 2s".into());
         for source in ["retry", "compact_retry", "title_retry", "classifier_retry"] {
-            app.log(abyssalengine::proto::LogEntry {
-                turn: Some(1),
-                level: abyssalengine::proto::LogLevel::Warn,
-                source: source.into(),
-                code: "retrying".into(),
-                message: "HTTP 429 rate limited".into(),
-                at: 0,
-                detail: None,
-            });
+            app.log(log_entry(LogLevel::Warn, source, "HTTP 429 rate limited"));
         }
         assert_eq!(
             app.status, None,
@@ -547,15 +1021,7 @@ mod tests {
             4,
             "retry warnings must still appear in /logs"
         );
-        app.log(abyssalengine::proto::LogEntry {
-            turn: Some(1),
-            level: abyssalengine::proto::LogLevel::Warn,
-            source: "sub_agent:sa_1".into(),
-            code: "retrying".into(),
-            message: "HTTP 429 busy".into(),
-            at: 0,
-            detail: None,
-        });
+        app.log(log_entry(LogLevel::Warn, "sub_agent:sa_1", "HTTP 429 busy"));
         assert_eq!(
             app.status, None,
             "sub-agent warning must not preempt active Orchestrator retry_status"
@@ -564,7 +1030,7 @@ mod tests {
         app.compacting = Some(Instant::now());
         assert_eq!(
             app.footer_text(),
-            Some("Compacting session history… · Esc 2x to cancel compact")
+            Some("Compacting session history · Esc 2x to cancel compact")
         );
     }
 }

@@ -1736,6 +1736,12 @@ fn drive(
                         cached,
                         details,
                     } => {
+                        let mut details = details;
+                        let written = details.cache_write_total();
+                        let fresh = input
+                            .saturating_sub(cached)
+                            .saturating_sub(written);
+                        details.input_excludes_cache = true;
                         let cost = panic::lock(&rt.settings).price_of(
                             &settings.provider,
                             &settings.model,
@@ -1747,7 +1753,7 @@ fn drive(
                         if let Err(error) = panic::lock(&rt.db).record_usage_role(
                             st.id,
                             turn,
-                            input,
+                            fresh,
                             output,
                             cached,
                             cost,

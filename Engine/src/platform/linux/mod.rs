@@ -28,8 +28,8 @@ pub(in crate::platform) use input::input_wait;
 pub use input::INPUT_WAIT_DETECTION;
 pub(in crate::platform) use procfs::tree_members;
 pub use procfs::{
-    boot_id, boot_time, installed_program, own_program, process_rss_bytes, process_started,
-    program_at, running_program, trim_heap, WorkspaceHandle,
+    boot_id, boot_time, installed_program, lock_holder_pids, own_program, process_rss_bytes,
+    process_started, program_at, running_program, trim_heap, WorkspaceHandle,
 };
 pub(in crate::platform) use socket::{
     bind, connect, peer_uid, protect_stream, write_stream, ListenerWake,

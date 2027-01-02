@@ -43,6 +43,21 @@ pub struct UsageDetails {
     pub request_id: Option<String>,
     pub native: Value,
     pub complete: bool,
+    /// True when the persisted `tok_in` excludes cache reads and cache writes.
+    /// Older rows written before this split stored the total prompt in `tok_in`.
+    pub input_excludes_cache: bool,
+}
+
+impl UsageDetails {
+    /// Total cache-write tokens reported, combining 5m/1h breakdowns when the
+    /// provider gave no flat `cache_write` count.
+    pub fn cache_write_total(&self) -> u64 {
+        self.cache_write.unwrap_or_else(|| {
+            self.cache_write_5m
+                .unwrap_or(0)
+                .saturating_add(self.cache_write_1h.unwrap_or(0))
+        })
+    }
 }
 
 /// Provider usage frames may update only a subset of cumulative counters.

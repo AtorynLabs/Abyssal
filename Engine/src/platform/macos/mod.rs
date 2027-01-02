@@ -30,6 +30,33 @@ pub(in crate::platform) use socket::{
     bind, connect, peer_uid, protect_stream, write_stream, ListenerWake,
 };
 
+/// macOS has no procfs lock-owner table; callers fall back to closing the app.
+/// Discover PIDs holding open handles/locks on `paths` on macOS using `lsof`,
+/// excluding this process and its parent.
+pub fn lock_holder_pids(paths: &[std::path::PathBuf]) -> Vec<u32> {
+    let existing: Vec<&std::path::PathBuf> = paths.iter().filter(|p| p.exists()).collect();
+    if existing.is_empty() {
+        return Vec::new();
+    }
+    let me = std::process::id();
+    let parent = unsafe { libc::getppid() }.max(0) as u32;
+    let Ok(output) = std::process::Command::new("lsof")
+        .arg("-t")
+        .args(&existing)
+        .output()
+    else {
+        return Vec::new();
+    };
+    let mut pids: Vec<u32> = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .filter_map(|line| line.trim().parse::<u32>().ok())
+        .filter(|&pid| pid > 1 && pid != me && pid != parent)
+        .collect();
+    pids.sort_unstable();
+    pids.dedup();
+    pids
+}
+
 /// This build runs on macOS.
 pub const OS: Os = Os::MacOs;
 

@@ -427,10 +427,11 @@ fn sub_agents_document(app: &App, width: usize) -> super::panel_view::Document {
             out.push(row(
                 "usage",
                 format!(
-                    "{TEXT}in {} · out {} · cache {}{} · {} · step {}{}{RESET}",
+                    "{TEXT}in {} · out {} · CacheIn {} · CacheWrite {}{} · {} · step {}{}{RESET}",
                     super::draw::thousands(sa.tok_in),
                     super::draw::thousands(sa.tok_out),
                     super::draw::thousands(sa.cache_in),
+                    super::draw::thousands(sa.cache_write),
                     cost_str,
                     super::draw::format_duration(elapsed_s),
                     sa.step,
@@ -619,10 +620,11 @@ fn sub_agents_document(app: &App, width: usize) -> super::panel_view::Document {
         entry_sink.content(
             "      ",
             &format!(
-                "{FAINT}in {} · out {} · cache {}{} · {} · step {}{RESET}",
+                "{FAINT}in {} · out {} · CacheIn {} · CacheWrite {}{} · {} · step {}{RESET}",
                 super::draw::thousands(sa.tok_in),
                 super::draw::thousands(sa.tok_out),
                 super::draw::thousands(sa.cache_in),
+                super::draw::thousands(sa.cache_write),
                 cost_str,
                 super::draw::format_duration(elapsed_s),
                 sa.step
@@ -3326,6 +3328,7 @@ mod tests {
             tok_in: 0,
             tok_out: 0,
             cache_in: 0,
+            cache_write: 0,
             cost_micros: None,
             files_modified: Vec::new(),
             started_at: 1,

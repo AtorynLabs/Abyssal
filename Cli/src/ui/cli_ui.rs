@@ -335,6 +335,18 @@ pub fn middle_truncate(text: &str, max_cols: usize) -> String {
     if ansi::width(text) <= max_cols {
         return text.to_string();
     }
+    if max_cols == 0 {
+        return String::new();
+    }
+    if max_cols == 1 {
+        // Never render a bare ellipsis with no content when one cell is left:
+        // show the first glyph so the reader still sees what the field held.
+        return ansi::plain(text)
+            .chars()
+            .next()
+            .map(String::from)
+            .unwrap_or_default();
+    }
     if max_cols <= 4 {
         return ansi::truncate(text, max_cols);
     }

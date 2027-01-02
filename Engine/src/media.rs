@@ -335,6 +335,24 @@ impl Attachment {
         })
     }
 
+    /// A missing attachment kept in the composer/draft: it is sent to the
+    /// model as the existing `<file_attachment status="not_found">` notice.
+    pub fn placeholder_missing(path: &str) -> Attachment {
+        let name = std::path::Path::new(path)
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| path.to_string());
+        Attachment {
+            name,
+            mime: "application/octet-stream".into(),
+            path: path.to_string(),
+            size: 0,
+            gone: Some(Gone::NotFound),
+            ..Default::default()
+        }
+    }
+
     /// Fix what this attachment is for the rest of the session: the file's
     /// size, modification time and SHA-256 as it is sent — nothing is copied
     /// — and the text budget in force now. Every message that stores
@@ -936,6 +954,12 @@ pub fn parts_for_message(
             Some(Gone::Changed) => {
                 out.push(Inlined::Text(format!(
                     "\n<file_attachment path=\"{path}\" size=\"{size_str}\" status=\"changed\" note=\"The file changed after it was attached and its content as sent was not kept.\" />\n"
+                )));
+                continue;
+            }
+            None if file.sha.is_none() && std::fs::metadata(&file.path).is_err() => {
+                out.push(Inlined::Text(format!(
+                    "\n<file_attachment path=\"{path}\" size=\"{size_str}\" status=\"not_found\" note=\"No file is at {path} any more.\" />\n"
                 )));
                 continue;
             }
@@ -1866,6 +1890,15 @@ mod tests {
     /// A row an earlier build wrote kept a copy of every attachment under the
     /// same hash: while its file is unchanged it is read from its path now,
     /// and once it changes, the copy it already has is what keeps the cache.
+    #[test]
+    fn a_placeholder_missing_attachment_sends_the_existing_not_found_notice() {
+        let missing = "/no/such/rewound-attachment.txt";
+        let file = Attachment::placeholder_missing(missing);
+        let said = rendered(&file);
+        assert!(said.contains("status=\"not_found\""), "{said}");
+        assert!(said.contains(&format!("No file is at {missing}")), "{said}");
+    }
+
     #[test]
     fn an_older_row_reads_its_path_and_falls_back_to_the_copy_it_kept() {
         let path = write("older_row.txt", b"sent by 0.4.7");

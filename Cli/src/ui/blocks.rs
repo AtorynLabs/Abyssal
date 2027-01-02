@@ -503,9 +503,12 @@ pub enum Block {
         duration_ms: u64,
         tok_in: u64,
         tok_out: u64,
+        cache_in: u64,
+        cache_write: u64,
         steps: usize,
         status: String,
         completed_at_ms: i64,
+        expanded: bool,
     },
 }
 
@@ -948,18 +951,24 @@ impl Block {
                 duration_ms,
                 tok_in,
                 tok_out,
+                cache_in,
+                cache_write,
                 steps,
                 status,
                 completed_at_ms,
+                expanded,
             } => {
                 7u8.hash(&mut h);
                 turn.hash(&mut h);
                 duration_ms.hash(&mut h);
                 tok_in.hash(&mut h);
                 tok_out.hash(&mut h);
+                cache_in.hash(&mut h);
+                cache_write.hash(&mut h);
                 steps.hash(&mut h);
                 status.hash(&mut h);
                 completed_at_ms.hash(&mut h);
+                expanded.hash(&mut h);
             }
         }
         h.finish()

@@ -412,7 +412,10 @@ pub fn run(rt: &Runtime, config: &Configuration, job: Job<'_>) -> Result<Output>
             }
             continue;
         }
-        if let Some((input, output, cached, details)) = usage {
+        if let Some((input, output, cached, mut details)) = usage {
+            let written = details.cache_write_total();
+            let fresh = input.saturating_sub(cached).saturating_sub(written);
+            details.input_excludes_cache = true;
             let cost = panic::lock(&rt.settings).price_of(
                 &request.settings.provider,
                 &request.settings.model,
@@ -424,7 +427,7 @@ pub fn run(rt: &Runtime, config: &Configuration, job: Job<'_>) -> Result<Output>
             panic::lock(&rt.db).record_usage_role(
                 job.session,
                 job.turn,
-                input,
+                fresh,
                 output,
                 cached,
                 cost,
@@ -439,6 +442,7 @@ pub fn run(rt: &Runtime, config: &Configuration, job: Job<'_>) -> Result<Output>
                 input,
                 output,
                 cached,
+                cache_write: written,
                 cost,
             });
             super::spend::publish(rt, job.session);

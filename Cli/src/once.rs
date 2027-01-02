@@ -84,6 +84,8 @@ pub fn run(mut d: Driver, project: String, text: String) -> Result<(), String> {
     let mut stop = StopReason::End;
     let mut tok_in = 0u64;
     let mut tok_out = 0u64;
+    let mut cache_in = 0u64;
+    let mut cache_write = 0u64;
 
     while let Ok(event) = d.events.recv() {
         match event {
@@ -94,9 +96,18 @@ pub fn run(mut d: Driver, project: String, text: String) -> Result<(), String> {
             // repetition guard stopped, is void — on a terminal the drawn block
             // is erased whole; a pipe can only drop what it never printed.
             Event::StreamReset { .. } => screen.reset_answer(),
-            Event::Usage { input, output, .. } => {
-                tok_in += input;
+            Event::Usage {
+                input,
+                output,
+                cached,
+                details,
+                ..
+            } => {
+                let written = details.cache_write_total();
+                tok_in += input.saturating_sub(cached).saturating_sub(written);
                 tok_out += output;
+                cache_in += cached;
+                cache_write += written;
             }
             Event::ToolCall { name, action, .. } => {
                 screen.answer_boundary();
@@ -215,11 +226,14 @@ pub fn run(mut d: Driver, project: String, text: String) -> Result<(), String> {
             started.elapsed().as_millis() as u64,
             tok_in,
             tok_out,
+            cache_in,
+            cache_write,
             0,
             "",
             abyssalengine::store::now_ms(),
             0,
             "Response for",
+            false,
         );
         let _ = writeln!(
             screen.out,

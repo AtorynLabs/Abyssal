@@ -1566,6 +1566,8 @@ mod tests {
         assert_eq!(key(b"\x1b\r"), Key::NewLine);
         assert_eq!(key(b"\x1b[13;3u"), Key::NewLine);
         assert_eq!(key(b"\x1b[13;2u"), Key::NewLine);
+        assert_eq!(key(b"\x1b[27;2;13~"), Key::NewLine);
+        assert_eq!(key(b"\x1b[27;3;13~"), Key::NewLine);
         assert_eq!(key(b"\r"), Key::Enter);
     }
 

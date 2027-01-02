@@ -7,9 +7,11 @@
 use abyssalengine::Command;
 use serde_json::{json, Value};
 
-use crate::args::{SandboxCmd, Session, Storage};
+use crate::args::{SandboxCmd, Session, Storage, UsageCmd};
 use crate::driver::Driver;
-use crate::ui::ansi::{self, ACCENT, BOLD, CODE, FAINT, MUTED, OK, REMOVED, RESET, TEXT, WARN};
+use crate::ui::ansi::{
+    self, ACCENT, BOLD, CODE, FAINT, MUTED, OK, REMOVED, RESET, RULE, TEXT, WARN,
+};
 use crate::ui::cli_ui::{self, Badge, TableCol};
 use crate::ui::{banner, markdown, theme};
 
@@ -159,8 +161,8 @@ fn format_update_plain(outcome: &abyssalengine::net::version_check::CheckOutcome
 // ---------------------------------------------------------------------------
 
 const HELP_TOPICS: &[&str] = &[
-    "all", "p", "session", "resume", "provider", "model", "settings", "config", "skills", "mcp",
-    "tools", "storage", "sandbox", "doctor", "migrate", "version", "host",
+    "all", "p", "session", "usage", "resume", "provider", "model", "settings", "config", "skills",
+    "mcp", "tools", "storage", "sandbox", "doctor", "migrate", "version", "host",
 ];
 
 pub fn help(topic: Option<&str>) -> Result<(), String> {
@@ -290,8 +292,8 @@ fn render_help_compact(width: usize, rows: usize, rich: bool) -> String {
     out.push_str(&cli_ui::section("Start", width, rich));
     out.push('\n');
     out.push_str(&help_row(
-        "abyss [dir]",
-        "",
+        "abyss",
+        "[dir]",
         "open the workspace here (or in dir)",
         "",
         col_w,
@@ -401,24 +403,33 @@ fn render_help_compact(width: usize, rows: usize, rich: bool) -> String {
             }
         };
         out.push_str(&pair(
+            "abyss -usage  ",
+            "tokens & cost",
             "abyss -doctor ",
             "health check",
+        ));
+        out.push_str(&pair(
             "abyss -tools  ",
             "tools available",
-        ));
-        out.push_str(&pair(
             "abyss -storage",
             "disk per project",
-            "abyss -sandbox",
-            "sandbox status",
         ));
         out.push_str(&pair(
+            "abyss -sandbox",
+            "sandbox status",
             "abyss -version",
             "version & update",
-            "abyss -host   ",
-            "JSON for GUIs",
         ));
+        out.push_str(&pair("abyss -host   ", "JSON for GUIs", "", ""));
     } else {
+        out.push_str(&help_row(
+            "abyss -usage",
+            "",
+            "tokens & cost monitor",
+            "<id> · all · models · projects",
+            col_w,
+            rich,
+        ));
         out.push_str(&help_row(
             "abyss -doctor",
             "",
@@ -513,7 +524,7 @@ fn render_help_all_rich(width: usize) -> String {
     ));
     let col_w = 38usize.min(width.saturating_sub(30).max(24));
 
-    out.push_str(&cli_ui::section("Usage", width, true));
+    out.push_str(&cli_ui::section("Start", width, true));
     out.push('\n');
     out.push_str(&help_row(
         "abyss",
@@ -565,6 +576,52 @@ fn render_help_all_rich(width: usize) -> String {
         "",
         col_w,
         true,
+    ));
+
+    out.push_str(&cli_ui::section("Usage", width, true));
+    out.push('\n');
+    out.push_str(&help_row(
+        "abyss -usage",
+        "<id>",
+        "tokens & cost of one session, all roles and models",
+        "",
+        col_w,
+        true,
+    ));
+    out.push_str(&help_row(
+        "abyss -usage all",
+        "[period] [--plain]",
+        "live monitor across all sessions, --plain one-shot",
+        "",
+        col_w,
+        true,
+    ));
+    out.push_str(&help_row(
+        "abyss -usage models",
+        "[period]",
+        "usage breakdown by model across all sessions",
+        "",
+        col_w,
+        true,
+    ));
+    out.push_str(&help_row(
+        "abyss -usage projects",
+        "[period]",
+        "usage breakdown by project across all sessions",
+        "",
+        col_w,
+        true,
+    ));
+    out.push_str(&help_row(
+        "abyss -usage -h",
+        "",
+        "period values, flags, and examples",
+        "",
+        col_w,
+        true,
+    ));
+    out.push_str(&format!(
+        "  {FAINT}[period]: hour (1h) · day (today, 24h) · week (7d) · month (30d) · year (365d) · all (default){RESET}\n"
     ));
 
     out.push_str(&cli_ui::section("Provider & Model", width, true));
@@ -708,7 +765,14 @@ fn render_help_all_rich(width: usize) -> String {
         col_w,
         true,
     ));
-    out.push_str(&help_row("abyss -mcp", "<op> [args]", "list, status, add, import, approve, remove, enable, disable, validate, connect, test, disconnect, login, login-status, prompts, prompt, token, secret, reload", "", col_w, true));
+    out.push_str(&help_row(
+        "abyss -mcp",
+        "<op> [args]",
+        "list, status, add, import, approve, remove, enable, test, login, … (-mcp -h)",
+        "",
+        col_w,
+        true,
+    ));
     out.push_str(&format!(
         "  {FAINT}Add --scope user|project|private-project to configuration changes; --json for raw JSON.{RESET}\n"
     ));
@@ -979,6 +1043,93 @@ fn render_help_topic(topic: &str, width: usize, rich: bool) -> Option<String> {
     };
 
     match topic {
+        "usage" => {
+            head(
+                &mut out,
+                "abyss -usage",
+                "inspect token & cost usage across roles, models, sessions, and projects",
+                &[
+                    "abyss -usage <sessionID> [--json]",
+                    "abyss -usage all [period] [--plain] [--json]",
+                    "abyss -usage models [period] [--json]",
+                    "abyss -usage projects [period] [--json]",
+                ],
+            );
+            out.push_str(&cli_ui::section("Commands", width, rich));
+            out.push('\n');
+            out.push_str(&help_row(
+                "<sessionID>",
+                "",
+                "all roles, per-model breakdown, and sub-agents of one session",
+                "--json",
+                w,
+                rich,
+            ));
+            out.push_str(&help_row(
+                "all",
+                "[period]",
+                "live 1s TTY monitor with pinned summary and tabs",
+                "--plain · --json",
+                w,
+                rich,
+            ));
+            out.push_str(&help_row(
+                "models",
+                "[period]",
+                "usage grouped by provider/model across all sessions",
+                "--json",
+                w,
+                rich,
+            ));
+            out.push_str(&help_row(
+                "projects",
+                "[period]",
+                "usage grouped by workspace/project across all sessions",
+                "--json",
+                w,
+                rich,
+            ));
+            out.push_str(&cli_ui::section("Period Values", width, rich));
+            out.push('\n');
+            for (k, desc) in [
+                ("hour / 1h", "last 60 minutes"),
+                ("day / today / 24h / 1d", "last 24 hours"),
+                ("week / 7d", "last 7 days"),
+                ("month / 30d", "last 30 days"),
+                ("year / 365d", "last 365 days"),
+                ("all", "all recorded usage across history, default"),
+            ] {
+                out.push_str(&help_row(k, "", desc, "", w, rich));
+            }
+            out.push_str(&cli_ui::section("Flags", width, rich));
+            out.push('\n');
+            out.push_str(&help_row(
+                "--plain",
+                "",
+                "print one-shot summary and exit instead of live monitor",
+                "",
+                w,
+                rich,
+            ));
+            out.push_str(&help_row(
+                "--json",
+                "",
+                "output structured JSON with all roles, models, projects, and sessions",
+                "",
+                w,
+                rich,
+            ));
+            examples(
+                &mut out,
+                &[
+                    "abyss -usage 994",
+                    "abyss -usage all",
+                    "abyss -usage all 7d --plain",
+                    "abyss -usage models today",
+                    "abyss -usage projects 30d --json",
+                ],
+            );
+        }
         "provider" => {
             head(
                 &mut out,
@@ -2600,14 +2751,6 @@ pub fn migrate(
         } else {
             info
         };
-        if let Some(locks) = &info.source_locks {
-            if locks.is_busy() {
-                return Err(format!(
-                    "legacy Rune is still active ({}); close Rune and retry `abyss -migrate` (nothing was modified)",
-                    locks.summary()
-                ));
-            }
-        }
         match crate::ui::migrate_ui::run_interactive(&info, None, false, false) {
             (crate::ui::migrate_ui::MigrateOutcome::Migrated, Some(rep), _) => {
                 if force_json {
@@ -2682,6 +2825,1408 @@ pub fn migrate(
         }
     }
     Ok(true)
+}
+
+// ---------------------------------------------------------------------------
+// Usage (`abyss -usage ...` and `/q` exit role matrix)
+// ---------------------------------------------------------------------------
+
+use abyssalengine::store::usage::{
+    ActiveSessionRow, GlobalUsageReport, ModelUsageRow, Period, ProjectUsageRow, RoleUsageRow,
+    SessionUsageReport, SessionUsageRow,
+};
+
+pub(crate) fn role_display_name(role: &str) -> String {
+    match role {
+        "agent" => "Orchestrator".to_string(),
+        "sub_agent" => "Sub-Agents".to_string(),
+        "compact" => "Compact".to_string(),
+        "sanitizer" => "Sanitizer".to_string(),
+        "classifier" => "Classifier".to_string(),
+        "title" => "Auto Title".to_string(),
+        other => {
+            let mut chars = other.chars();
+            match chars.next() {
+                None => "Other".to_string(),
+                Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+            }
+        }
+    }
+}
+
+fn role_sort_key(role: &str) -> (u8, &str) {
+    match role {
+        "agent" => (0, role),
+        "sub_agent" => (1, role),
+        "compact" => (2, role),
+        "sanitizer" => (3, role),
+        "classifier" => (4, role),
+        "title" => (5, role),
+        _ => (6, role),
+    }
+}
+
+const BAR_W: usize = 1;
+
+/// A one-column bar immediately left of `Calls`: visible when the row's
+/// session/project/model belongs to a currently open session.
+fn active_bar(active: bool, rich: bool, focused: bool) -> String {
+    if !active {
+        return " ".to_string();
+    }
+    if !rich {
+        return "│".to_string();
+    }
+    let ink = if focused { ACCENT } else { OK };
+    format!("{ink}│{RESET}")
+}
+
+/// Standard Abyssal model label: `provider:modelid` (never collapse rows from
+/// different providers that happen to share the same model id).
+pub(crate) fn model_display(provider: &str, model: &str) -> String {
+    let p = provider.trim();
+    let m = model.trim();
+    if p.is_empty() || m.starts_with(&format!("{p}:")) {
+        m.to_string()
+    } else {
+        format!("{p}:{m}")
+    }
+}
+
+/// Format a USD cost cell:
+/// - `spend > 0.0` -> muted gray, or the theme accent when focused
+/// - `spend == 0.0 && unpriced_calls > 0` -> muted (`"unpriced"`), never a fake `free`
+/// - `spend == 0.0 && calls > 0 && priced_calls > 0` -> green (`OK`, `"free"`)
+/// - otherwise -> muted (`"-"`)
+fn format_cost_cell(
+    spend: f64,
+    calls: u64,
+    priced_calls: u64,
+    unpriced_calls: u64,
+    width: usize,
+    rich: bool,
+    focused: bool,
+) -> String {
+    if spend > 0.0 {
+        let raw = format!("${:.4}", spend);
+        let padded = format!("{raw:>width$}");
+        if rich {
+            let ink = if focused { ACCENT } else { MUTED };
+            format!("{ink}{padded}{RESET}")
+        } else {
+            padded
+        }
+    } else if unpriced_calls > 0 {
+        let padded = format!("{:>width$}", "unpriced");
+        if rich {
+            let ink = if focused { ACCENT } else { MUTED };
+            format!("{ink}{padded}{RESET}")
+        } else {
+            padded
+        }
+    } else if calls > 0 && priced_calls > 0 {
+        let padded = format!("{:>width$}", "free");
+        if rich {
+            let ink = if focused { ACCENT } else { OK };
+            format!("{ink}{padded}{RESET}")
+        } else {
+            padded
+        }
+    } else {
+        let padded = format!("{:>width$}", "-");
+        if rich {
+            let ink = if focused { ACCENT } else { MUTED };
+            format!("{ink}{padded}{RESET}")
+        } else {
+            padded
+        }
+    }
+}
+
+pub(crate) fn shorten_home_path(path: &str) -> String {
+    for var in ["HOME", "USERPROFILE"] {
+        if let Ok(home) = std::env::var(var) {
+            let home = home.trim_end_matches(['/', '\\']);
+            if home.is_empty() {
+                continue;
+            }
+            if path == home {
+                return "~".to_string();
+            }
+            if let Some(rest) = path.strip_prefix(home) {
+                if rest.starts_with('/') || rest.starts_with('\\') {
+                    return format!("~{rest}");
+                }
+            }
+        }
+    }
+    path.to_string()
+}
+
+fn fmt_tok(n: u64) -> String {
+    crate::ui::draw::format_tokens(n)
+}
+
+/// Strictly vertically aligned per-role usage table used in `abyss -usage <id>`,
+/// `abyss -usage all --plain`, and `/q` exit summary.
+pub fn render_role_usage_table(rows: &[RoleUsageRow], width: usize, rich: bool) -> String {
+    let mut sorted: Vec<RoleUsageRow> = rows
+        .iter()
+        .filter(|r| {
+            r.calls > 0
+                || r.tok_in > 0
+                || r.tok_out > 0
+                || r.cache_in > 0
+                || r.cache_write > 0
+                || r.spend > 0.0
+        })
+        .cloned()
+        .collect();
+    sorted.sort_by(|a, b| role_sort_key(&a.role).cmp(&role_sort_key(&b.role)));
+
+    if sorted.is_empty() {
+        return if rich {
+            format!("  {MUTED}No token usage recorded yet.{RESET}\n")
+        } else {
+            "  No token usage recorded yet.\n".to_string()
+        };
+    }
+
+    let role_w = 14usize;
+    let calls_w = 6usize;
+    let in_w = 8usize;
+    let out_w = 8usize;
+    let ci_w = 9usize;
+    let cw_w = 10usize;
+    let cost_w = 9usize;
+
+    let mut out = String::new();
+    let header_raw = format!(
+        "  {:<role_w$} {:>calls_w$}  {:>in_w$}  {:>out_w$}  {:>ci_w$}  {:>cw_w$}  {:>cost_w$}",
+        "Role", "Calls", "TokIn", "TokOut", "CacheIn", "CacheWrite", "Cost"
+    );
+    if rich {
+        out.push_str(&format!("{BOLD}{TEXT}{header_raw}{RESET}\n"));
+    } else {
+        out.push_str(&header_raw);
+        out.push('\n');
+    }
+
+    let mut tot_calls = 0u64;
+    let mut tot_in = 0u64;
+    let mut tot_out = 0u64;
+    let mut tot_ci = 0u64;
+    let mut tot_cw = 0u64;
+    let mut tot_spend = 0.0f64;
+    let mut tot_priced = 0u64;
+    let mut tot_unpriced = 0u64;
+
+    for r in &sorted {
+        tot_calls = tot_calls.saturating_add(r.calls);
+        tot_in = tot_in.saturating_add(r.tok_in);
+        tot_out = tot_out.saturating_add(r.tok_out);
+        tot_ci = tot_ci.saturating_add(r.cache_in);
+        tot_cw = tot_cw.saturating_add(r.cache_write);
+        tot_spend += r.spend;
+        tot_priced = tot_priced.saturating_add(r.priced_calls);
+        tot_unpriced = tot_unpriced.saturating_add(r.unpriced_calls);
+
+        let name = cli_ui::middle_truncate(&role_display_name(&r.role), role_w);
+        let calls_s = format!("{:>calls_w$}", r.calls);
+        let in_s = format!("{:>in_w$}", fmt_tok(r.tok_in));
+        let out_s = format!("{:>out_w$}", fmt_tok(r.tok_out));
+        let ci_s = format!("{:>ci_w$}", fmt_tok(r.cache_in));
+        let cw_s = format!("{:>cw_w$}", fmt_tok(r.cache_write));
+        let cost_s = format_cost_cell(
+            r.spend,
+            r.calls,
+            r.priced_calls,
+            r.unpriced_calls,
+            cost_w,
+            rich,
+            false,
+        );
+
+        if rich {
+            out.push_str(&format!(
+                "  {MUTED}{name:<role_w$}{RESET} {MUTED}{calls_s}{RESET}  {TEXT}{in_s}{RESET}  {TEXT}{out_s}{RESET}  {MUTED}{ci_s}{RESET}  {MUTED}{cw_s}{RESET}  {cost_s}\n"
+            ));
+        } else {
+            out.push_str(&format!(
+                "  {name:<role_w$} {calls_s}  {in_s}  {out_s}  {ci_s}  {cw_s}  {cost_s}\n"
+            ));
+        }
+    }
+
+    let rule_w = (role_w + 1 + calls_w + 2 + in_w + 2 + out_w + 2 + ci_w + 2 + cw_w + 2 + cost_w)
+        .min(cli_ui::inner_width(width));
+    out.push_str(&format!("  {}\n", cli_ui::rule(rule_w, rich)));
+
+    let calls_s = format!("{:>calls_w$}", tot_calls);
+    let in_s = format!("{:>in_w$}", fmt_tok(tot_in));
+    let out_s = format!("{:>out_w$}", fmt_tok(tot_out));
+    let ci_s = format!("{:>ci_w$}", fmt_tok(tot_ci));
+    let cw_s = format!("{:>cw_w$}", fmt_tok(tot_cw));
+    let cost_s = format_cost_cell(
+        tot_spend,
+        tot_calls,
+        tot_priced,
+        tot_unpriced,
+        cost_w,
+        rich,
+        false,
+    );
+
+    if rich {
+        out.push_str(&format!(
+            "  {ACCENT}{BOLD}{:<role_w$}{RESET} {TEXT}{calls_s}{RESET}  {ACCENT}{BOLD}{in_s}{RESET}  {ACCENT}{BOLD}{out_s}{RESET}  {TEXT}{ci_s}{RESET}  {TEXT}{cw_s}{RESET}  {cost_s}\n",
+            "Combined"
+        ));
+    } else {
+        out.push_str(&format!(
+            "  {:<role_w$} {calls_s}  {in_s}  {out_s}  {ci_s}  {cw_s}  {cost_s}\n",
+            "Combined"
+        ));
+    }
+
+    out
+}
+
+/// Compact pinned role table for the live TTY monitor (`Orchestrator`, `Sub-Agents`,
+/// `Auxiliary` rollup, `Combined`) so the bottom viewport has maximum room.
+pub fn render_compact_global_role_table(rows: &[RoleUsageRow], width: usize, rich: bool) -> String {
+    let mut compact: Vec<RoleUsageRow> = Vec::new();
+    let mut aux = RoleUsageRow {
+        role: "auxiliary".to_string(),
+        calls: 0,
+        tok_in: 0,
+        tok_out: 0,
+        cache_in: 0,
+        cache_write: 0,
+        spend: 0.0,
+        priced_calls: 0,
+        unpriced_calls: 0,
+        agent_count: 0,
+    };
+    for r in rows {
+        match r.role.as_str() {
+            "agent" | "sub_agent" => compact.push(r.clone()),
+            _ => {
+                aux.calls = aux.calls.saturating_add(r.calls);
+                aux.tok_in = aux.tok_in.saturating_add(r.tok_in);
+                aux.tok_out = aux.tok_out.saturating_add(r.tok_out);
+                aux.cache_in = aux.cache_in.saturating_add(r.cache_in);
+                aux.cache_write = aux.cache_write.saturating_add(r.cache_write);
+                aux.spend += r.spend;
+                aux.priced_calls = aux.priced_calls.saturating_add(r.priced_calls);
+                aux.unpriced_calls = aux.unpriced_calls.saturating_add(r.unpriced_calls);
+            }
+        }
+    }
+    if aux.calls > 0 || aux.tok_in > 0 || aux.tok_out > 0 {
+        compact.push(aux);
+    }
+    render_role_usage_table(&compact, width, rich)
+}
+
+struct MetricsLayout {
+    role_w: usize,
+    model_w: usize,
+    bar_w: usize,
+    calls_w: usize,
+    in_w: usize,
+    out_w: usize,
+    ci_w: usize,
+    cw_w: usize,
+    cost_w: usize,
+    show_in: bool,
+    show_out: bool,
+    show_ci: bool,
+    show_cw: bool,
+}
+
+impl MetricsLayout {
+    fn line_width(&self) -> usize {
+        2 + self.role_w
+            + 2
+            + self.model_w
+            + 2
+            + self.bar_w
+            + 2
+            + self.calls_w
+            + if self.show_in { 2 + self.in_w } else { 0 }
+            + if self.show_out { 2 + self.out_w } else { 0 }
+            + if self.show_ci { 2 + self.ci_w } else { 0 }
+            + if self.show_cw { 2 + self.cw_w } else { 0 }
+            + 2
+            + self.cost_w
+    }
+
+    fn rule_w(&self) -> usize {
+        self.line_width().saturating_sub(2)
+    }
+}
+
+fn metrics_layout(inner: usize, rows: &[ModelUsageRow]) -> MetricsLayout {
+    let role_w = 14usize;
+    let calls_w = 6usize;
+    let in_w = 8usize;
+    let out_w = 8usize;
+    let ci_w = 9usize;
+    let cw_w = 10usize;
+    let cost_w = 9usize;
+    let (mut show_in, mut show_out, mut show_ci, mut show_cw) = (true, true, true, true);
+    let fixed = |inp: bool, out: bool, ci: bool, cw: bool| -> usize {
+        2 + role_w
+            + 2
+            + 2
+            + BAR_W
+            + 2
+            + calls_w
+            + if inp { 2 + in_w } else { 0 }
+            + if out { 2 + out_w } else { 0 }
+            + if ci { 2 + ci_w } else { 0 }
+            + if cw { 2 + cw_w } else { 0 }
+            + 2
+            + cost_w
+    };
+    let mut f = fixed(show_in, show_out, show_ci, show_cw);
+    while inner < f + 6 && (show_cw || show_ci || show_out || show_in) {
+        if show_cw {
+            show_cw = false;
+        } else if show_ci {
+            show_ci = false;
+        } else if show_out {
+            show_out = false;
+        } else {
+            show_in = false;
+        }
+        f = fixed(show_in, show_out, show_ci, show_cw);
+    }
+    let avail = inner.saturating_sub(f).max(1);
+    let needed = rows
+        .iter()
+        .map(|r| ansi::width(&model_display(&r.provider, &r.model)))
+        .max()
+        .unwrap_or(0)
+        .max("Model".len());
+    let model_w = needed.min(avail).max(6.min(avail));
+    MetricsLayout {
+        role_w,
+        model_w,
+        bar_w: BAR_W,
+        calls_w,
+        in_w,
+        out_w,
+        ci_w,
+        cw_w,
+        cost_w,
+        show_in,
+        show_out,
+        show_ci,
+        show_cw,
+    }
+}
+
+fn session_metrics_rows(rep: &SessionUsageReport) -> Vec<ModelUsageRow> {
+    let mut rows: Vec<ModelUsageRow> = Vec::new();
+    rows.extend(rep.orchestrator_models.iter().cloned());
+    rows.extend(rep.sub_agent_models.iter().cloned());
+    rows.extend(rep.auxiliary_models.iter().cloned());
+    for r in &rep.roles {
+        if r.calls == 0
+            && r.tok_in == 0
+            && r.tok_out == 0
+            && r.cache_in == 0
+            && r.cache_write == 0
+            && r.spend == 0.0
+        {
+            continue;
+        }
+        if !rows.iter().any(|m| m.role == r.role) {
+            rows.push(ModelUsageRow {
+                role: r.role.clone(),
+                provider: String::new(),
+                model: "-".into(),
+                calls: r.calls,
+                tok_in: r.tok_in,
+                tok_out: r.tok_out,
+                cache_in: r.cache_in,
+                cache_write: r.cache_write,
+                spend: r.spend,
+                priced_calls: r.priced_calls,
+                unpriced_calls: r.unpriced_calls,
+
+                active: false,
+            });
+        }
+    }
+    rows.sort_by(|a, b| role_sort_key(&a.role).cmp(&role_sort_key(&b.role)));
+    rows
+}
+
+fn render_session_metrics_table(
+    rep: &SessionUsageReport,
+    rows: &[ModelUsageRow],
+    width: usize,
+    rich: bool,
+) -> (String, usize) {
+    let inner = cli_ui::inner_width(width);
+    let l = metrics_layout(inner, rows);
+    let mut hdr_raw = format!(
+        "  {:<role_w$}  {:<model_w$}  {:>bar_w$}  {:>calls_w$}",
+        "Role",
+        "Model",
+        "",
+        "Calls",
+        role_w = l.role_w,
+        model_w = l.model_w,
+        bar_w = l.bar_w,
+        calls_w = l.calls_w
+    );
+    if l.show_in {
+        hdr_raw.push_str(&format!("  {:>in_w$}", "TokIn", in_w = l.in_w));
+    }
+    if l.show_out {
+        hdr_raw.push_str(&format!("  {:>out_w$}", "TokOut", out_w = l.out_w));
+    }
+    if l.show_ci {
+        hdr_raw.push_str(&format!("  {:>ci_w$}", "CacheIn", ci_w = l.ci_w));
+    }
+    if l.show_cw {
+        hdr_raw.push_str(&format!("  {:>cw_w$}", "CacheWrite", cw_w = l.cw_w));
+    }
+    hdr_raw.push_str(&format!("  {:>cost_w$}", "Cost", cost_w = l.cost_w));
+
+    let mut out = String::new();
+    if rich {
+        out.push_str(&format!("{BOLD}{TEXT}{hdr_raw}{RESET}\n"));
+    } else {
+        out.push_str(&hdr_raw);
+        out.push('\n');
+    }
+
+    for m in rows {
+        let role_lbl = cli_ui::middle_truncate(&role_display_name(&m.role), l.role_w);
+        let model_src = model_display(&m.provider, &m.model);
+        let model = cli_ui::middle_truncate(&model_src, l.model_w);
+        let bar_s = active_bar(m.active, rich, false);
+        let calls_s = format!("{:>calls_w$}", m.calls, calls_w = l.calls_w);
+        let in_s = format!("{:>in_w$}", fmt_tok(m.tok_in), in_w = l.in_w);
+        let out_s = format!("{:>out_w$}", fmt_tok(m.tok_out), out_w = l.out_w);
+        let ci_s = format!("{:>ci_w$}", fmt_tok(m.cache_in), ci_w = l.ci_w);
+        let cw_s = format!("{:>cw_w$}", fmt_tok(m.cache_write), cw_w = l.cw_w);
+        let cost_s = format_cost_cell(
+            m.spend,
+            m.calls,
+            m.priced_calls,
+            m.unpriced_calls,
+            l.cost_w,
+            rich,
+            false,
+        );
+        if rich {
+            let mut line = format!(
+                "  {MUTED}{role_lbl:<role_w$}{RESET}  {CODE}{model:<model_w$}{RESET}  {bar_s}  {MUTED}{calls_s}{RESET}",
+                role_w = l.role_w,
+                model_w = l.model_w
+            );
+            if l.show_in {
+                line.push_str(&format!("  {TEXT}{in_s}{RESET}"));
+            }
+            if l.show_out {
+                line.push_str(&format!("  {TEXT}{out_s}{RESET}"));
+            }
+            if l.show_ci {
+                line.push_str(&format!("  {MUTED}{ci_s}{RESET}"));
+            }
+            if l.show_cw {
+                line.push_str(&format!("  {MUTED}{cw_s}{RESET}"));
+            }
+            line.push_str(&format!("  {cost_s}"));
+            out.push_str(&line);
+            out.push('\n');
+        } else {
+            let mut line = format!(
+                "  {role_lbl:<role_w$}  {model:<model_w$}  {bar_s}  {calls_s}",
+                role_w = l.role_w,
+                model_w = l.model_w
+            );
+            if l.show_in {
+                line.push_str(&format!("  {in_s}"));
+            }
+            if l.show_out {
+                line.push_str(&format!("  {out_s}"));
+            }
+            if l.show_ci {
+                line.push_str(&format!("  {ci_s}"));
+            }
+            if l.show_cw {
+                line.push_str(&format!("  {cw_s}"));
+            }
+            line.push_str(&format!("  {cost_s}"));
+            out.push_str(&line);
+            out.push('\n');
+        }
+    }
+
+    let rule_w = l.rule_w();
+    out.push_str(&format!("  {}\n", cli_ui::rule(rule_w, rich)));
+
+    let c = &rep.combined;
+    let calls_s = format!("{:>calls_w$}", c.calls, calls_w = l.calls_w);
+    let in_s = format!("{:>in_w$}", fmt_tok(c.tok_in), in_w = l.in_w);
+    let out_s = format!("{:>out_w$}", fmt_tok(c.tok_out), out_w = l.out_w);
+    let ci_s = format!("{:>ci_w$}", fmt_tok(c.cache_in), ci_w = l.ci_w);
+    let cw_s = format!("{:>cw_w$}", fmt_tok(c.cache_write), cw_w = l.cw_w);
+    let cost_s = format_cost_cell(
+        c.spend,
+        c.calls,
+        c.priced_calls,
+        c.unpriced_calls,
+        l.cost_w,
+        rich,
+        false,
+    );
+    if rich {
+        let mut line = format!(
+            "  {ACCENT}{BOLD}{:<role_w$}{RESET}  {:<model_w$}  {:<bar_w$}  {TEXT}{calls_s}{RESET}",
+            "Combined",
+            "",
+            "",
+            role_w = l.role_w,
+            model_w = l.model_w,
+            bar_w = l.bar_w
+        );
+        if l.show_in {
+            line.push_str(&format!("  {ACCENT}{BOLD}{in_s}{RESET}"));
+        }
+        if l.show_out {
+            line.push_str(&format!("  {ACCENT}{BOLD}{out_s}{RESET}"));
+        }
+        if l.show_ci {
+            line.push_str(&format!("  {TEXT}{ci_s}{RESET}"));
+        }
+        if l.show_cw {
+            line.push_str(&format!("  {TEXT}{cw_s}{RESET}"));
+        }
+        line.push_str(&format!("  {cost_s}"));
+        out.push_str(&line);
+        out.push('\n');
+    } else {
+        let mut line = format!(
+            "  {:<role_w$}  {:<model_w$}  {:<bar_w$}  {calls_s}",
+            "Combined",
+            "",
+            "",
+            role_w = l.role_w,
+            model_w = l.model_w,
+            bar_w = l.bar_w
+        );
+        if l.show_in {
+            line.push_str(&format!("  {in_s}"));
+        }
+        if l.show_out {
+            line.push_str(&format!("  {out_s}"));
+        }
+        if l.show_ci {
+            line.push_str(&format!("  {ci_s}"));
+        }
+        if l.show_cw {
+            line.push_str(&format!("  {cw_s}"));
+        }
+        line.push_str(&format!("  {cost_s}"));
+        out.push_str(&line);
+        out.push('\n');
+    }
+
+    (out, rule_w)
+}
+
+pub(crate) fn session_usage_heading(
+    rep: &SessionUsageReport,
+    width: usize,
+    rule_w: usize,
+    rich: bool,
+) -> String {
+    let inner = cli_ui::inner_width(width);
+    let max_text = inner.saturating_sub(2).max(8);
+    let prefix = format!("Session #{} · ", rep.session_id);
+    let proj = shorten_home_path(&rep.project);
+    let base_w = ansi::width(&prefix);
+    let title = rep.title.trim();
+    let mut heading = String::new();
+    if base_w + ansi::width(&proj) <= max_text {
+        heading.push_str(&prefix);
+        heading.push_str(&proj);
+        if !title.is_empty() {
+            let used = ansi::width(&heading);
+            let rem = max_text.saturating_sub(used + 3);
+            if rem >= 4 {
+                heading.push_str(" · ");
+                heading.push_str(&cli_ui::middle_truncate(title, rem));
+            }
+        }
+    } else {
+        let rem = max_text.saturating_sub(base_w).max(4);
+        heading.push_str(&prefix);
+        heading.push_str(&cli_ui::middle_truncate(&proj, rem));
+    }
+    let tw = ansi::width(&heading);
+    let mut line = String::from("  ");
+    if rich {
+        line.push_str(&format!("{ACCENT}{BOLD}{heading}{RESET}"));
+    } else {
+        line.push_str(&heading);
+    }
+    if rule_w > tw + 2 {
+        let dashes = rule_w - tw - 2;
+        if rich {
+            line.push_str(&format!("  {RULE}{}{RESET}", "─".repeat(dashes)));
+        } else {
+            line.push_str(&format!("  {}", "─".repeat(dashes)));
+        }
+    }
+    line
+}
+
+pub fn render_usage_session_text(rep: &SessionUsageReport, width: usize, rich: bool) -> String {
+    let rows = session_metrics_rows(rep);
+    let (table, rule_w) = render_session_metrics_table(rep, &rows, width, rich);
+    let heading = session_usage_heading(rep, width, rule_w, rich);
+    let mut out = String::new();
+    out.push('\n');
+    out.push_str(&heading);
+    out.push('\n');
+    out.push('\n');
+    out.push_str(&table);
+    out
+}
+
+fn render_session_sub_agents(agents: &[Value], width: usize, rich: bool) -> String {
+    let inner = cli_ui::inner_width(width);
+    let id_w = 6usize;
+    let access_w = 8usize;
+    let status_w = 8usize;
+    let step_w = 4usize;
+    let dur_w = 7usize;
+    let cost_w = 9usize;
+    // 2 lead + id + access + status + step + dur + cost + 7 column gaps.
+    let fixed = 2 + id_w + access_w + status_w + step_w + dur_w + cost_w + 7;
+    let avail = inner.saturating_sub(fixed);
+    let name_w = (avail / 3).clamp(8, 16);
+    let model_w = avail.saturating_sub(name_w).clamp(8, 24);
+
+    let mut out = String::new();
+    out.push('\n');
+    out.push_str(&cli_ui::section("Sub-Agents", width, rich));
+    out.push('\n');
+    let hdr = format!(
+        "  {:<id_w$} {:<name_w$} {:<model_w$} {:<access_w$} {:<status_w$} {:>step_w$} {:>dur_w$} {:>cost_w$}",
+        "ID", "Name", "Model", "Access", "Status", "Step", "Dur", "Cost"
+    );
+    if rich {
+        out.push_str(&format!("{BOLD}{TEXT}{hdr}{RESET}\n"));
+    } else {
+        out.push_str(&hdr);
+        out.push('\n');
+    }
+    for a in agents {
+        let id = cli_ui::middle_truncate(a["id"].as_str().unwrap_or("-"), id_w);
+        let name = cli_ui::middle_truncate(a["name"].as_str().unwrap_or("-"), name_w);
+        let model_src = model_display(
+            a["provider"].as_str().unwrap_or(""),
+            a["model"].as_str().unwrap_or("-"),
+        );
+        let model = cli_ui::middle_truncate(&model_src, model_w);
+        let access = cli_ui::middle_truncate(a["mode"].as_str().unwrap_or("-"), access_w);
+        let status = cli_ui::middle_truncate(a["status"].as_str().unwrap_or("-"), status_w);
+        let step = a["step"].as_u64().unwrap_or(0);
+        let started = a["started_at"].as_i64().unwrap_or(0);
+        let finished = a["finished_at"]
+            .as_i64()
+            .unwrap_or_else(abyssalengine::store::now_ms);
+        let secs = ((finished - started).max(0) / 1000) as u64;
+        let dur = if secs < 60 {
+            format!("{secs}s")
+        } else {
+            format!("{}m {:02}s", secs / 60, secs % 60)
+        };
+        let cost_micros = a["cost_micros"].as_u64();
+        let spend = cost_micros.unwrap_or(0) as f64 / 1_000_000.0;
+        let cost_s = format_cost_cell(
+            spend,
+            step.max(1),
+            u64::from(cost_micros.is_some()),
+            u64::from(cost_micros.is_none()),
+            cost_w,
+            rich,
+            false,
+        );
+        if rich {
+            let status_col = match a["status"].as_str().unwrap_or("") {
+                "done" => OK,
+                "running" => ACCENT,
+                "waiting_permission" => WARN,
+                _ => REMOVED,
+            };
+            out.push_str(&format!(
+                "  {CODE}{id:<id_w$}{RESET} {TEXT}{name:<name_w$}{RESET} {MUTED}{model:<model_w$}{RESET} {MUTED}{access:<access_w$}{RESET} {status_col}{status:<status_w$}{RESET} {MUTED}{step:>step_w$}{RESET} {MUTED}{dur:>dur_w$}{RESET} {cost_s}\n"
+            ));
+            out.push_str(&format!(
+                "         {FAINT}Usage{RESET}  {MUTED}in {} · out {} · CacheIn {} · CacheWrite {}{RESET}\n",
+                fmt_tok(a["tok_in"].as_u64().unwrap_or(0)),
+                fmt_tok(a["tok_out"].as_u64().unwrap_or(0)),
+                fmt_tok(a["cache_in"].as_u64().unwrap_or(0)),
+                fmt_tok(a["cache_write"].as_u64().unwrap_or(0)),
+            ));
+        } else {
+            out.push_str(&format!(
+                "  {id:<id_w$} {name:<name_w$} {model:<model_w$} {access:<access_w$} {status:<status_w$} {step:>step_w$} {dur:>dur_w$} {cost_s}\n"
+            ));
+            out.push_str(&format!(
+                "         Usage  in {} · out {} · CacheIn {} · CacheWrite {}\n",
+                fmt_tok(a["tok_in"].as_u64().unwrap_or(0)),
+                fmt_tok(a["tok_out"].as_u64().unwrap_or(0)),
+                fmt_tok(a["cache_in"].as_u64().unwrap_or(0)),
+                fmt_tok(a["cache_write"].as_u64().unwrap_or(0)),
+            ));
+        }
+    }
+    out
+}
+
+struct SessionsLayout {
+    id_w: usize,
+    project_w: usize,
+    title_w: usize,
+    bar_w: usize,
+    calls_w: usize,
+    in_w: usize,
+    out_w: usize,
+    ci_w: usize,
+    cost_w: usize,
+    show_in: bool,
+    show_out: bool,
+    show_ci: bool,
+}
+
+fn sessions_layout(inner: usize, sessions: &[&SessionUsageRow]) -> SessionsLayout {
+    let id_w = 6usize;
+    let calls_w = 6usize;
+    let in_w = 8usize;
+    let out_w = 8usize;
+    let ci_w = 9usize;
+    let cost_w = 9usize;
+    let (mut show_in, mut show_out, mut show_ci) = (true, true, true);
+    let fixed = |inp: bool, out: bool, ci: bool| -> usize {
+        2 + id_w
+            + 2
+            + 2
+            + 2
+            + BAR_W
+            + 2
+            + calls_w
+            + if inp { 2 + in_w } else { 0 }
+            + if out { 2 + out_w } else { 0 }
+            + if ci { 2 + ci_w } else { 0 }
+            + 2
+            + cost_w
+    };
+    let mut f = fixed(show_in, show_out, show_ci);
+    while inner < f + 12 && (show_in || show_out || show_ci) {
+        if show_ci {
+            show_ci = false;
+        } else if show_out {
+            show_out = false;
+        } else {
+            show_in = false;
+        }
+        f = fixed(show_in, show_out, show_ci);
+    }
+    let flex = inner.saturating_sub(f).max(9);
+    let hard_min_proj = 4usize.min(flex);
+    let title_min_raw = (flex * 3).div_ceil(10);
+    let title_min = title_min_raw
+        .max(5.min(flex.saturating_sub(hard_min_proj)))
+        .max(hard_min_proj.min(5))
+        .min(flex.saturating_sub(hard_min_proj))
+        .max(1.min(flex));
+    let project_max = flex.saturating_sub(title_min).max(hard_min_proj.min(flex));
+    let project_needed = sessions
+        .iter()
+        .map(|s| ansi::width(&shorten_home_path(&s.project)))
+        .max()
+        .unwrap_or(0)
+        .max("Project".len());
+    let project_floor = "Project"
+        .len()
+        .min(project_max)
+        .max(hard_min_proj.min(project_max));
+    let project_w = project_needed.clamp(project_floor, project_max.max(project_floor));
+    let title_w = flex.saturating_sub(project_w);
+    SessionsLayout {
+        id_w,
+        project_w,
+        title_w,
+        bar_w: BAR_W,
+        calls_w,
+        in_w,
+        out_w,
+        ci_w,
+        cost_w,
+        show_in,
+        show_out,
+        show_ci,
+    }
+}
+
+pub fn render_sessions_table_lines_refs(
+    sessions: &[&SessionUsageRow],
+    width: usize,
+    rich: bool,
+    selected: Option<usize>,
+) -> (String, Vec<String>) {
+    let inner = cli_ui::inner_width(width);
+    let l = sessions_layout(inner, sessions);
+    let mut hdr_raw = format!(
+        "  {:<id_w$}  {:<project_w$}  {:<title_w$}  {:>bar_w$}  {:>calls_w$}",
+        "ID",
+        "Project",
+        "Title",
+        "",
+        "Calls",
+        id_w = l.id_w,
+        project_w = l.project_w,
+        title_w = l.title_w,
+        bar_w = l.bar_w,
+        calls_w = l.calls_w
+    );
+    if l.show_in {
+        hdr_raw.push_str(&format!("  {:>in_w$}", "TokIn", in_w = l.in_w));
+    }
+    if l.show_out {
+        hdr_raw.push_str(&format!("  {:>out_w$}", "TokOut", out_w = l.out_w));
+    }
+    if l.show_ci {
+        hdr_raw.push_str(&format!("  {:>ci_w$}", "CacheIn", ci_w = l.ci_w));
+    }
+    hdr_raw.push_str(&format!("  {:>cost_w$}", "Cost", cost_w = l.cost_w));
+    let hdr = if rich {
+        format!("{BOLD}{TEXT}{hdr_raw}{RESET}")
+    } else {
+        hdr_raw
+    };
+
+    let mut lines = Vec::with_capacity(sessions.len());
+    for (idx, s) in sessions.iter().enumerate() {
+        let is_sel = selected == Some(idx);
+        let id_str = format!("#{}", s.session_id);
+        let project = cli_ui::middle_truncate(&shorten_home_path(&s.project), l.project_w);
+        let title = cli_ui::middle_truncate(s.title.trim(), l.title_w);
+        let bar_s = active_bar(s.active, rich, is_sel);
+        let calls_s = format!("{:>calls_w$}", s.calls, calls_w = l.calls_w);
+        let in_s = format!("{:>in_w$}", fmt_tok(s.tok_in), in_w = l.in_w);
+        let out_s = format!("{:>out_w$}", fmt_tok(s.tok_out), out_w = l.out_w);
+        let ci_s = format!("{:>ci_w$}", fmt_tok(s.cache_in), ci_w = l.ci_w);
+        let cost_s = format_cost_cell(
+            s.spend,
+            s.calls,
+            s.priced_calls,
+            s.unpriced_calls,
+            l.cost_w,
+            rich,
+            is_sel,
+        );
+        let prefix = if is_sel {
+            if rich {
+                format!("{ACCENT}{BOLD}❯ {RESET}")
+            } else {
+                "> ".to_string()
+            }
+        } else {
+            "  ".to_string()
+        };
+        if rich {
+            // Focused rows take the theme accent ink across their cells while
+            // semantic `free` stays green in the cost column.
+            let (id_ink, project_ink, title_ink, muted_ink, text_ink) = if is_sel {
+                (ACCENT, ACCENT, ACCENT, ACCENT, ACCENT)
+            } else {
+                (CODE, CODE, TEXT, MUTED, TEXT)
+            };
+            let mut line = format!(
+                "{prefix}{id_ink}{id_str:<id_w$}{RESET}  {project_ink}{project:<project_w$}{RESET}  {title_ink}{title:<title_w$}{RESET}  {bar_s}  {muted_ink}{calls_s}{RESET}",
+                id_w = l.id_w,
+                project_w = l.project_w,
+                title_w = l.title_w
+            );
+            if l.show_in {
+                line.push_str(&format!("  {text_ink}{in_s}{RESET}"));
+            }
+            if l.show_out {
+                line.push_str(&format!("  {text_ink}{out_s}{RESET}"));
+            }
+            if l.show_ci {
+                line.push_str(&format!("  {muted_ink}{ci_s}{RESET}"));
+            }
+            line.push_str(&format!("  {cost_s}"));
+            lines.push(line);
+        } else {
+            let mut line = format!(
+                "{prefix}{id_str:<id_w$}  {project:<project_w$}  {title:<title_w$}  {bar_s}  {calls_s}",
+                id_w = l.id_w,
+                project_w = l.project_w,
+                title_w = l.title_w
+            );
+            if l.show_in {
+                line.push_str(&format!("  {in_s}"));
+            }
+            if l.show_out {
+                line.push_str(&format!("  {out_s}"));
+            }
+            if l.show_ci {
+                line.push_str(&format!("  {ci_s}"));
+            }
+            line.push_str(&format!("  {cost_s}"));
+            lines.push(line);
+        }
+    }
+    (hdr, lines)
+}
+
+pub fn render_sessions_table_lines(
+    sessions: &[SessionUsageRow],
+    width: usize,
+    rich: bool,
+    selected: Option<usize>,
+) -> (String, Vec<String>) {
+    let refs: Vec<&SessionUsageRow> = sessions.iter().collect();
+    render_sessions_table_lines_refs(&refs, width, rich, selected)
+}
+
+pub fn render_projects_table_lines_refs(
+    projects: &[&ProjectUsageRow],
+    width: usize,
+    rich: bool,
+    selected: Option<usize>,
+) -> (String, Vec<String>) {
+    let inner = cli_ui::inner_width(width);
+    let sess_w = 5usize;
+    let calls_w = 6usize;
+    let in_w = 8usize;
+    let out_w = 8usize;
+    let ci_w = 9usize;
+    let cost_w = 9usize;
+    let fixed = sess_w + 2 + calls_w + 2 + in_w + 2 + out_w + 2 + ci_w + 2 + cost_w + 4 + 2 + BAR_W;
+    let proj_w = inner.saturating_sub(fixed).max(6);
+
+    let hdr_raw = format!(
+        "  {:<proj_w$}  {:>sess_w$}  {:>bar_w$}  {:>calls_w$}  {:>in_w$}  {:>out_w$}  {:>ci_w$}  {:>cost_w$}",
+        "Project", "Sess", "", "Calls", "TokIn", "TokOut", "CacheIn", "Cost",
+        bar_w = BAR_W
+    );
+    let hdr = if rich {
+        format!("{BOLD}{TEXT}{hdr_raw}{RESET}")
+    } else {
+        hdr_raw
+    };
+
+    let mut lines = Vec::with_capacity(projects.len());
+    for (idx, p) in projects.iter().enumerate() {
+        let is_sel = selected == Some(idx);
+        let label = cli_ui::middle_truncate(&shorten_home_path(&p.project), proj_w);
+        let bar_s = active_bar(p.active, rich, is_sel);
+        let sess_s = format!("{:>sess_w$}", p.sessions);
+        let calls_s = format!("{:>calls_w$}", p.calls);
+        let in_s = format!("{:>in_w$}", fmt_tok(p.tok_in));
+        let out_s = format!("{:>out_w$}", fmt_tok(p.tok_out));
+        let ci_s = format!("{:>ci_w$}", fmt_tok(p.cache_in));
+        let cost_s = format_cost_cell(
+            p.spend,
+            p.calls,
+            p.priced_calls,
+            p.unpriced_calls,
+            cost_w,
+            rich,
+            is_sel,
+        );
+        let prefix = if is_sel {
+            if rich {
+                format!("{ACCENT}{BOLD}❯ {RESET}")
+            } else {
+                "> ".to_string()
+            }
+        } else {
+            "  ".to_string()
+        };
+        if rich {
+            let (label_ink, muted_ink, text_ink) = if is_sel {
+                (ACCENT, ACCENT, ACCENT)
+            } else {
+                (TEXT, MUTED, TEXT)
+            };
+            let lbl_col = format!("{label_ink}{label:<proj_w$}{RESET}");
+            lines.push(format!(
+                "{prefix}{lbl_col}  {muted_ink}{sess_s}{RESET}  {bar_s}  {muted_ink}{calls_s}{RESET}  {text_ink}{in_s}{RESET}  {text_ink}{out_s}{RESET}  {muted_ink}{ci_s}{RESET}  {cost_s}"
+            ));
+        } else {
+            lines.push(format!(
+                "{prefix}{label:<proj_w$}  {sess_s}  {bar_s}  {calls_s}  {in_s}  {out_s}  {ci_s}  {cost_s}"
+            ));
+        }
+    }
+    (hdr, lines)
+}
+
+pub fn render_projects_table_lines(
+    projects: &[ProjectUsageRow],
+    width: usize,
+    rich: bool,
+    selected: Option<usize>,
+) -> (String, Vec<String>) {
+    let refs: Vec<&ProjectUsageRow> = projects.iter().collect();
+    render_projects_table_lines_refs(&refs, width, rich, selected)
+}
+
+pub fn render_models_table_lines_refs(
+    models: &[&ModelUsageRow],
+    width: usize,
+    rich: bool,
+    selected: Option<usize>,
+) -> (String, Vec<String>) {
+    let inner = cli_ui::inner_width(width);
+    let role_w = 12usize;
+    let calls_w = 6usize;
+    let in_w = 8usize;
+    let out_w = 8usize;
+    let ci_w = 9usize;
+    let cost_w = 9usize;
+    let fixed = role_w + 2 + calls_w + 2 + in_w + 2 + out_w + 2 + ci_w + 2 + cost_w + 4 + 2 + BAR_W;
+    let model_w = inner.saturating_sub(fixed).max(6);
+
+    let hdr_raw = format!(
+        "  {:<role_w$}  {:<model_w$}  {:>bar_w$}  {:>calls_w$}  {:>in_w$}  {:>out_w$}  {:>ci_w$}  {:>cost_w$}",
+        "Role", "Model", "", "Calls", "TokIn", "TokOut", "CacheIn", "Cost",
+        bar_w = BAR_W
+    );
+    let hdr = if rich {
+        format!("{BOLD}{TEXT}{hdr_raw}{RESET}")
+    } else {
+        hdr_raw
+    };
+
+    let mut lines = Vec::with_capacity(models.len());
+    for (idx, m) in models.iter().enumerate() {
+        let is_sel = selected == Some(idx);
+        let role_lbl = cli_ui::middle_truncate(&role_display_name(&m.role), role_w);
+        let model_src = model_display(&m.provider, &m.model);
+        let model = cli_ui::middle_truncate(&model_src, model_w);
+        let bar_s = active_bar(m.active, rich, is_sel);
+        let calls_s = format!("{:>calls_w$}", m.calls);
+        let in_s = format!("{:>in_w$}", fmt_tok(m.tok_in));
+        let out_s = format!("{:>out_w$}", fmt_tok(m.tok_out));
+        let ci_s = format!("{:>ci_w$}", fmt_tok(m.cache_in));
+        let cost_s = format_cost_cell(
+            m.spend,
+            m.calls,
+            m.priced_calls,
+            m.unpriced_calls,
+            cost_w,
+            rich,
+            is_sel,
+        );
+        let prefix = if is_sel {
+            if rich {
+                format!("{ACCENT}{BOLD}❯ {RESET}")
+            } else {
+                "> ".to_string()
+            }
+        } else {
+            "  ".to_string()
+        };
+        if rich {
+            let (role_ink, model_ink, muted_ink, text_ink) = if is_sel {
+                (ACCENT, ACCENT, ACCENT, ACCENT)
+            } else {
+                (MUTED, CODE, MUTED, TEXT)
+            };
+            let mdl_col = format!("{model_ink}{model:<model_w$}{RESET}");
+            lines.push(format!(
+                "{prefix}{role_ink}{role_lbl:<role_w$}{RESET}  {mdl_col}  {bar_s}  {muted_ink}{calls_s}{RESET}  {text_ink}{in_s}{RESET}  {text_ink}{out_s}{RESET}  {muted_ink}{ci_s}{RESET}  {cost_s}"
+            ));
+        } else {
+            lines.push(format!(
+                "{prefix}{role_lbl:<role_w$}  {model:<model_w$}  {bar_s}  {calls_s}  {in_s}  {out_s}  {ci_s}  {cost_s}"
+            ));
+        }
+    }
+    (hdr, lines)
+}
+
+pub fn render_models_table_lines(
+    models: &[ModelUsageRow],
+    width: usize,
+    rich: bool,
+    selected: Option<usize>,
+) -> (String, Vec<String>) {
+    let refs: Vec<&ModelUsageRow> = models.iter().collect();
+    render_models_table_lines_refs(&refs, width, rich, selected)
+}
+
+pub fn render_active_sessions_table_lines_refs(
+    sessions: &[&ActiveSessionRow],
+    width: usize,
+    rich: bool,
+    selected: Option<usize>,
+) -> (String, Vec<String>) {
+    let inner = cli_ui::inner_width(width);
+    let id_w = 6usize;
+    let flex = inner.saturating_sub(2 + id_w + 6).max(9);
+    let title_min = (flex * 3)
+        .div_ceil(10)
+        .max(5.min(flex.saturating_sub(4)))
+        .min(flex.saturating_sub(4).max(1));
+    let rest = flex.saturating_sub(title_min);
+    let model_w = ((rest * 45) / 100).max(6.min(rest));
+    let project_w = rest.saturating_sub(model_w);
+    let title_w = title_min;
+
+    let hdr_raw = format!(
+        "  {:<id_w$}  {:<project_w$}  {:<title_w$}  {:<model_w$}",
+        "ID", "Project", "Title", "Model"
+    );
+    let hdr = if rich {
+        format!("{BOLD}{TEXT}{hdr_raw}{RESET}")
+    } else {
+        hdr_raw
+    };
+
+    let mut lines = Vec::with_capacity(sessions.len());
+    for (idx, s) in sessions.iter().enumerate() {
+        let is_sel = selected == Some(idx);
+        let id_str = format!("#{}", s.session_id);
+        let project = cli_ui::middle_truncate(&shorten_home_path(&s.project), project_w);
+        let title = cli_ui::middle_truncate(s.title.trim(), title_w);
+        let model_src = if s.provider.trim().is_empty() && s.model.trim().is_empty() {
+            "-".to_string()
+        } else {
+            model_display(&s.provider, &s.model)
+        };
+        let model = cli_ui::middle_truncate(&model_src, model_w);
+        let prefix = if is_sel {
+            if rich {
+                format!("{ACCENT}{BOLD}❯ {RESET}")
+            } else {
+                "> ".to_string()
+            }
+        } else {
+            "  ".to_string()
+        };
+        if rich {
+            let (id_ink, project_ink, title_ink, model_ink) = if is_sel {
+                (ACCENT, ACCENT, ACCENT, ACCENT)
+            } else {
+                (CODE, CODE, TEXT, CODE)
+            };
+            lines.push(format!(
+                "{prefix}{id_ink}{id_str:<id_w$}{RESET}  {project_ink}{project:<project_w$}{RESET}  {title_ink}{title:<title_w$}{RESET}  {model_ink}{model:<model_w$}{RESET}"
+            ));
+        } else {
+            lines.push(format!(
+                "{prefix}{id_str:<id_w$}  {project:<project_w$}  {title:<title_w$}  {model:<model_w$}"
+            ));
+        }
+    }
+    (hdr, lines)
+}
+
+fn print_global_plain(rep: &GlobalUsageReport, width: usize, rich: bool) {
+    print!(
+        "{}",
+        cli_ui::header(
+            "USAGE",
+            Some(&format!(
+                "period: {} · {} sessions · {} projects",
+                rep.period, rep.sessions_count, rep.projects_count
+            )),
+            width,
+            rich
+        )
+    );
+    print!("{}", render_role_usage_table(&rep.roles, width, rich));
+    if !rep.sessions.is_empty() {
+        println!();
+        println!("{}", cli_ui::section("Sessions", width, rich));
+        let (hdr, lines) = render_sessions_table_lines(&rep.sessions, width, rich, None);
+        println!("{hdr}");
+        for l in lines {
+            println!("{l}");
+        }
+    }
+    if !rep.projects.is_empty() {
+        println!();
+        println!("{}", cli_ui::section("Projects", width, rich));
+        let (hdr, lines) = render_projects_table_lines(&rep.projects, width, rich, None);
+        println!("{hdr}");
+        for l in lines {
+            println!("{l}");
+        }
+    }
+    if !rep.models.is_empty() {
+        println!();
+        println!("{}", cli_ui::section("Models", width, rich));
+        let (hdr, lines) = render_models_table_lines(&rep.models, width, rich, None);
+        println!("{hdr}");
+        for l in lines {
+            println!("{l}");
+        }
+    }
+}
+
+pub fn usage(
+    d: &mut Driver,
+    cmd: UsageCmd,
+    force_json: bool,
+    early_term: Option<crate::ui::term::Term>,
+) -> Result<(), String> {
+    let rich = cli_ui::is_rich();
+    let width = cli_ui::cols();
+    match cmd {
+        UsageCmd::Session { session } => {
+            let val = d.call(|id| Command::UsageSession { id, session })?;
+            if force_json {
+                print_json(&val);
+                return Ok(());
+            }
+            let rep: SessionUsageReport = serde_json::from_value(val)
+                .map_err(|e| format!("failed to parse session usage: {e}"))?;
+            print!("{}", render_usage_session_text(&rep, width, rich));
+            let agents = d
+                .call(|id| Command::SessionSubAgents { id, session })
+                .ok()
+                .and_then(|v| v["agents"].as_array().cloned())
+                .unwrap_or_default();
+            if !agents.is_empty() {
+                print!("{}", render_session_sub_agents(&agents, width, rich));
+            }
+            Ok(())
+        }
+        UsageCmd::All { period, plain } => {
+            let parsed_period = Period::parse(&period).unwrap_or(Period::AllTime);
+            if !force_json
+                && !plain
+                && crate::ui::term::is_tty()
+                && std::io::IsTerminal::is_terminal(&std::io::stdin())
+            {
+                return crate::ui::usage_ui::run_monitor(d, parsed_period, early_term);
+            }
+            let val = d.call(|id| Command::UsageGlobal {
+                id,
+                period: Some(parsed_period.as_str().to_string()),
+            })?;
+            if force_json {
+                print_json(&val);
+                return Ok(());
+            }
+            let rep: GlobalUsageReport = serde_json::from_value(val)
+                .map_err(|e| format!("failed to parse global usage: {e}"))?;
+            print_global_plain(&rep, width, rich);
+            Ok(())
+        }
+        UsageCmd::Models { period } => {
+            let parsed_period = Period::parse(&period).unwrap_or(Period::AllTime);
+            let val = d.call(|id| Command::UsageGlobal {
+                id,
+                period: Some(parsed_period.as_str().to_string()),
+            })?;
+            if force_json {
+                print_json(&json!({
+                    "period": val["period"],
+                    "models": val["models"],
+                }));
+                return Ok(());
+            }
+            let rep: GlobalUsageReport = serde_json::from_value(val)
+                .map_err(|e| format!("failed to parse global usage: {e}"))?;
+            print!(
+                "{}",
+                cli_ui::header(
+                    "USAGE · MODELS",
+                    Some(&format!(
+                        "period: {} · {} models · {} sessions",
+                        rep.period,
+                        rep.models.len(),
+                        rep.sessions_count
+                    )),
+                    width,
+                    rich
+                )
+            );
+            if rep.models.is_empty() {
+                println!(
+                    "{}",
+                    cli_ui::hint(
+                        &format!("No model usage recorded for period `{}`.", rep.period),
+                        rich
+                    )
+                );
+            } else {
+                let (hdr, lines) = render_models_table_lines(&rep.models, width, rich, None);
+                println!("{hdr}");
+                for l in lines {
+                    println!("{l}");
+                }
+            }
+            Ok(())
+        }
+        UsageCmd::Projects { period } => {
+            let parsed_period = Period::parse(&period).unwrap_or(Period::AllTime);
+            let val = d.call(|id| Command::UsageGlobal {
+                id,
+                period: Some(parsed_period.as_str().to_string()),
+            })?;
+            if force_json {
+                print_json(&json!({
+                    "period": val["period"],
+                    "projects": val["projects"],
+                }));
+                return Ok(());
+            }
+            let rep: GlobalUsageReport = serde_json::from_value(val)
+                .map_err(|e| format!("failed to parse global usage: {e}"))?;
+            print!(
+                "{}",
+                cli_ui::header(
+                    "USAGE · PROJECTS",
+                    Some(&format!(
+                        "period: {} · {} projects · {} sessions",
+                        rep.period,
+                        rep.projects.len(),
+                        rep.sessions_count
+                    )),
+                    width,
+                    rich
+                )
+            );
+            if rep.projects.is_empty() {
+                println!(
+                    "{}",
+                    cli_ui::hint(
+                        &format!("No project usage recorded for period `{}`.", rep.period),
+                        rich
+                    )
+                );
+            } else {
+                let (hdr, lines) = render_projects_table_lines(&rep.projects, width, rich, None);
+                println!("{hdr}");
+                for l in lines {
+                    println!("{l}");
+                }
+            }
+            Ok(())
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -4864,5 +6409,741 @@ mod tests {
             short_provider_error("provider: HTTP 401: Key invalid: only 1 key"),
             "401 · key invalid"
         );
+    }
+
+    #[test]
+    fn usage_role_table_aligns_and_uses_white_usd_and_green_free() {
+        let rows = vec![
+            RoleUsageRow {
+                role: "agent".into(),
+                calls: 10,
+                tok_in: 23_700,
+                tok_out: 2_100,
+                cache_in: 122_000,
+                cache_write: 4_200,
+                spend: 0.142,
+                priced_calls: 10,
+                unpriced_calls: 0,
+                agent_count: 0,
+            },
+            RoleUsageRow {
+                role: "sub_agent".into(),
+                calls: 11,
+                tok_in: 17_700,
+                tok_out: 398,
+                cache_in: 17_300,
+                cache_write: 0,
+                spend: 0.0185,
+                priced_calls: 8,
+                unpriced_calls: 3,
+                agent_count: 3,
+            },
+            RoleUsageRow {
+                role: "compact".into(),
+                calls: 1,
+                tok_in: 2_400,
+                tok_out: 340,
+                cache_in: 0,
+                cache_write: 0,
+                spend: 0.0009,
+                priced_calls: 1,
+                unpriced_calls: 0,
+                agent_count: 0,
+            },
+            RoleUsageRow {
+                role: "sanitizer".into(),
+                calls: 2,
+                tok_in: 420,
+                tok_out: 48,
+                cache_in: 0,
+                cache_write: 0,
+                spend: 0.0,
+                priced_calls: 2,
+                unpriced_calls: 0,
+                agent_count: 0,
+            },
+            RoleUsageRow {
+                role: "classifier".into(),
+                calls: 3,
+                tok_in: 310,
+                tok_out: 18,
+                cache_in: 0,
+                cache_write: 0,
+                spend: 0.0002,
+                priced_calls: 3,
+                unpriced_calls: 0,
+                agent_count: 0,
+            },
+            RoleUsageRow {
+                role: "title".into(),
+                calls: 1,
+                tok_in: 180,
+                tok_out: 12,
+                cache_in: 0,
+                cache_write: 0,
+                spend: 0.0,
+                priced_calls: 0,
+                unpriced_calls: 1,
+                agent_count: 0,
+            },
+        ];
+
+        for w in [80usize, 100, 120, 160] {
+            let plain = render_role_usage_table(&rows, w, false);
+            assert!(plain.contains("Orchestrator"), "{plain}");
+            assert!(plain.contains("Sub-Agents"), "{plain}");
+            assert!(plain.contains("Compact"), "{plain}");
+            assert!(plain.contains("Sanitizer"), "{plain}");
+            assert!(plain.contains("Classifier"), "{plain}");
+            assert!(plain.contains("Auto Title"), "{plain}");
+            assert!(plain.contains("Combined"), "{plain}");
+            assert!(plain.contains("$0.1616"), "{plain}");
+            assert!(plain.contains("free"), "{plain}");
+            assert!(plain.contains("unpriced"), "{plain}");
+            for line in plain.lines() {
+                assert!(
+                    ansi::width(line) <= w,
+                    "line overflowed width {w}: ({}) {line}",
+                    ansi::width(line)
+                );
+            }
+        }
+
+        // Rich mode: header labels are bright white (TEXT+BOLD), USD cost uses
+        // the same muted gray as its neighbouring columns, `free` stays green,
+        // and unpriced requests never masquerade as free.
+        let rich = render_role_usage_table(&rows, 120, true);
+        assert!(
+            rich.contains(&format!("{BOLD}{TEXT}  Role")),
+            "header labels must be bright white: {rich:?}"
+        );
+        assert!(
+            rich.contains(&format!("{MUTED}  $0.1420{RESET}")),
+            "USD cost must be muted gray: {rich:?}"
+        );
+        assert!(
+            rich.contains(&format!("{OK}     free{RESET}")),
+            "`free` must be green (OK): {rich:?}"
+        );
+        assert!(
+            rich.contains(&format!("{MUTED} unpriced{RESET}")),
+            "unpriced must be muted and not green: {rich:?}"
+        );
+        assert!(!rich.contains("(main only)"), "{rich}");
+        assert!(!rich.contains("(all roles)"), "{rich}");
+        assert!(!rich.contains("(1 call)"), "{rich}");
+    }
+
+    #[test]
+    fn usage_tables_fit_narrow_terminals_with_long_paths_models_and_titles() {
+        let long_model = "TokenHarbor:mimo-v2.6-flash:free-very-long-custom-model-name";
+        let long_project =
+            "/home/noire/Project/Atoryn/Studio/very/deeply/nested/project/path/that/keeps/going";
+        let long_title = "A very long session title that must be middle-truncated cleanly without shifting columns";
+        let roles = vec![RoleUsageRow {
+            role: "agent".into(),
+            calls: 3,
+            tok_in: 1_234_567,
+            tok_out: 98_765,
+            cache_in: 5_000_000,
+            cache_write: 12_345,
+            spend: 1.2345,
+            priced_calls: 3,
+            unpriced_calls: 0,
+            agent_count: 0,
+        }];
+        let model_rows = vec![
+            ModelUsageRow {
+                role: "compact".into(),
+                provider: "TokenHarbor".into(),
+                model: long_model.into(),
+                calls: 2,
+                tok_in: 1234,
+                tok_out: 567,
+                cache_in: 8901,
+                cache_write: 42,
+                spend: 0.0123,
+                priced_calls: 2,
+                unpriced_calls: 0,
+
+                active: false,
+            },
+            ModelUsageRow {
+                role: "title".into(),
+                provider: "TokenHarbor".into(),
+                model: long_model.into(),
+                calls: 1,
+                tok_in: 10,
+                tok_out: 5,
+                cache_in: 0,
+                cache_write: 0,
+                spend: 0.0,
+                priced_calls: 0,
+                unpriced_calls: 1,
+
+                active: false,
+            },
+        ];
+        let session_rows = vec![SessionUsageRow {
+            session_id: 994,
+            project: long_project.into(),
+            title: long_title.into(),
+            updated_at: 1,
+            calls: 4,
+            tok_in: 123_456,
+            tok_out: 7_890,
+            cache_in: 500_000,
+            cache_write: 1_000,
+            spend: 0.5,
+            priced_calls: 4,
+            unpriced_calls: 0,
+
+            active: false,
+        }];
+        let project_rows = vec![ProjectUsageRow {
+            project: long_project.into(),
+            sessions: 2,
+            calls: 4,
+            tok_in: 123_456,
+            tok_out: 7_890,
+            cache_in: 500_000,
+            cache_write: 1_000,
+            spend: 0.5,
+            priced_calls: 4,
+            unpriced_calls: 0,
+
+            active: false,
+        }];
+        let model_usage_rows = vec![ModelUsageRow {
+            role: "agent".into(),
+            provider: "TokenHarbor".into(),
+            model: long_model.into(),
+            calls: 4,
+            tok_in: 123_456,
+            tok_out: 7_890,
+            cache_in: 500_000,
+            cache_write: 1_000,
+            spend: 0.5,
+            priced_calls: 4,
+            unpriced_calls: 0,
+
+            active: false,
+        }];
+
+        for w in [80usize, 100, 120, 160] {
+            let session_rep = SessionUsageReport {
+                session_id: 994,
+                project: long_project.into(),
+                title: long_title.into(),
+                mode: "full".into(),
+                roles: roles.clone(),
+                combined: roles[0].clone(),
+                orchestrator_models: model_usage_rows.clone(),
+                sub_agent_models: Vec::new(),
+                auxiliary_models: model_rows.clone(),
+            };
+            let text = render_usage_session_text(&session_rep, w, true);
+            for line in text.lines() {
+                assert!(
+                    ansi::width(line) <= w,
+                    "session usage overflowed width {w}: ({}) {line:?}",
+                    ansi::width(line)
+                );
+            }
+            let (hdr, lines) = render_sessions_table_lines(&session_rows, w, true, Some(0));
+            for line in std::iter::once(hdr).chain(lines) {
+                assert!(
+                    ansi::width(&line) <= w,
+                    "sessions table overflowed width {w}: {line:?}"
+                );
+            }
+            let (hdr, lines) = render_projects_table_lines(&project_rows, w, true, None);
+            for line in std::iter::once(hdr).chain(lines) {
+                assert!(
+                    ansi::width(&line) <= w,
+                    "projects table overflowed width {w}: {line:?}"
+                );
+            }
+            let (hdr, lines) = render_models_table_lines(&model_usage_rows, w, true, None);
+            for line in std::iter::once(hdr).chain(lines) {
+                assert!(
+                    ansi::width(&line) <= w,
+                    "models table overflowed width {w}: {line:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn session_usage_merges_role_and_model_into_one_aligned_table() {
+        let roles = vec![
+            RoleUsageRow {
+                role: "agent".into(),
+                calls: 2,
+                tok_in: 1000,
+                tok_out: 100,
+                cache_in: 500,
+                cache_write: 0,
+                spend: 0.1,
+                priced_calls: 2,
+                unpriced_calls: 0,
+                agent_count: 0,
+            },
+            RoleUsageRow {
+                role: "title".into(),
+                calls: 1,
+                tok_in: 710,
+                tok_out: 34,
+                cache_in: 0,
+                cache_write: 0,
+                spend: 0.0007,
+                priced_calls: 1,
+                unpriced_calls: 0,
+                agent_count: 0,
+            },
+        ];
+        let model = |role: &str, name: &str| ModelUsageRow {
+            role: role.into(),
+            provider: "TokenHarbor".into(),
+            model: name.into(),
+            calls: 1,
+            tok_in: 500,
+            tok_out: 50,
+            cache_in: 250,
+            cache_write: 0,
+            spend: 0.05,
+            priced_calls: 1,
+            unpriced_calls: 0,
+
+            active: false,
+        };
+        let make_rep = |title: &str| SessionUsageReport {
+            session_id: 996,
+            project: "/home/noire/Project/Atoryn/Studio".into(),
+            title: title.into(),
+            mode: "full".into(),
+            roles: roles.clone(),
+            combined: RoleUsageRow {
+                role: "combined".into(),
+                calls: 3,
+                tok_in: 1710,
+                tok_out: 134,
+                cache_in: 500,
+                cache_write: 0,
+                spend: 0.1007,
+                priced_calls: 3,
+                unpriced_calls: 0,
+                agent_count: 0,
+            },
+            orchestrator_models: vec![model("agent", "deepseek-v4.1-flash-1214")],
+            sub_agent_models: Vec::new(),
+            auxiliary_models: vec![model("title", "qwen/qwen3.8-27b")],
+        };
+        let rep = make_rep("Lanjutkan Pemasangan dari Sesi AI Lain");
+        for width in [80usize, 120, 160] {
+            let text = abyssalengine::tools::terminal::strip_ansi(&render_usage_session_text(
+                &rep, width, true,
+            ));
+            let lines: Vec<&str> = text.lines().collect();
+            let header = lines
+                .iter()
+                .find(|l| l.contains("Role") && l.contains("Model") && l.contains("Calls"))
+                .unwrap_or_else(|| panic!("merged header missing at {width}:\n{text}"));
+            assert!(!text.contains("Orchestrator Models"), "{text}");
+            assert!(!text.contains("Auxiliary Models"), "{text}");
+            assert!(
+                lines.iter().any(|l| l.contains("Orchestrator")),
+                "orchestrator row missing:\n{text}"
+            );
+            assert!(
+                lines.iter().any(|l| l.contains("Auto Title")),
+                "auxiliary row missing:\n{text}"
+            );
+            assert!(
+                !text.lines().any(|l| l.split_whitespace().any(|t| t == "…")),
+                "no cell may collapse to a bare ellipsis:\n{text}"
+            );
+            if width >= 160 {
+                assert!(
+                    text.contains("TokenHarbor:deepseek-v4.1-flash-1214"),
+                    "{text}"
+                );
+                assert!(text.contains("TokenHarbor:qwen/qwen3.8-27b"), "{text}");
+            }
+            let role_col = header.find("Role").unwrap();
+            let model_col = header.find("Model").unwrap();
+            let calls_col = header.find("Calls").unwrap();
+            assert!(role_col < model_col && model_col < calls_col, "{header}");
+            assert!(text.contains("Combined"), "{text}");
+            assert!(
+                text.contains("Session #996 · ~/Project/Atoryn/Studio · Lanjutkan"),
+                "{text}"
+            );
+            assert!(!text.contains("TokIn excludes"), "{text}");
+            assert!(!text.contains("(main only)"), "{text}");
+            for line in &lines {
+                assert!(
+                    ansi::width(line) <= width,
+                    "detail overflowed width {width}: ({}) {line:?}",
+                    ansi::width(line)
+                );
+            }
+        }
+
+        // Heading rule is bounded to the table rule width when the heading is
+        // shorter, and disappears entirely when the heading exceeds it.
+        let short = make_rep("Tes");
+        let text = abyssalengine::tools::terminal::strip_ansi(&render_usage_session_text(
+            &short, 120, true,
+        ));
+        let heading_line = text.lines().find(|l| l.contains("Session #996")).unwrap();
+        assert!(
+            heading_line.contains('─'),
+            "short heading needs bounded rule: {heading_line}"
+        );
+        assert!(
+            ansi::width(heading_line) < 120,
+            "rule must not span full width: {heading_line}"
+        );
+        let long_title = "Judul yang sangat panjang sekali ".repeat(8);
+        let long = make_rep(&long_title);
+        let text = abyssalengine::tools::terminal::strip_ansi(&render_usage_session_text(
+            &long, 120, true,
+        ));
+        let heading_line = text.lines().find(|l| l.contains("Session #996")).unwrap();
+        assert!(
+            !heading_line.contains('─'),
+            "long heading must drop the rule: {heading_line}"
+        );
+        assert!(ansi::width(heading_line) <= 120, "{heading_line}");
+    }
+
+    #[test]
+    fn sessions_split_project_and_title_with_title_floor_and_smart_truncate() {
+        let long_project = "/home/noire/Project/Atoryn/Studio/very/deeply/nested/project/path";
+        let long_title = "Mohon maaf, saya tidak dapat melihat foto apa pun. Tidak";
+        let row = SessionUsageRow {
+            session_id: 995,
+            project: long_project.into(),
+            title: long_title.into(),
+            updated_at: 1,
+            calls: 1,
+            tok_in: 685,
+            tok_out: 25,
+            cache_in: 0,
+            cache_write: 0,
+            spend: 0.0006,
+            priced_calls: 1,
+            unpriced_calls: 0,
+
+            active: false,
+        };
+        for width in [80usize, 120, 160] {
+            let (hdr, lines) =
+                render_sessions_table_lines(std::slice::from_ref(&row), width, true, Some(0));
+            let hdr_plain = abyssalengine::tools::terminal::strip_ansi(&hdr);
+            assert!(
+                hdr_plain.contains("Project") && hdr_plain.contains("Title"),
+                "{hdr_plain}"
+            );
+            assert!(!hdr_plain.contains("Project / Title"), "{hdr_plain}");
+            let plain = abyssalengine::tools::terminal::strip_ansi(&lines[0]);
+            assert!(plain.contains("❯"), "{plain}");
+            assert!(
+                !plain.split_whitespace().any(|tok| tok == "…"),
+                "a column must never collapse to a bare ellipsis: {plain}"
+            );
+            assert!(
+                lines[0].contains(&format!("{ACCENT}#995")),
+                "focused session id should use the theme accent: {:?}",
+                lines[0]
+            );
+            assert!(
+                lines[0].contains(&format!("{ACCENT}~/")),
+                "focused project should use the theme accent: {:?}",
+                lines[0]
+            );
+            assert!(
+                lines[0].contains(&format!("{ACCENT}")) && lines[0].contains(RESET),
+                "focused row must use theme accent ink"
+            );
+            let (_, normal) =
+                render_sessions_table_lines(std::slice::from_ref(&row), width, true, None);
+            assert!(
+                normal[0].contains(&format!("{CODE}#995"))
+                    && normal[0].contains(&format!("{CODE}~/"))
+                    && normal[0].contains(&format!("{TEXT}")),
+                "unfocused row should keep its normal theme colors: {:?}",
+                normal[0]
+            );
+            let refs = [&row];
+            let l = sessions_layout(cli_ui::inner_width(width), &refs);
+            let flex = l.project_w + l.title_w;
+            assert!(
+                l.title_w * 10 >= flex * 3,
+                "title column must keep at least 30% of flexible area at {width}: {:?}",
+                (l.project_w, l.title_w)
+            );
+        }
+        // A short project path should hand the unused space over to the title.
+        let short = SessionUsageRow {
+            project: "/home/noire".into(),
+            ..row.clone()
+        };
+        let refs = [&short];
+        let l = sessions_layout(cli_ui::inner_width(160), &refs);
+        assert!(l.title_w > l.project_w, "{:?}", (l.project_w, l.title_w));
+        assert_eq!(
+            abyssalengine::tools::terminal::strip_ansi(&cli_ui::middle_truncate("Mohon maaf", 4)),
+            "Moh…"
+        );
+        assert_eq!(
+            abyssalengine::tools::terminal::strip_ansi(&cli_ui::middle_truncate("Mohon maaf", 1)),
+            "M"
+        );
+    }
+
+    #[test]
+    fn focused_model_row_keeps_green_free_cost() {
+        let row = ModelUsageRow {
+            role: "agent".into(),
+            provider: "TokenHarbor".into(),
+            model: "free-model".into(),
+            calls: 1,
+            tok_in: 10,
+            tok_out: 2,
+            cache_in: 0,
+            cache_write: 0,
+            spend: 0.0,
+            priced_calls: 1,
+            unpriced_calls: 0,
+
+            active: false,
+        };
+        let (_, lines) = render_models_table_lines(std::slice::from_ref(&row), 120, true, Some(0));
+        assert!(
+            lines[0].contains(&format!("{ACCENT}     free{RESET}")),
+            "focused row must color free with the theme accent: {:?}",
+            lines[0]
+        );
+        assert!(lines[0].contains(&format!("{ACCENT}{BOLD}❯ {RESET}")));
+        assert!(
+            lines[0].contains(&format!("{ACCENT}TokenHarbor:free-model")),
+            "focused model should use theme accent and provider:model: {:?}",
+            lines[0]
+        );
+        let (_, normal) = render_models_table_lines(std::slice::from_ref(&row), 120, true, None);
+        assert!(
+            normal[0].contains(&format!("{OK}     free{RESET}")),
+            "unfocused free stays green: {:?}",
+            normal[0]
+        );
+        assert!(
+            normal[0].contains(&format!("{CODE}TokenHarbor:free-model")),
+            "unfocused model keeps CODE ink: {:?}",
+            normal[0]
+        );
+        let mut unpriced = row;
+        unpriced.priced_calls = 0;
+        unpriced.unpriced_calls = 1;
+        let (_, focused_unpriced) =
+            render_models_table_lines(std::slice::from_ref(&unpriced), 120, true, Some(0));
+        assert!(
+            focused_unpriced[0].contains(&format!("{ACCENT} unpriced{RESET}")),
+            "focused unpriced must also take the theme accent: {:?}",
+            focused_unpriced[0]
+        );
+        let (_, normal_unpriced) =
+            render_models_table_lines(std::slice::from_ref(&unpriced), 120, true, None);
+        assert!(
+            normal_unpriced[0].contains(&format!("{MUTED} unpriced{RESET}")),
+            "unfocused unpriced stays muted: {:?}",
+            normal_unpriced[0]
+        );
+    }
+
+    #[test]
+    fn tables_mark_active_rows_with_a_bar_left_of_calls_and_active_tab_lists_them() {
+        let session = SessionUsageRow {
+            session_id: 42,
+            project: "/home/noire/Project/Atoryn/Studio".into(),
+            title: "Running".into(),
+            updated_at: 1,
+            calls: 1,
+            tok_in: 10,
+            tok_out: 2,
+            cache_in: 0,
+            cache_write: 0,
+            spend: 0.01,
+            priced_calls: 1,
+            unpriced_calls: 0,
+            active: true,
+        };
+        let (shdr, lines) =
+            render_sessions_table_lines(std::slice::from_ref(&session), 140, true, None);
+        let shdr_plain = abyssalengine::tools::terminal::strip_ansi(&shdr);
+        assert!(!shdr_plain.contains("Active"), "{shdr_plain}");
+        assert!(
+            lines[0].contains(&format!("{OK}│{RESET}")),
+            "active session must show a bar before Calls: {:?}",
+            lines[0]
+        );
+        let sline = abyssalengine::tools::terminal::strip_ansi(&lines[0]);
+        assert!(
+            sline.matches('│').count() == 1 && sline.find('│') < sline.rfind('1'),
+            "bar sits left of Calls: {sline:?}"
+        );
+        let project = ProjectUsageRow {
+            project: session.project.clone(),
+            sessions: 1,
+            calls: 1,
+            tok_in: 10,
+            tok_out: 2,
+            cache_in: 0,
+            cache_write: 0,
+            spend: 0.01,
+            priced_calls: 1,
+            unpriced_calls: 0,
+            active: true,
+        };
+        let (_, plines) =
+            render_projects_table_lines(std::slice::from_ref(&project), 140, true, None);
+        assert!(
+            plines[0].contains(&format!("{OK}│{RESET}")),
+            "{:?}",
+            plines[0]
+        );
+        let model = ModelUsageRow {
+            role: "agent".into(),
+            provider: "TokenHarbor".into(),
+            model: "deepseek-v4.1-flash-1214".into(),
+            calls: 1,
+            tok_in: 10,
+            tok_out: 2,
+            cache_in: 0,
+            cache_write: 0,
+            spend: 0.01,
+            priced_calls: 1,
+            unpriced_calls: 0,
+            active: false,
+        };
+        let (mhdr, mlines) =
+            render_models_table_lines(std::slice::from_ref(&model), 140, true, None);
+        let mhdr_plain = abyssalengine::tools::terminal::strip_ansi(&mhdr);
+        assert!(!mhdr_plain.contains("Active"), "{mhdr_plain}");
+        assert!(
+            !mlines[0].contains(&format!("{OK}│{RESET}")),
+            "{:?}",
+            mlines[0]
+        );
+        let mut live = model;
+        live.active = true;
+        let (_, live_lines) =
+            render_models_table_lines(std::slice::from_ref(&live), 140, true, None);
+        assert!(
+            live_lines[0].contains(&format!("{OK}│{RESET}")),
+            "active model must show a bar before Calls: {:?}",
+            live_lines[0]
+        );
+        let active = ActiveSessionRow {
+            session_id: 42,
+            project: session.project.clone(),
+            title: "Running".into(),
+            provider: "TokenHarbor".into(),
+            model: "deepseek-v4.1-flash-1214".into(),
+        };
+        let (ahdr, alines) =
+            render_active_sessions_table_lines_refs(&[&active], 140, true, Some(0));
+        let ahdr_plain = abyssalengine::tools::terminal::strip_ansi(&ahdr);
+        assert!(
+            ahdr_plain.contains("ID")
+                && ahdr_plain.contains("Project")
+                && ahdr_plain.contains("Title")
+                && ahdr_plain.contains("Model"),
+            "{ahdr_plain}"
+        );
+        let aplain = abyssalengine::tools::terminal::strip_ansi(&alines[0]);
+        assert!(
+            aplain.contains("#42") && aplain.contains("Running"),
+            "{aplain}"
+        );
+        assert!(
+            aplain.contains("TokenHarbor:deepseek-v4.1-flash-1214"),
+            "{aplain}"
+        );
+    }
+
+    #[test]
+    fn sub_agent_usage_table_fits_and_omits_task_report_lines() {
+        let agents = vec![json!({
+            "id": "sa_1",
+            "name": "very-long-sub-agent-name-that-must-truncate",
+            "model": "TokenHarbor:mimo-v2.6-flash:free",
+            "mode": "read_only",
+            "status": "waiting_permission",
+            "step": 12,
+            "started_at": 1_000,
+            "finished_at": 61_000,
+            "cost_micros": 18_500u64,
+            "tok_in": 17_700,
+            "tok_out": 398,
+            "cache_in": 17_300,
+            "cache_write": 0,
+            "task": "must not be rendered as a Task line",
+            "files_modified": ["a.rs", "b.rs"],
+            "error": "must not be rendered as an Error line"
+        })];
+        for w in [80usize, 100, 120, 160] {
+            let text = render_session_sub_agents(&agents, w, true);
+            assert!(!text.contains("Task"), "{text}");
+            assert!(!text.contains("Files"), "{text}");
+            assert!(!text.contains("Error"), "{text}");
+            assert!(!text.contains("Report"), "{text}");
+            assert!(text.contains("sa_1"), "{text}");
+            assert!(text.contains("$0.0185"), "{text}");
+            for line in text.lines() {
+                assert!(
+                    ansi::width(line) <= w,
+                    "sub-agent table overflowed width {w}: ({}) {line:?}",
+                    ansi::width(line)
+                );
+            }
+        }
+        let unpriced = vec![json!({
+            "id": "sa_2",
+            "name": "agent",
+            "model": "custom:model",
+            "mode": "workspace",
+            "status": "done",
+            "step": 1,
+            "started_at": 1_000,
+            "finished_at": 2_000,
+            "tok_in": 10,
+            "tok_out": 5,
+            "cache_in": 0,
+            "cache_write": 0
+        })];
+        let text = render_session_sub_agents(&unpriced, 80, false);
+        assert!(text.contains("unpriced"), "{text}");
+        assert!(!text.contains("free"), "{text}");
+    }
+
+    #[test]
+    fn help_all_fixes_start_vs_usage_section_and_removes_subagent() {
+        let all = abyssalengine::tools::terminal::strip_ansi(&render_help_all_rich(110));
+        let start_pos = all.find("Start ").expect("Start section missing");
+        let sessions_pos = all.find("Sessions ").expect("Sessions section missing");
+        let usage_pos = all.find("Usage ").expect("Usage section missing");
+        assert!(start_pos < sessions_pos && sessions_pos < usage_pos);
+        assert!(all.contains("abyss -usage"));
+        assert!(all.contains("[period]: hour (1h)"));
+        assert!(!all.contains("-subagent"));
+
+        let topic = abyssalengine::tools::terminal::strip_ansi(
+            &render_help_topic("usage", 100, false).expect("usage help"),
+        );
+        assert!(topic.contains("Period Values"));
+        assert!(topic.contains("abyss -usage all 7d --plain"));
+        assert!(render_help_topic("subagent", 100, false).is_none());
     }
 }

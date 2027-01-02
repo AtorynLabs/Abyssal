@@ -215,6 +215,8 @@ struct SubAgentMeta {
     tok_out: u64,
     cache_in: u64,
     #[serde(default)]
+    cache_write: u64,
+    #[serde(default)]
     context_used: u64,
     cost_usd: f64,
     cost_known: bool,
@@ -331,6 +333,7 @@ struct SubAgentEntry {
     tok_in: u64,
     tok_out: u64,
     cache_in: u64,
+    cache_write: u64,
     context_used: u64,
     cost_usd: f64,
     cost_known: bool,
@@ -430,6 +433,7 @@ impl SubAgentEntry {
             tok_in: self.tok_in,
             tok_out: self.tok_out,
             cache_in: self.cache_in,
+            cache_write: self.cache_write,
             context_used: self.context_used,
             cost_usd: self.cost_usd,
             cost_known: self.cost_known,
@@ -528,6 +532,7 @@ impl SubAgentEntry {
             tok_in: self.tok_in,
             tok_out: self.tok_out,
             cache_in: self.cache_in,
+            cache_write: self.cache_write,
             cost_micros: self
                 .cost_known
                 .then(|| (self.cost_usd * 1_000_000.0).round().max(0.0) as u64),
@@ -934,6 +939,7 @@ impl SubAgentManager {
                 tok_in: 0,
                 tok_out: 0,
                 cache_in: 0,
+                cache_write: 0,
                 context_used: 0,
                 cost_usd: 0.0,
                 cost_known: false,
@@ -2203,7 +2209,10 @@ impl SubAgentManager {
                 Flow::Continue
             });
 
-            if let Some((tok_in, tok_out, cache_in, details)) = usage {
+            if let Some((tok_in, tok_out, cache_in, mut details)) = usage {
+                let written = details.cache_write_total();
+                let fresh_in = tok_in.saturating_sub(cache_in).saturating_sub(written);
+                details.input_excludes_cache = true;
                 let step_cost = panic::lock(&rt.settings).price_of(
                     &settings.provider,
                     &settings.model,
@@ -2220,7 +2229,7 @@ impl SubAgentManager {
                     let _ = db.record_usage_role(
                         parent_st.id,
                         pt,
-                        tok_in,
+                        fresh_in,
                         tok_out,
                         cache_in,
                         step_cost,
@@ -2238,6 +2247,7 @@ impl SubAgentManager {
                     input: tok_in,
                     output: tok_out,
                     cached: cache_in,
+                    cache_write: written,
                     cost: step_cost,
                 });
                 super::spend::publish(&rt, parent_st.id);
@@ -2245,9 +2255,10 @@ impl SubAgentManager {
                 let (sub_spend, sub_priced, sub_unpriced, sub_model) = {
                     let mut entries = panic::lock(&self.entries);
                     if let Some(entry) = entries.iter_mut().find(|e| e.id == sa_id) {
-                        entry.tok_in += tok_in;
+                        entry.tok_in += fresh_in;
                         entry.tok_out += tok_out;
                         entry.cache_in += cache_in;
+                        entry.cache_write += written;
                         if details.input_known || (details.native.is_null() && tok_in > 0) {
                             entry.context_used = tok_in;
                         }
@@ -3685,6 +3696,7 @@ fn load_persisted_entries(log_dir: &Path) -> (Vec<SubAgentEntry>, u64) {
             tok_in: meta.tok_in,
             tok_out: meta.tok_out,
             cache_in: meta.cache_in,
+            cache_write: meta.cache_write,
             context_used: meta.context_used,
             cost_usd: meta.cost_usd,
             cost_known: meta.cost_known,
@@ -4204,6 +4216,7 @@ mod tests {
             tok_in: 0,
             tok_out: 0,
             cache_in: 0,
+            cache_write: 0,
             context_used: 0,
             cost_usd: 0.0,
             cost_known: false,
@@ -4389,6 +4402,7 @@ mod tests {
             tok_in: 0,
             tok_out: 0,
             cache_in: 0,
+            cache_write: 0,
             context_used: 0,
             cost_usd: 0.0,
             cost_known: false,
@@ -4460,6 +4474,7 @@ mod tests {
             tok_in: 0,
             tok_out: 0,
             cache_in: 0,
+            cache_write: 0,
             context_used: 0,
             cost_usd: 0.0,
             cost_known: false,
@@ -4524,6 +4539,7 @@ mod tests {
             tok_in: 1200,
             tok_out: 300,
             cache_in: 200,
+            cache_write: 0,
             context_used: 900,
             cost_usd: 0.012,
             cost_known: true,
@@ -4732,6 +4748,7 @@ mod tests {
                 tok_in: 0,
                 tok_out: 0,
                 cache_in: 0,
+                cache_write: 0,
                 context_used: 0,
                 cost_usd: 0.0,
                 cost_known: false,
@@ -4826,6 +4843,7 @@ mod tests {
                 tok_in: 500,
                 tok_out: 120,
                 cache_in: 50,
+                cache_write: 0,
                 context_used: 500,
                 cost_usd: 0.005,
                 cost_known: true,
@@ -4935,6 +4953,7 @@ mod tests {
                 tok_in: 0,
                 tok_out: 0,
                 cache_in: 0,
+                cache_write: 0,
                 context_used: 0,
                 cost_usd: 0.0,
                 cost_known: false,
@@ -5048,6 +5067,7 @@ mod tests {
                 tok_in: 100,
                 tok_out: 50,
                 cache_in: 0,
+                cache_write: 0,
                 context_used: 100,
                 cost_usd: 0.0,
                 cost_known: false,
@@ -5154,6 +5174,7 @@ mod tests {
                 tok_in: 0,
                 tok_out: 0,
                 cache_in: 0,
+                cache_write: 0,
                 context_used: 0,
                 cost_usd: 0.0,
                 cost_known: false,

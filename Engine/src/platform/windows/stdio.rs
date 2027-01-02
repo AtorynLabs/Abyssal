@@ -128,6 +128,40 @@ fn take_input(records: &[INPUT_RECORD], typed: &mut Typed) {
                     continue;
                 }
                 let already_held = typed.held.contains(&unit);
+                // Modified Enter (Shift+Enter, Alt+Enter, Ctrl+Enter) arrives as
+                // `unit == 0x0d` with `dwControlKeyState` bits on Windows consoles;
+                // encode it in the Kitty modified-Enter format (`ESC[13;<mod>u`)
+                // so the shared CLI input decoder turns it into `Key::NewLine`
+                // identically across Linux, macOS, and Windows.
+                if unit == 0x0d {
+                    let cks = key.dwControlKeyState;
+                    let shift = cks & SHIFT_PRESSED != 0;
+                    let alt = cks & (LEFT_ALT_PRESSED | RIGHT_ALT_PRESSED) != 0;
+                    let ctrl = cks & (LEFT_CTRL_PRESSED | RIGHT_CTRL_PRESSED) != 0;
+                    let mut mods = 0u8;
+                    if shift {
+                        mods |= 1;
+                    }
+                    if alt {
+                        mods |= 2;
+                    }
+                    if ctrl {
+                        mods |= 4;
+                    }
+                    if mods != 0 {
+                        let seq = format!("\x1b[13;{}u", mods + 1);
+                        for _ in 0..key.wRepeatCount.max(1) {
+                            typed.bytes.extend(seq.as_bytes());
+                        }
+                        if !already_held {
+                            if typed.held.len() == HELD {
+                                typed.held.remove(0);
+                            }
+                            typed.held.push(unit);
+                        }
+                        continue;
+                    }
+                }
                 for idx in 0..key.wRepeatCount.max(1) {
                     // Only hardware multi-repeat records (`wRepeatCount > 1`) emit
                     // Kitty `:2` repeats; ConPTY delivers VT escape sequences as

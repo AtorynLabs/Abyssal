@@ -96,7 +96,7 @@ pub fn document(app: &App, width: usize) -> Document {
     doc.append(
         "warning",
         paragraph(
-            "Rewinding archives turns > N into a safe branch, deletes them from active chat history, and restores file writes. Shell commands run via terminal_use are not automatically undone.",
+            "Rewinding archives turn N and later into a safe branch, deletes them from active chat history, moves turn N's prompt back into the composer, and restores file writes. Shell commands run via terminal_use are not automatically undone.",
             WARN,
             0,
             width,
@@ -172,7 +172,7 @@ pub fn document(app: &App, width: usize) -> Document {
     }
 
     if let Some(sel) = app.rewind_turns.get(selected) {
-        if sel.turn < max_turn {
+        {
             let mut impact = super::draw::Sink::default();
             super::panels::heading_into(
                 &mut impact,
@@ -181,8 +181,8 @@ pub fn document(app: &App, width: usize) -> Document {
                 width.saturating_sub(4),
             );
             impact.push(format!(
-                "  {MUTED}• Turns > {} will be archived in a safe branch and removed from active history.{RESET}",
-                sel.turn
+                "  {MUTED}• Turn {} and later will be archived in a safe branch and removed from active history; Turn {}'s prompt returns to the composer.{RESET}",
+                sel.turn, sel.turn
             ));
             if sel.files_written_after.is_empty() {
                 impact.push(format!(
@@ -279,11 +279,6 @@ pub fn key(app: &mut App, key: &Key, d: &mut Driver) -> bool {
                 return true;
             };
             let turn = entry.turn;
-            let max_turn = app.rewind_turns.last().map(|t| t.turn).unwrap_or(0);
-            if turn >= max_turn {
-                app.note(format!("Turn {turn} is already the latest turn."));
-                return true;
-            }
             if app.key_is_repeat {
                 return true;
             }
@@ -311,7 +306,7 @@ pub fn key(app: &mut App, key: &Key, d: &mut Driver) -> bool {
                     left: CONFIRM.as_secs(),
                 });
                 app.note(format!(
-                    "Rewind to Turn {turn}? Press Enter again within 3s to confirm (turns > {turn} archived to safe branch)."
+                    "Rewind to Turn {turn}? Press Enter again within 3s to confirm (Turn {turn} and later archived; prompt returned to composer)."
                 ));
             }
             true

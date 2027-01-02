@@ -258,6 +258,23 @@ pub enum Command {
         session: i64,
     },
 
+    /// Full per-session usage report across orchestrator, sub-agents, and auxiliary models.
+    #[serde(rename = "usage.session")]
+    UsageSession {
+        #[serde(default)]
+        id: u64,
+        session: i64,
+    },
+
+    /// Global usage report across all sessions, projects, and models for a period.
+    #[serde(rename = "usage.global")]
+    UsageGlobal {
+        #[serde(default)]
+        id: u64,
+        #[serde(default)]
+        period: Option<String>,
+    },
+
     /// Full read-only `SessionView` snapshot of one sub-agent inside `session`.
     #[serde(rename = "session.sub_agent.view")]
     SessionSubAgentView {
@@ -952,6 +969,8 @@ impl Command {
             | Command::SessionTasks { id, .. }
             | Command::SessionShells { id, .. }
             | Command::SessionSubAgents { id, .. }
+            | Command::UsageSession { id, .. }
+            | Command::UsageGlobal { id, .. }
             | Command::SessionSubAgentView { id, .. }
             | Command::SessionSubAgentLogs { id, .. }
             | Command::SessionSubAgentShells { id, .. }
@@ -1384,6 +1403,8 @@ pub enum Event {
         input: u64,
         output: u64,
         cached: u64,
+        #[serde(default)]
+        cache_write: u64,
         cost: Option<f64>,
     },
     /// What the session has cost so far, whole: every recorded request,
@@ -1619,6 +1640,8 @@ pub struct SubAgentSummary {
     pub tok_in: u64,
     pub tok_out: u64,
     pub cache_in: u64,
+    #[serde(default)]
+    pub cache_write: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cost_micros: Option<u64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

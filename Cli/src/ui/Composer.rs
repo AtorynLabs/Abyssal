@@ -64,6 +64,7 @@ impl App {
                 .iter()
                 .map(|attachment| attachment.path.clone())
                 .collect(),
+            keep_missing_attachments: self.composition.authoritative.keep_missing_attachments,
             settings: serde_json::from_value(self.settings["settings"].clone())
                 .unwrap_or_else(|_| self.composition.authoritative.settings.clone()),
             mode: self.mode.clone(),
@@ -96,7 +97,12 @@ impl App {
                     .find(|attached| &attached.path == path)
                     .cloned()
                     .or_else(|| {
-                        abyssalengine::media::Attachment::at(std::path::Path::new(path)).ok()
+                        Some(
+                            abyssalengine::media::Attachment::at(std::path::Path::new(path))
+                                .unwrap_or_else(|_| {
+                                    abyssalengine::media::Attachment::placeholder_missing(path)
+                                }),
+                        )
                     })
             })
             .collect();

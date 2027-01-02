@@ -48,7 +48,7 @@ def main():
         'auth={header="Authorization",prefix="Bearer "}\n'
         '[[providers.list.models]]\nid="fake-model"\nthinking=false\ncontext=65536\n'
     )
-    window = live.Window(["-project", str(live.PROJECT)], rows=30, cols=110)
+    window = live.Window(["-project", str(live.PROJECT)], rows=32, cols=150)
     try:
         live.until(lambda: window.shows("fake-model"), "initial paint", window)
         provider.queue(live.status(503, {}, {"error": {"message": "offline footer fixture"}}))
@@ -68,18 +68,26 @@ def main():
         live.settled(window)
         assert len(provider.main_calls()) == before, "cancel restarted the model request"
         print("PASS Esc visible across retry ticks, expires at 3s, rearms and cancels", flush=True)
+        # Let the blocking "stopped" notice and any queued warning finish.
+        live.until(
+            lambda: not window.shows("stopped")
+            and not window.shows("open /logs to read all"),
+            "footer queue clear after cancel",
+            window,
+            timeout=22,
+        )
 
         paste(window, "/verbose")
         live.until(lambda: window.shows("Verbose mode on"), "first ordinary status", window)
         start = time.monotonic()
         paste(window, "/verbose")
-        hold(window, 2.2, lambda: window.shows("Verbose mode on") and not window.shows("Verbose mode off"))
-        live.until(lambda: window.shows("Verbose mode off"), "waiting status replaces after 3s", window, timeout=2)
+        hold(window, 7.2, lambda: window.shows("Verbose mode on") and not window.shows("Verbose mode off"))
+        live.until(lambda: window.shows("Verbose mode off"), "single queued status after 8s", window, timeout=2.5)
         elapsed = time.monotonic() - start
-        assert 2.5 <= elapsed <= 4.8, elapsed
-        hold(window, 4, lambda: window.shows("Verbose mode off"))
-        live.until(lambda: not window.shows("Verbose mode off"), "unopposed status expires at 8s", window, timeout=5)
-        print("PASS ordinary messages retain 3s when contested and 8s when unopposed", flush=True)
+        assert 7.5 <= elapsed <= 10.5, elapsed
+        hold(window, 7.2, lambda: window.shows("Verbose mode off"))
+        live.until(lambda: not window.shows("Verbose mode off"), "single queued status expires at 8s", window, timeout=2.5)
+        print("PASS ordinary messages block for 8s and a single queued message waits", flush=True)
 
         provider.queue(live.status(503, {}, {"error": {"message": "retry continues behind confirmation"}}), live.text("RETRY_DEADLINE_UNCHANGED"))
         start = time.monotonic()
@@ -95,6 +103,55 @@ def main():
         assert 11 <= elapsed <= 16, elapsed
         live.settled(window)
         print(f"PASS confirmation does not reset the real retry deadline ({elapsed:.2f}s)", flush=True)
+
+        # Final-response hint blocks the footer, then queued notices aggregate
+        # and every one of them is readable in /logs.
+        provider.queue(live.text("HINT_ANSWER"))
+        paste(window, "Finish for hint")
+        live.until(lambda: window.shows("HINT_ANSWER"), "hint answer", window)
+        live.until(
+            lambda: window.shows("[HINT] Click")
+            and window.shows("CacheIn/CacheWrite usage for turn"),
+            "final response hint",
+            window,
+        )
+        import re
+        match = re.search(r"CacheIn/CacheWrite usage for turn (\d+)", window.screen.text())
+        assert match, window.screen.text()
+        hint_turn = int(match.group(1))
+        assert hint_turn >= 1
+        paste(window, "/verbose")
+        paste(window, "/verbose")
+        hold(
+            window,
+            2.0,
+            lambda: window.shows("[HINT] Click")
+            and not window.shows("Verbose mode on")
+            and not window.shows("Verbose mode off"),
+        )
+        live.until(
+            lambda: window.shows("2 info") and window.shows("open /logs to read all"),
+            "queued notices aggregate after hint timeout",
+            window,
+            timeout=9,
+        )
+        paste(window, "/logs")
+        live.until(
+            lambda: window.shows("↑↓/wheel choose") or window.shows("what happened behind"),
+            "/logs panel",
+            window,
+        )
+        live.until(
+            lambda: window.shows("Verbose mode on")
+            and window.shows("Verbose mode off")
+            and window.shows("[HINT]"),
+            "queued messages and hint recorded in /logs",
+            window,
+        )
+        print(
+            f"PASS [HINT] turn {hint_turn}, blocking queue aggregate, and /logs copies",
+            flush=True,
+        )
         (live.ROOT / "provider-calls.json").write_text(json.dumps(provider.calls, indent=2))
     finally:
         window.close()

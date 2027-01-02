@@ -427,6 +427,38 @@ pub fn group_alive(pid: i32) -> bool {
 
 /// Ask a command tree to stop, then insist. `grace_ms` is how long the polite
 /// request gets before `SIGKILL`.
+/// Terminate specific PIDs (never this process): SIGTERM, wait up to `grace_ms`,
+/// then SIGKILL for survivors. Used by migration force-stop of lock holders.
+pub fn terminate_process_pids(pids: &[u32], grace_ms: u64) {
+    let me = std::process::id();
+    let targets: Vec<u32> = pids
+        .iter()
+        .copied()
+        .filter(|pid| *pid > 1 && *pid != me)
+        .collect();
+    if targets.is_empty() {
+        return;
+    }
+    let alive = |pid: u32| unsafe { libc::kill(pid as libc::pid_t, 0) == 0 };
+    for pid in &targets {
+        let _ = unsafe { libc::kill(*pid as libc::pid_t, libc::SIGTERM) };
+    }
+    let step = 20;
+    let mut waited = 0;
+    while waited < grace_ms {
+        if !targets.iter().any(|pid| alive(*pid)) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(step));
+        waited += step;
+    }
+    for pid in &targets {
+        if alive(*pid) {
+            let _ = unsafe { libc::kill(*pid as libc::pid_t, libc::SIGKILL) };
+        }
+    }
+}
+
 pub fn terminate_group(pid: i32, grace_ms: u64) {
     let _ = kill_group(pid, libc::SIGTERM);
     let step = 20;

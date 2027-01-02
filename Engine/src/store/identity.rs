@@ -949,6 +949,65 @@ pub fn detect_active_locks(home: &Path) -> ActiveLocks {
     out
 }
 
+/// PIDs holding the active locks recorded in `locks` under `home/run/`.
+pub fn active_lock_holder_pids(home: &Path, locks: &ActiveLocks) -> Vec<u32> {
+    let paths: Vec<std::path::PathBuf> = locks
+        .lock_files
+        .iter()
+        .map(|name| home.join("run").join(name))
+        .collect();
+    let me = std::process::id();
+    let mut pids: Vec<u32> = crate::platform::lock_holder_pids(&paths)
+        .into_iter()
+        .filter(|pid| *pid > 1 && *pid != me)
+        .collect();
+    pids.sort_unstable();
+    pids.dedup();
+    pids
+}
+
+/// Force-stop processes holding migration locks (source Rune and destination
+/// Abyssal). Returns the PIDs terminated, or an error when they cannot be
+/// identified on this platform.
+pub fn force_stop_active_locks(info: &MigrationCheck) -> Result<Vec<u32>> {
+    let mut killed = Vec::new();
+    for _round in 0..4 {
+        let source_locks = detect_active_locks(&info.source);
+        let destination_locks = detect_active_locks(&info.destination);
+        if !source_locks.is_busy() && !destination_locks.is_busy() {
+            return Ok(killed);
+        }
+        let mut pids = Vec::new();
+        if source_locks.is_busy() {
+            pids.extend(active_lock_holder_pids(&info.source, &source_locks));
+        }
+        if destination_locks.is_busy() {
+            pids.extend(active_lock_holder_pids(
+                &info.destination,
+                &destination_locks,
+            ));
+        }
+        pids.sort_unstable();
+        pids.dedup();
+        if pids.is_empty() {
+            if killed.is_empty() {
+                return Err(Error::invalid(
+                    "Could not identify the active lock holders; close Rune/Abyssal manually and retry.",
+                ));
+            }
+            break;
+        }
+        crate::platform::terminate_process_pids(&pids, 1500);
+        killed.extend(pids);
+        // Let the kernel release the killed holders and catch any respawned
+        // host/window in the next pass instead of migrating into a live lock.
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    killed.sort_unstable();
+    killed.dedup();
+    Ok(killed)
+}
+
 /// Per-session divergence entry comparing a legacy source home against Abyssal.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionDiffEntry {

@@ -14062,6 +14062,7 @@ mod tests {
             tok_in: 0,
             tok_out: 0,
             cache_in: 0,
+            cache_write: 0,
             cost_micros: None,
             files_modified: Vec::new(),
             started_at: 1,

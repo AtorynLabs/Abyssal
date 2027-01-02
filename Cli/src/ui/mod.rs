@@ -64,6 +64,7 @@ mod terminal_preview;
 pub mod theme;
 mod thinking_count;
 mod undo;
+pub mod usage_ui;
 pub(crate) mod viewport;
 mod workspace_wizard;
 
@@ -609,6 +610,8 @@ pub struct App {
     pub tok_out: u64,
     /// Cumulative cache tokens consumed in this session.
     pub cache_in: u64,
+    /// Cumulative cache-write tokens reported in this session.
+    pub cache_write: u64,
     /// What this session has cost so far, in US dollars — accumulated per call.
     pub cost: f64,
     pub unpriced_calls: u64,
@@ -642,6 +645,8 @@ pub struct App {
     pub active_turn: i64,
     pub turn_tok_in: u64,
     pub turn_tok_out: u64,
+    pub turn_cache_in: u64,
+    pub turn_cache_write: u64,
     pub turn_steps: usize,
     pub pending: Option<blocks::Ask>,
     pub questions: Option<questions::State>,
@@ -649,6 +654,10 @@ pub struct App {
     pub tasks: Vec<Value>,
     /// The session's log: read when the panel opens, extended live.
     pub logs: Vec<abyssalengine::proto::LogEntry>,
+    /// Footer notices this window showed or queued. `/logs` reloads the
+    /// engine's entries from disk; these are merged back so the aggregate
+    /// "open /logs to read all" promise stays true after a reload.
+    footer_logs: Vec<abyssalengine::proto::LogEntry>,
     /// What the model holds that the conversation does not show: system prompt,
     /// tools, injected messages, summary and status.
     pub context_view: Value,
@@ -666,6 +675,11 @@ pub struct App {
     pub shell_scrolls: std::collections::HashMap<i64, ShellScroll>,
     /// Live and recent sub-agents in this session (`/sub-agent`).
     pub sub_agents: Vec<abyssalengine::proto::SubAgentSummary>,
+    /// Per-role token & spend breakdown for the active session (non-overlapping roles).
+    pub role_usage: Vec<abyssalengine::store::usage::RoleUsageRow>,
+    /// Last time the user typed/edited in the composer, so background transcript
+    /// head-fill defers until typing pauses instead of spiking keystroke latency.
+    pub last_input_at: Option<Instant>,
     /// Sub-agent ID currently opened in `/sub-agent` detail view.
     pub sub_agent_open: Option<String>,
     /// Sub-agent ID currently viewed in full read-only session UI mode.
@@ -1173,9 +1187,10 @@ pub fn run_with_term(
                                 .and_then(|state| serde_json::from_value(state.clone()).ok())
                         });
                     let vw = Some(d.view(sid));
-                    let hist = d
-                        .call(|id| Command::SessionHistory { id, session: sid })
-                        .ok();
+                    // `view["history"]` already carries the messages; apply_view
+                    // fills prompt_history from it, so no second SessionHistory
+                    // round-trip (and duplicate full-history serialization).
+                    let hist = None;
                     (st, comp, vw, hist)
                 } else {
                     (None, None, None, None)
@@ -1757,10 +1772,21 @@ pub fn run_with_term(
     app.sync_composer(&mut d, true);
     drop(terminal.take());
     let receipt_w = migrate_ui::flush_deferred_receipt();
-    if receipt_w.is_some() && app.farewell_text(false, None).is_some() {
+    let show_other = receipt_w.is_some();
+    let host_status = if d.client.is_some() {
+        let lifetime = runtime_configuration().text("host.idle_lifetime");
+        format!("detached · stops after {lifetime} idle")
+    } else {
+        "local · stops on quit".to_string()
+    };
+    if show_other
+        && app
+            .farewell_text(false, None, show_other, &host_status)
+            .is_some()
+    {
         println!();
     }
-    app.farewell(receipt_w);
+    app.farewell(receipt_w, show_other, &host_status);
     d.shutdown();
     Ok(())
 }
@@ -2079,12 +2105,7 @@ fn startup_loading_spec(
         (Some(id), _) => format!("Loading session #{id}…"),
         (None, _) => "Starting Abyssal…".to_string(),
     };
-    let min_dwell = if resume.is_some() {
-        Duration::from_millis(80)
-    } else {
-        Duration::ZERO
-    };
-    (label, Duration::ZERO, min_dwell)
+    (label, Duration::ZERO, Duration::ZERO)
 }
 
 /// The old window's label while it hands over to the installed build. The new
@@ -2484,6 +2505,7 @@ impl App {
             tok_in: 0,
             tok_out: 0,
             cache_in: 0,
+            cache_write: 0,
             cost: 0.0,
             unpriced_calls: 0,
             unpriced_models: Vec::new(),
@@ -2501,11 +2523,14 @@ impl App {
             active_turn: 0,
             turn_tok_in: 0,
             turn_tok_out: 0,
+            turn_cache_in: 0,
+            turn_cache_write: 0,
             turn_steps: 0,
             pending: None,
             questions: None,
             tasks: Vec::new(),
             logs: Vec::new(),
+            footer_logs: Vec::new(),
             context_view: Value::Null,
             background_tasks: Vec::new(),
             running_shells: 0,
@@ -2513,6 +2538,8 @@ impl App {
             shell_open: std::collections::HashSet::new(),
             shell_scrolls: std::collections::HashMap::new(),
             sub_agents: Vec::new(),
+            role_usage: Vec::new(),
+            last_input_at: None,
             sub_agent_open: None,
             viewing_sub_agent: None,
             viewing_sub_agent_meta: None,
@@ -2769,7 +2796,7 @@ impl App {
             term,
             &label,
             Duration::ZERO,
-            Duration::from_millis(280),
+            Duration::ZERO,
             || -> Result<SwitchLoad, String> {
                 settings::flush_deferred(self, d, true);
                 if !self.sync_composer(d, true) {
@@ -3184,6 +3211,9 @@ impl App {
             self.cache_in = c;
             self.cached_tokens = c;
         }
+        if let Some(cw) = usage.get("cache_write").and_then(|v| v.as_u64()) {
+            self.cache_write = cw;
+        }
         self.unpriced_calls = usage
             .get("unpriced_calls")
             .and_then(Value::as_u64)
@@ -3370,7 +3400,9 @@ impl App {
         self.tok_in = 0;
         self.tok_out = 0;
         self.cache_in = 0;
+        self.cache_write = 0;
         self.input_tokens = 0;
+        self.role_usage.clear();
         self.output_tokens = 0;
         self.cached_tokens = 0;
         self.context_used = 0;
@@ -3381,6 +3413,14 @@ impl App {
         self.priced_calls = 0;
         if !view["usage"].is_null() {
             self.restore_usage(&view["usage"]);
+        }
+        if let Some(roles) = view.get("usage_roles").filter(|v| v.is_array()) {
+            if let Ok(parsed) = serde_json::from_value::<
+                Vec<abyssalengine::store::usage::RoleUsageRow>,
+            >(roles.clone())
+            {
+                self.role_usage = parsed;
+            }
         }
         self.file_changes = view["file_changes"].as_array().cloned().unwrap_or_default();
         self.background_tasks =
@@ -3573,13 +3613,15 @@ impl App {
         turn_usage: &[Value],
         compactions: &[Value],
     ) {
-        let mut usage_by_turn = std::collections::HashMap::<i64, (u64, u64, i64)>::new();
+        let mut usage_by_turn = std::collections::HashMap::<i64, (u64, u64, u64, u64, i64)>::new();
         for item in turn_usage {
             if let Some(turn) = item["turn"].as_i64() {
                 let tok_in = item["tok_in"].as_u64().unwrap_or(0);
                 let tok_out = item["tok_out"].as_u64().unwrap_or(0);
+                let cache_in = item["cache_in"].as_u64().unwrap_or(0);
+                let cache_write = item["cache_write"].as_u64().unwrap_or(0);
                 let completed_at = item["completed_at"].as_i64().unwrap_or(0);
-                usage_by_turn.insert(turn, (tok_in, tok_out, completed_at));
+                usage_by_turn.insert(turn, (tok_in, tok_out, cache_in, cache_write, completed_at));
             }
         }
         let mut tool_durations =
@@ -3707,6 +3749,8 @@ impl App {
         let mut acc_has_usage = false;
         let mut acc_tok_in = 0u64;
         let mut acc_tok_out = 0u64;
+        let mut acc_cache_in = 0u64;
+        let mut acc_cache_write = 0u64;
         let mut acc_usage_at = 0i64;
         for (idx, m) in messages.iter().enumerate() {
             let turn = m["turn"].as_i64().unwrap_or(0);
@@ -3720,6 +3764,8 @@ impl App {
                     acc_has_usage = false;
                     acc_tok_in = 0;
                     acc_tok_out = 0;
+                    acc_cache_in = 0;
+                    acc_cache_write = 0;
                     acc_usage_at = 0;
                 }
                 carry_from_unfinished_run = false;
@@ -3986,10 +4032,12 @@ impl App {
             let next_msg = messages.get(idx + 1);
             let next_turn = next_msg.and_then(|next| next["turn"].as_i64());
             if turn > 0 && next_turn != Some(turn) {
-                if let Some((ti, to, ua)) = usage_by_turn.get(&turn).copied() {
+                if let Some((ti, to, ci, cw, ua)) = usage_by_turn.get(&turn).copied() {
                     acc_has_usage = true;
                     acc_tok_in = acc_tok_in.saturating_add(ti);
                     acc_tok_out = acc_tok_out.saturating_add(to);
+                    acc_cache_in = acc_cache_in.saturating_add(ci);
+                    acc_cache_write = acc_cache_write.saturating_add(cw);
                     acc_usage_at = acc_usage_at.max(ua);
                 }
                 // The run is still going: the next row is a steer stored
@@ -4053,9 +4101,12 @@ impl App {
                         duration_ms,
                         tok_in: acc_tok_in,
                         tok_out: acc_tok_out,
+                        cache_in: acc_cache_in,
+                        cache_write: acc_cache_write,
                         steps,
                         status,
                         completed_at_ms,
+                        expanded: false,
                     });
                 }
                 if let Some(items) = compactions_after_turn.remove(&turn) {
@@ -4111,20 +4162,32 @@ impl App {
                 } else {
                     ansi::truncate(&entry.message, 50)
                 };
-                let note = match entry.level {
-                    abyssalengine::proto::LogLevel::Error => {
+                let (note, level) = match entry.level {
+                    abyssalengine::proto::LogLevel::Error => (
                         format!(
                             "Error ({}): {} · view in /logs error",
                             entry.source, preview
-                        )
-                    }
-                    _ if is_sub_agent => preview,
-                    _ => {
-                        format!("Warning ({}): {} · view in /logs", entry.source, preview)
-                    }
+                        ),
+                        footer::NoticeLevel::Error,
+                    ),
+                    _ if is_sub_agent => (preview, footer::NoticeLevel::Warning),
+                    _ => (
+                        format!("Warning ({}): {} · view in /logs", entry.source, preview),
+                        footer::NoticeLevel::Warning,
+                    ),
                 };
-                self.note(note);
+                self.note_with_level(note, level);
             }
+        }
+        self.push_log_entry(entry);
+    }
+
+    /// Append one log entry without turning it into a footer toast. Footer
+    /// notices use this for their `/logs` copy; engine logs use it after their
+    /// one toast.
+    pub(super) fn push_log_entry(&mut self, entry: abyssalengine::proto::LogEntry) {
+        if self.logs.last() == Some(&entry) {
+            return;
         }
         self.logs.push(entry);
         let overflow = self.logs.len().saturating_sub(LOG_LINES);
@@ -4451,6 +4514,7 @@ impl App {
         self.shells_detail.clear();
         self.shell_open.clear();
         self.sub_agents.clear();
+        self.role_usage.clear();
         self.sub_agent_open = None;
         self.viewing_sub_agent = None;
         self.viewing_sub_agent_meta = None;
@@ -4458,6 +4522,7 @@ impl App {
         self.reopen_sub_agents_after_view = false;
         self.restore_composer_on_view = false;
         self.logs.clear();
+        self.footer_logs.clear();
         self.log_open.clear();
         self.undo_diff = None;
         self.undo_armed = None;
@@ -4471,6 +4536,8 @@ impl App {
         self.turn_start_block = 0;
         self.turn_tok_in = 0;
         self.turn_tok_out = 0;
+        self.turn_cache_in = 0;
+        self.turn_cache_write = 0;
         self.turn_steps = 0;
         self.pending = None;
         self.input_tokens = 0;
@@ -4480,6 +4547,7 @@ impl App {
         self.tok_in = 0;
         self.tok_out = 0;
         self.cache_in = 0;
+        self.cache_write = 0;
         self.cost = 0.0;
         self.unpriced_calls = 0;
         self.unpriced_models.clear();
@@ -5885,6 +5953,8 @@ impl App {
                 if was_idle {
                     self.turn_tok_in = 0;
                     self.turn_tok_out = 0;
+                    self.turn_cache_in = 0;
+                    self.turn_cache_write = 0;
                     self.turn_steps = 0;
                 }
                 // The engine's clock, so a window that joins late counts from
@@ -6173,17 +6243,23 @@ impl App {
                     .collect();
             }
             Event::AuxiliaryUsage {
+                role,
                 input,
                 output,
                 cached,
+                cache_write,
+                cost,
                 ..
             } => {
-                self.tok_in += input;
+                let fresh = input.saturating_sub(cached).saturating_sub(cache_write);
+                self.tok_in += fresh;
                 self.tok_out += output;
                 self.cache_in += cached;
-                self.input_tokens += input;
+                self.cache_write += cache_write;
+                self.input_tokens += fresh;
                 self.output_tokens += output;
                 self.cached_tokens += cached;
+                self.record_live_role_usage(&role, fresh, output, cached, cache_write, cost);
             }
             // What it cost is the engine's [`Event::Spend`], sent right after:
             // a request priced later, when its model's price is filled in,
@@ -6192,21 +6268,28 @@ impl App {
                 input,
                 output,
                 cached,
+                cost,
                 details,
                 ..
             } => {
                 self.close_round();
+                let written = details.cache_write_total();
+                let fresh = input.saturating_sub(cached).saturating_sub(written);
                 if details.input_known || details.native.is_null() && input > 0 {
                     self.context_used = input;
                 }
-                self.tok_in += input;
+                self.tok_in += fresh;
                 self.tok_out += output;
                 self.cache_in += cached;
-                self.turn_tok_in += input;
+                self.cache_write += written;
+                self.turn_tok_in += fresh;
                 self.turn_tok_out += output;
-                self.input_tokens += input;
+                self.turn_cache_in += cached;
+                self.turn_cache_write += written;
+                self.input_tokens += fresh;
                 self.output_tokens += output;
                 self.cached_tokens += cached;
+                self.record_live_role_usage("agent", fresh, output, cached, written, cost);
             }
             Event::Spend {
                 spend,
@@ -6258,7 +6341,11 @@ impl App {
                 // already looking; a key change also leaves a line in the
                 // transcript, because it explains why the same request is
                 // suddenly served by another account.
-                self.set_retry_status(Some(text));
+                self.set_retry_wait(
+                    Some(text),
+                    Some(std::time::Duration::from_millis(wait_ms)),
+                    Some(total),
+                );
             }
             // Capturing an edit is not a status message or an undo shortcut.
             // The person opens /undo when they want the checkpoint history.
@@ -6412,16 +6499,21 @@ impl App {
                 };
 
                 let has_agentic_work = self.turn_tok_in > 0 || self.turn_tok_out > 0;
+                let mut metrics_turn = None;
                 if has_agentic_work {
                     let metrics = Block::TurnMetrics {
                         turn: self.active_turn,
                         duration_ms,
                         tok_in: self.turn_tok_in,
                         tok_out: self.turn_tok_out,
+                        cache_in: self.turn_cache_in,
+                        cache_write: self.turn_cache_write,
                         steps,
                         status,
                         completed_at_ms: now_epoch_ms,
+                        expanded: false,
                     };
+                    metrics_turn = Some(self.active_turn);
                     if !matches!(stop, abyssalengine::proto::StopReason::End)
                         && self.queued_prompt.is_none()
                     {
@@ -6442,6 +6534,8 @@ impl App {
                 }
                 self.turn_tok_in = 0;
                 self.turn_tok_out = 0;
+                self.turn_cache_in = 0;
+                self.turn_cache_write = 0;
                 self.turn_steps = 0;
                 self.turn_started = None;
                 self.pending = None;
@@ -6465,14 +6559,20 @@ impl App {
                 }
                 self.stop_armed = false;
                 self.stop_armed_at = None;
-                match stop {
-                    abyssalengine::proto::StopReason::Refused => {
-                        self.note_control("The model declined the request.");
+                if let Some(turn) = metrics_turn.filter(|_| self.queued_prompt.is_none()) {
+                    self.note_hint(turn);
+                } else {
+                    match stop {
+                        abyssalengine::proto::StopReason::Refused => {
+                            self.note_control("The model declined the request.");
+                        }
+                        abyssalengine::proto::StopReason::Cancelled
+                            if self.queued_prompt.is_none() =>
+                        {
+                            self.note_control("stopped");
+                        }
+                        _ => self.clear_visible_status(),
                     }
-                    abyssalengine::proto::StopReason::Cancelled if self.queued_prompt.is_none() => {
-                        self.note_control("stopped");
-                    }
-                    _ => self.clear_status(),
                 }
                 // How long the session worked is counted by the engine, which adds
                 // this run's time to the session before it says `done`: this
@@ -6523,7 +6623,7 @@ impl App {
             Event::Log { entry, .. } => self.log(entry),
             Event::Error { message, .. } => {
                 self.retry_status = None;
-                self.clear_status();
+                self.clear_visible_status();
                 self.push_block(Block::Notice {
                     text: message,
                     bad: true,
@@ -6610,8 +6710,9 @@ impl App {
                 self.scroll_anchor = None;
                 self.glide = None;
                 // Draw the loading frame before the view reload runs (Poin 4).
-                self.begin_transition(format!("Loading Turn {turn}…"), Duration::from_millis(80));
+                self.begin_transition(format!("Loading Turn {turn}…"), Duration::ZERO);
                 self.pending_rewind_reload = true;
+                self.restore_composer_on_view = true;
                 self.note(format!(
                     "Rewound to Turn {turn} (pre-rewind state saved in branch {branch_id})."
                 ));
@@ -6657,7 +6758,7 @@ impl App {
                     // under a loading transition (Poin 4).
                     self.begin_transition(
                         format!("Loading session branch {active}…"),
-                        Duration::from_millis(80),
+                        Duration::ZERO,
                     );
                     self.pending_rewind_reload = true;
                     self.note(format!("Session switched to branch {active}."));
@@ -6981,8 +7082,9 @@ impl App {
                 self.scroll = 0;
                 self.scroll_anchor = None;
                 self.glide = None;
-                self.begin_transition(format!("Loading Turn {turn}…"), Duration::from_millis(280));
+                self.begin_transition(format!("Loading Turn {turn}…"), Duration::ZERO);
                 self.pending_rewind_reload = true;
+                self.restore_composer_on_view = true;
                 let branch_id = data["branch_id"].as_str().unwrap_or("branch");
                 self.note(format!(
                     "Rewound to Turn {turn} (previous state archived in branch {branch_id})."
@@ -7061,10 +7163,19 @@ impl App {
             }
             Awaiting::Logs => {
                 self.finish_panel_loading();
-                self.logs = data
+                let mut entries: Vec<abyssalengine::proto::LogEntry> = data
                     .get("entries")
                     .and_then(|v| serde_json::from_value(v.clone()).ok())
                     .unwrap_or_default();
+                if self.viewing_sub_agent.is_none() {
+                    entries.extend(self.footer_logs.iter().cloned());
+                    entries.sort_by_key(|entry| entry.at);
+                    let overflow = entries.len().saturating_sub(LOG_LINES);
+                    if overflow > 0 {
+                        entries.drain(..overflow);
+                    }
+                }
+                self.logs = entries;
                 if self.panel == Panel::Logs && self.panel_view.scroll == 0 {
                     // Only a reader at the live end follows the reload; one who
                     // scrolled up from the bottom keeps their place (Poin 12).
@@ -7165,7 +7276,7 @@ impl App {
                     "started" => {
                         if !self.compact_cancelling {
                             self.pending_compact = true;
-                            self.note("Compacting session history… · Esc 2x to cancel compact");
+                            self.note("Compacting session history · Esc 2x to cancel compact");
                         }
                     }
                     "nothing_to_compact" => {
@@ -7360,15 +7471,64 @@ impl App {
     }
 
     /// What is left in the real terminal after the screen is given back.
-    fn farewell(&self, divider_w: Option<usize>) {
+    fn farewell(&self, divider_w: Option<usize>, show_other: bool, host_status: &str) {
         let rich = cli_ui::is_rich();
-        let Some(text) = self.farewell_text(rich, divider_w) else {
+        let Some(text) = self.farewell_text(rich, divider_w, show_other, host_status) else {
             return;
         };
         print!("{text}");
     }
 
-    fn farewell_text(&self, rich: bool, divider_w: Option<usize>) -> Option<String> {
+    fn record_live_role_usage(
+        &mut self,
+        role: &str,
+        fresh_in: u64,
+        tok_out: u64,
+        cache_in: u64,
+        cache_write: u64,
+        cost: Option<f64>,
+    ) {
+        let role_key = if role.trim().is_empty() {
+            "agent"
+        } else {
+            role.trim()
+        };
+        if let Some(entry) = self.role_usage.iter_mut().find(|r| r.role == role_key) {
+            entry.calls += 1;
+            entry.tok_in = entry.tok_in.saturating_add(fresh_in);
+            entry.tok_out = entry.tok_out.saturating_add(tok_out);
+            entry.cache_in = entry.cache_in.saturating_add(cache_in);
+            entry.cache_write = entry.cache_write.saturating_add(cache_write);
+            if let Some(c) = cost {
+                entry.spend += c;
+                entry.priced_calls += 1;
+            } else {
+                entry.unpriced_calls += 1;
+            }
+        } else {
+            self.role_usage
+                .push(abyssalengine::store::usage::RoleUsageRow {
+                    role: role_key.to_string(),
+                    calls: 1,
+                    tok_in: fresh_in,
+                    tok_out,
+                    cache_in,
+                    cache_write,
+                    spend: cost.unwrap_or(0.0),
+                    priced_calls: u64::from(cost.is_some()),
+                    unpriced_calls: u64::from(cost.is_none()),
+                    agent_count: 0,
+                });
+        }
+    }
+
+    fn farewell_text(
+        &self,
+        rich: bool,
+        divider_w: Option<usize>,
+        show_other: bool,
+        host_status: &str,
+    ) -> Option<String> {
         if self.turns == 0 && self.input_tokens == 0 && self.blocks.is_empty() {
             return None;
         }
@@ -7378,39 +7538,91 @@ impl App {
             .filter(|b| matches!(b, Block::Tool(_)))
             .count();
         let session = self.session?;
-        let mut out = String::with_capacity(256);
+        let width = divider_w.map(|w| w + 4).unwrap_or_else(cli_ui::cols);
+        let mut out = String::with_capacity(512);
         if let Some(w) = divider_w {
             out.push_str(&format!("{}\n\n", cli_ui::rule(w, rich)));
         }
-        if rich {
-            out.push_str(&format!(
-                "{}{}Other{}\n",
-                ansi::ACCENT,
-                ansi::BOLD,
-                ansi::RESET
-            ));
-        } else {
-            out.push_str("Other\n");
+        if show_other {
+            if rich {
+                out.push_str(&format!(
+                    "  {}{}Other{}\n",
+                    ansi::ACCENT,
+                    ansi::BOLD,
+                    ansi::RESET
+                ));
+            } else {
+                out.push_str("  Other\n");
+            }
         }
+        // Build non-overlapping role rows; fall back to synthetic agent/sub_agent rows
+        // when role_usage wasn't populated (e.g. unit tests without SessionView).
+        let mut rows = self.role_usage.clone();
+        if rows.is_empty() {
+            let sa_in: u64 = self.sub_agents.iter().map(|a| a.tok_in).sum();
+            let sa_out: u64 = self.sub_agents.iter().map(|a| a.tok_out).sum();
+            let sa_ci: u64 = self.sub_agents.iter().map(|a| a.cache_in).sum();
+            let sa_cw: u64 = self.sub_agents.iter().map(|a| a.cache_write).sum();
+            let sa_cost: f64 = self
+                .sub_agents
+                .iter()
+                .filter_map(|a| a.cost_micros)
+                .sum::<u64>() as f64
+                / 1_000_000.0;
+            rows.push(abyssalengine::store::usage::RoleUsageRow {
+                role: "agent".into(),
+                calls: self.turns as u64,
+                tok_in: self.input_tokens.saturating_sub(sa_in),
+                tok_out: self.output_tokens.saturating_sub(sa_out),
+                cache_in: self.cache_in.saturating_sub(sa_ci),
+                cache_write: self.cache_write.saturating_sub(sa_cw),
+                spend: (self.cost - sa_cost).max(0.0),
+                priced_calls: if self.cost > 0.0 || self.unpriced_calls == 0 {
+                    self.turns as u64
+                } else {
+                    0
+                },
+                unpriced_calls: if self.cost > 0.0 {
+                    0
+                } else {
+                    self.unpriced_calls
+                },
+                agent_count: 0,
+            });
+            if !self.sub_agents.is_empty() {
+                rows.push(abyssalengine::store::usage::RoleUsageRow {
+                    role: "sub_agent".into(),
+                    calls: self.sub_agents.len() as u64,
+                    tok_in: sa_in,
+                    tok_out: sa_out,
+                    cache_in: sa_ci,
+                    cache_write: sa_cw,
+                    spend: sa_cost,
+                    priced_calls: self
+                        .sub_agents
+                        .iter()
+                        .filter(|a| a.cost_micros.is_some())
+                        .count() as u64,
+                    unpriced_calls: 0,
+                    agent_count: self.sub_agents.len() as u64,
+                });
+            }
+        } else if !self.sub_agents.is_empty() {
+            if let Some(sa) = rows.iter_mut().find(|r| r.role == "sub_agent") {
+                if sa.agent_count == 0 {
+                    sa.agent_count = self.sub_agents.len() as u64;
+                }
+            }
+        }
+        out.push_str(&crate::report::render_role_usage_table(&rows, width, rich));
+        out.push('\n');
         out.push_str(&format!(
             "{}\n",
-            cli_ui::kv("Session", &format!("#{session}"), 16, rich)
-        ));
-        out.push_str(&format!(
-            "{}\n",
-            cli_ui::kv("Tools Call", &done.to_string(), 16, rich)
-        ));
-        out.push_str(&format!(
-            "{}\n",
-            cli_ui::kv("TokIn", &draw::format_tokens(self.input_tokens), 16, rich)
-        ));
-        out.push_str(&format!(
-            "{}\n",
-            cli_ui::kv("TokOut", &draw::format_tokens(self.output_tokens), 16, rich)
-        ));
-        out.push_str(&format!(
-            "{}\n\n",
-            cli_ui::kv("CacheIn", &draw::format_tokens(self.cache_in), 16, rich)
+            cli_ui::notice(
+                cli_ui::Badge::Info,
+                &format!("Session #{session} · Tools Call {done} · Host: {host_status}"),
+                rich
+            )
         ));
         out.push_str(&format!(
             "{}\n",
@@ -7456,18 +7668,41 @@ mod overlay_tests {
         app.input_tokens = 161_395_498;
         app.output_tokens = 753_781;
         app.cache_in = 141_245_687;
-        let text = app.farewell_text(false, Some(69)).expect("farewell text");
-        assert!(text.contains("Other\n"), "got: {text}");
-        assert!(text.contains("  Session           #959"), "got: {text}");
-        assert!(text.contains("  Tools Call        0"), "got: {text}");
-        assert!(text.contains("  TokIn             161.4m"), "got: {text}");
-        assert!(text.contains("  TokOut            754k"), "got: {text}");
-        assert!(text.contains("  CacheIn           141.25m"), "got: {text}");
+        app.cache_write = 2_420_000;
+        let text = app
+            .farewell_text(false, Some(69), false, "detached · stops after 60s idle")
+            .expect("farewell text");
+        assert!(
+            !text.contains("Other\n"),
+            "no block above -> no Other: {text}"
+        );
+        assert!(
+            text.contains("· Session #959 · Tools Call 0 · Host: detached · stops after 60s idle"),
+            "got: {text}"
+        );
+        assert!(text.contains("Role"), "missing role table header: {text}");
+        assert!(
+            text.contains("Orchestrator"),
+            "missing Orchestrator row: {text}"
+        );
+        assert!(text.contains("Combined"), "missing Combined row: {text}");
+        assert!(text.contains("161.4m"), "missing TokIn: {text}");
+        assert!(text.contains("754k"), "missing TokOut: {text}");
+        assert!(text.contains("141.25m"), "missing CacheIn: {text}");
+        assert!(text.contains("2.42m"), "missing CacheWrite: {text}");
         assert!(
             text.contains("Resume it with: abyss -resume 959"),
             "got: {text}"
         );
         assert!(text.contains(&"─".repeat(69)), "missing divider: {text}");
+
+        let with_block = app
+            .farewell_text(false, Some(69), true, "local · stops on quit")
+            .expect("farewell text");
+        assert!(
+            with_block.contains("Other\n"),
+            "block above -> Other: {with_block}"
+        );
     }
 
     /// The session-list load never replaces or ends a full-screen transition
@@ -8503,21 +8738,28 @@ mod history_tests {
     #[test]
     fn usage_accumulates_tok_in_and_tok_out_across_turns() {
         let mut app = App::for_test();
-        // Turn 1: 4,000 in, 500 out, 100 cached
+        // Turn 1: 4,000 total prompt = 3,800 fresh + 100 cache read + 100 cache write
         app.on_event(Event::Usage {
             cost: None,
-            details: Default::default(),
+            details: Box::new(abyssalengine::provider::UsageDetails {
+                measured: true,
+                input_known: true,
+                output_known: true,
+                cache_write: Some(100),
+                ..Default::default()
+            }),
             session: 1,
             input: 4000,
             output: 500,
             cached: 100,
         });
         assert_eq!(app.context_used, 4000);
-        assert_eq!(app.tok_in, 4000);
+        assert_eq!(app.tok_in, 3800);
         assert_eq!(app.tok_out, 500);
         assert_eq!(app.cache_in, 100);
+        assert_eq!(app.cache_write, 100);
 
-        // Turn 2: 4,500 in, 300 out, 200 cached
+        // Turn 2: 4,500 total prompt = 4,300 fresh + 200 cache read
         app.on_event(Event::Usage {
             cost: None,
             details: Default::default(),
@@ -8528,11 +8770,11 @@ mod history_tests {
         });
         assert_eq!(
             app.context_used, 4500,
-            "context_used reflects latest turn input"
+            "context_used reflects latest turn total prompt"
         );
         assert_eq!(
-            app.tok_in, 8500,
-            "tok_in accumulates all inputs across turns"
+            app.tok_in, 8100,
+            "tok_in accumulates fresh non-cache inputs only"
         );
         assert_eq!(
             app.tok_out, 800,
@@ -8542,6 +8784,7 @@ mod history_tests {
             app.cache_in, 300,
             "cache_in accumulates all cached tokens across turns"
         );
+        assert_eq!(app.cache_write, 100);
     }
 
     #[test]
@@ -10410,7 +10653,7 @@ mod wave3_tests {
         let (label_resume, show_resume, dwell_resume) = startup_loading_spec(Some(42), None, false);
         assert_eq!(label_resume, "Loading session #42…");
         assert_eq!(show_resume, Duration::ZERO);
-        assert_eq!(dwell_resume, Duration::from_millis(80));
+        assert_eq!(dwell_resume, Duration::ZERO);
 
         let (label_branch, _, _) = startup_loading_spec(Some(42), Some("exp"), false);
         assert_eq!(label_branch, "Loading session #42 (branch exp)…");

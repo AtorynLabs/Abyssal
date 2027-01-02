@@ -283,7 +283,14 @@ fn run(args: args::Args) -> Result<bool, String> {
         script: args.script.clone(),
         request_next: handed.window.as_ref().map(|w| w.request_next),
     };
-    let handover_ui = matches!(args.cmd, Cmd::Ui | Cmd::Resume { .. })
+    let usage_monitor = !args.json
+        && matches!(
+            &args.cmd,
+            Cmd::Usage(args::UsageCmd::All { plain: false, .. })
+        )
+        && ui::term::is_tty()
+        && std::io::IsTerminal::is_terminal(&std::io::stdin());
+    let handover_ui = (matches!(args.cmd, Cmd::Ui | Cmd::Resume { .. }) || usage_monitor)
         && (handed.window.is_some() || refused.is_some());
     let (mut d, early_term) = if handover_ui {
         let background = handed.window.as_ref().and_then(|w| w.background);
@@ -481,6 +488,11 @@ fn run(args: args::Args) -> Result<bool, String> {
             Ok(ok)
         }
 
+        Cmd::Usage(cmd) => {
+            report::usage(&mut d, cmd, args.json, early_term)?;
+            Ok(true)
+        }
+
         Cmd::Session(what) => match what {
             args::Session::List => {
                 let project = driver::workspace(args.project.clone()).ok();
@@ -491,7 +503,7 @@ fn run(args: args::Args) -> Result<bool, String> {
                             Some(&term),
                             "Loading workspace…",
                             std::time::Duration::ZERO,
-                            std::time::Duration::from_millis(80),
+                            std::time::Duration::ZERO,
                             || match ui::picker::session_project(&mut d, session_id)
                                 .ok()
                                 .flatten()

@@ -42,6 +42,8 @@ pub enum Cmd {
         branch: Option<String>,
     },
     Session(Session),
+    /// Token and cost usage inspection across sessions, roles, models, and projects.
+    Usage(UsageCmd),
     /// What Abyssal keeps for each project, and pruning what belonged to a
     /// project that no longer exists.
     Storage(Storage),
@@ -99,6 +101,18 @@ pub enum Session {
     List,
     Rename { id: i64, title: String },
     Delete { id: i64 },
+}
+
+#[derive(Debug, PartialEq)]
+pub enum UsageCmd {
+    /// Inspect token and cost usage for one session (all roles, models, sub-agents).
+    Session { session: i64 },
+    /// Live monitor (TTY) or one-shot summary (--plain / pipe / --json) across all sessions.
+    All { period: String, plain: bool },
+    /// Usage breakdown by model across all sessions.
+    Models { period: String },
+    /// Usage breakdown by project across all sessions.
+    Projects { period: String },
 }
 
 #[derive(Debug, PartialEq)]
@@ -240,6 +254,7 @@ impl ParseError {
 pub const TOP_COMMANDS: &[&str] = &[
     "-p",
     "-session",
+    "-usage",
     "-resume",
     "-provider",
     "-model",
@@ -276,6 +291,7 @@ pub const PROVIDER_SUBS: &[&str] = &[
 ];
 
 pub const SESSION_SUBS: &[&str] = &["list", "rename", "remove", "rm", "delete"];
+pub const USAGE_SUBS: &[&str] = &["all", "models", "projects"];
 pub const STORAGE_SUBS: &[&str] = &["list", "prune"];
 pub const SANDBOX_SUBS: &[&str] = &["list", "reset", "setup"];
 pub const MODEL_SUBS: &[&str] = &["list", "set"];
@@ -288,7 +304,7 @@ pub const CONFIG_SUBS: &[&str] = &[
 pub const USAGE: &str = "\
 abyss — a local coding CLI that runs on this machine
 
-USAGE
+START
     abyss [dir]                         open the workspace here (or in dir)
     abyss -p \"fix the login bug\"        run one prompt and exit
 
@@ -297,6 +313,13 @@ SESSIONS
     abyss -resume <id> [-branch <id>]   resume a session by id
     abyss -session rename <id> <title>  rename a session
     abyss -session delete <id>          permanently delete a session (alias: remove, rm)
+
+USAGE
+    abyss -usage <id>                   tokens & cost of one session, all roles and models
+    abyss -usage all [period] [--plain] live monitor across all sessions, --plain one-shot
+    abyss -usage models [period]        usage breakdown by model across all sessions
+    abyss -usage projects [period]      usage breakdown by project across all sessions
+    abyss -usage -h                     period values hour|day|week|month|year|all and examples
 
 PROVIDER & MODEL
     abyss -provider list                list connections (models, search, fetch) and presets
@@ -368,6 +391,7 @@ fn canonical_topic(raw: &str) -> String {
         "skills" => "skills",
         "mcp" => "mcp",
         "tools" => "tools",
+        "usage" => "usage",
         "storage" => "storage",
         "sandbox" => "sandbox",
         "doctor" => "doctor",
@@ -530,6 +554,15 @@ pub fn parse(argv: &[String]) -> Result<Args, Box<ParseError>> {
                 nc,
             )?,
         },
+        Some("usage") => {
+            if words.iter().all(|w| matches!(*w, "--plain" | "-plain")) {
+                Cmd::Help {
+                    topic: Some("usage".into()),
+                }
+            } else {
+                Cmd::Usage(usage(&words, nc)?)
+            }
+        }
         Some("resume") => {
             let raw = need_with_extra(
                 &words,
@@ -752,6 +785,115 @@ fn unknown_sub(
         more: Some(more.into()),
         no_color,
     })
+}
+
+fn usage_period(raw: Option<&str>, cmd_hint: &str, nc: bool) -> Result<String, Box<ParseError>> {
+    let Some(tok) = raw else {
+        return Ok("all".to_string());
+    };
+    abyssalengine::store::usage::Period::parse(tok)
+        .map(|p| p.as_str().to_string())
+        .ok_or_else(|| {
+            Box::new(ParseError {
+                title: "invalid period".into(),
+                subject: tok.to_string(),
+                did_you_mean: crate::ui::cli_ui::suggest(
+                    tok,
+                    &["hour", "day", "week", "month", "year", "all"],
+                    3,
+                ),
+                valid: Some(
+                    "hour (1h) | day (today, 24h) | week (7d) | month (30d) | year (365d) | all"
+                        .into(),
+                ),
+                usage: Some(cmd_hint.into()),
+                extra: None,
+                more: Some("abyss -usage -h".into()),
+                no_color: nc,
+            })
+        })
+}
+
+fn usage(words: &[&str], nc: bool) -> Result<UsageCmd, Box<ParseError>> {
+    let mut plain = false;
+    let mut pos: Vec<&str> = Vec::new();
+    for &w in words {
+        match w {
+            "--plain" | "-plain" => plain = true,
+            _ => pos.push(w),
+        }
+    }
+    match pos.first().copied() {
+        None => Ok(UsageCmd::All {
+            period: "all".to_string(),
+            plain,
+        }),
+        Some("all") => {
+            if pos.len() > 2 {
+                return Err(Box::new(ParseError::simple(
+                    "unexpected argument",
+                    pos[2],
+                    Some("abyss -usage all [period] [--plain]"),
+                    Some("abyss -usage -h"),
+                    nc,
+                )));
+            }
+            let period = usage_period(
+                pos.get(1).copied(),
+                "abyss -usage all [period] [--plain]",
+                nc,
+            )?;
+            Ok(UsageCmd::All { period, plain })
+        }
+        Some("models") => {
+            if pos.len() > 2 {
+                return Err(Box::new(ParseError::simple(
+                    "unexpected argument",
+                    pos[2],
+                    Some("abyss -usage models [period]"),
+                    Some("abyss -usage -h"),
+                    nc,
+                )));
+            }
+            let period = usage_period(pos.get(1).copied(), "abyss -usage models [period]", nc)?;
+            Ok(UsageCmd::Models { period })
+        }
+        Some("projects") => {
+            if pos.len() > 2 {
+                return Err(Box::new(ParseError::simple(
+                    "unexpected argument",
+                    pos[2],
+                    Some("abyss -usage projects [period]"),
+                    Some("abyss -usage -h"),
+                    nc,
+                )));
+            }
+            let period = usage_period(pos.get(1).copied(), "abyss -usage projects [period]", nc)?;
+            Ok(UsageCmd::Projects { period })
+        }
+        Some(first) => {
+            let trimmed = first.trim_start_matches('#');
+            if let Ok(session) = trimmed.parse::<i64>() {
+                if pos.len() > 1 {
+                    return Err(Box::new(ParseError::simple(
+                        "unexpected argument",
+                        pos[1],
+                        Some("abyss -usage <sessionID>"),
+                        Some("abyss -usage -h"),
+                        nc,
+                    )));
+                }
+                return Ok(UsageCmd::Session { session });
+            }
+            Err(unknown_sub(
+                "-usage",
+                first,
+                USAGE_SUBS,
+                "abyss -usage -h",
+                nc,
+            ))
+        }
+    }
 }
 
 fn session(words: &[&str], nc: bool) -> Result<Session, Box<ParseError>> {
@@ -1532,6 +1674,61 @@ mod tests {
                 words: vec!["status".into()],
             }
         );
+    }
+
+    #[test]
+    fn usage_commands_parse_and_subagent_is_removed() {
+        assert_eq!(
+            parse_of("-usage").cmd,
+            Cmd::Help {
+                topic: Some("usage".into()),
+            }
+        );
+        assert_eq!(
+            parse_of("-usage all").cmd,
+            Cmd::Usage(UsageCmd::All {
+                period: "all".into(),
+                plain: false,
+            })
+        );
+        assert_eq!(
+            parse_of("-usage 994").cmd,
+            Cmd::Usage(UsageCmd::Session { session: 994 })
+        );
+        assert_eq!(
+            parse_of("-usage #994").cmd,
+            Cmd::Usage(UsageCmd::Session { session: 994 })
+        );
+        assert_eq!(
+            parse_of("-usage all 7d --plain").cmd,
+            Cmd::Usage(UsageCmd::All {
+                period: "week".into(),
+                plain: true,
+            })
+        );
+        assert_eq!(
+            parse_of("-usage models today").cmd,
+            Cmd::Usage(UsageCmd::Models {
+                period: "day".into(),
+            })
+        );
+        assert_eq!(
+            parse_of("-usage projects 30d").cmd,
+            Cmd::Usage(UsageCmd::Projects {
+                period: "month".into(),
+            })
+        );
+        assert_eq!(
+            parse_of("-usage -h").cmd,
+            Cmd::Help {
+                topic: Some("usage".into()),
+            }
+        );
+        let bad_period = parse(&["-usage", "all", "bogus"].map(String::from)).unwrap_err();
+        assert!(bad_period.plain().contains("invalid period"));
+        // Old `-subagent inspect` command must be completely removed.
+        let removed = parse(&["-subagent", "inspect", "984"].map(String::from)).unwrap_err();
+        assert!(removed.plain().contains("unknown command"));
     }
 
     #[test]

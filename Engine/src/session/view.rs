@@ -90,6 +90,7 @@ pub fn from_store(
         "active_seconds": row.active_seconds,
         "settings": standing.settings,
         "usage": db.session_usage_before(session, first, &standing.prices)?,
+        "usage_roles": db.session_role_usage_before(session, first, &standing.prices)?,
         "turn_usage": db.turn_usage_before(session, first)?,
         "tasks": db.tasks(session)?,
         "background_tasks": st.background.snapshot().1,

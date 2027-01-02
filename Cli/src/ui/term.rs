@@ -101,8 +101,11 @@ impl Term {
         {
             // Push Kitty keyboard protocol (disambiguate + report event types:
             // press/repeat/release) so held Esc/Ctrl+C/Enter are distinguishable
-            // from deliberate double-taps without guessing.
-            out.write_all(b"\x1b[>3u")?;
+            // from deliberate double-taps without guessing. Also request xterm
+            // modifyOtherKeys level 2 for terminals (WezTerm default, xterm)
+            // that keep Kitty keyboard protocol opt-in/disabled: modified Enter
+            // then arrives as ESC[27;2;13~ and still breaks the line.
+            out.write_all(b"\x1b[>3u\x1b[>4;2m")?;
             if !super::input::reader_started() && !EMOJI_PROBED.swap(true, Ordering::AcqRel) {
                 let (vs16_widens, modern_wide, typed) = probe_emoji_widths(&mut out);
                 super::ansi::set_emoji_widths(vs16_widens, modern_wide);
@@ -180,7 +183,7 @@ pub fn set_mouse(on: bool) {
 /// crash that leaves the mouse reporting turns the user's shell into a stream of
 /// escape codes — the worst possible moment to have got this list wrong twice.
 const RELEASE: &[u8] =
-    b"\x1b[<u\x1b[0 q\x1b[?1000l\x1b[?1002l\x1b[?1006l\x1b[?1007l\x1b[?2004l\x1b[?2026l\x1b[?25h\x1b[?7h\x1b[?1049l";
+    b"\x1b[<u\x1b[>4;0m\x1b[0 q\x1b[?1000l\x1b[?1002l\x1b[?1006l\x1b[?1007l\x1b[?2004l\x1b[?2026l\x1b[?25h\x1b[?7h\x1b[?1049l";
 
 #[cfg(test)]
 thread_local! {
@@ -227,6 +230,11 @@ impl Term {
         let _ = self.original.apply(Typed::Keep);
         std::mem::forget(self);
     }
+
+    /// Test builds have no real terminal to hand over; this keeps the
+    /// auto-update code compiling under cfg(test).
+    #[cfg(test)]
+    pub fn hand_over(self) {}
 }
 
 impl Drop for Term {

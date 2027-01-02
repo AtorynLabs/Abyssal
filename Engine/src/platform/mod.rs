@@ -441,9 +441,9 @@ use macos as os;
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use os::{
-    boot_id, boot_time, installed_program, own_program, process_rss_bytes, process_started,
-    program_at, program_launch, running_program, set_clipboard, system_caches, trim_heap,
-    Confinement, Grants, Unconfined, WorkspaceHandle, DEVICES, INPUT_WAIT_DETECTION, OS,
+    boot_id, boot_time, installed_program, lock_holder_pids, own_program, process_rss_bytes,
+    process_started, program_at, program_launch, running_program, set_clipboard, system_caches,
+    trim_heap, Confinement, Grants, Unconfined, WorkspaceHandle, DEVICES, INPUT_WAIT_DETECTION, OS,
     REPLACES_IN_PLACE,
 };
 
